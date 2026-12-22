@@ -79,7 +79,7 @@ import { WordCountDialog } from './WordCountDialog.tsx'
 import { ProjectName } from './project-name.tsx'
 import { openCopyProject } from './shell/project-dialogs.tsx'
 import { spellLanguageOptions, useHunspell, useLearnedWords } from '../spelling/index.ts'
-import { LogPanel } from './LogPanel.tsx'
+import { LogPanel, type BuildPanel } from './LogPanel.tsx'
 import { ProjectSettingsDialog } from './ProjectSettingsDialog.tsx'
 import { PdfViewer, type PdfViewerHandle } from './PdfViewer.tsx'
 import { LogoMark } from './brand.tsx'
@@ -162,7 +162,8 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
   const [compileSettings, setCompileSettings] = useCompileSettings(projectId)
   const compileSettingsRef = useRef(compileSettings)
   compileSettingsRef.current = compileSettings
-  const [showLogs, setShowLogs] = useState(false)
+  const [buildPanel, setBuildPanel] = useState<BuildPanel>(null)
+  const showLogs = buildPanel === 'logs'
   const [error, setError] = useState<string>()
   const [selection, setSelection] = useState<EditorSelection>()
   const { status: aiStatus, choose: chooseAiModel } = useAiStatus()
@@ -373,7 +374,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
         const { draft, stopOnFirstError } = compileSettingsRef.current
         const r = await api.compile(projectId, { clean, draft, stopOnFirstError })
         showBuild(r)
-        if (r.status !== 'success' && !auto) setShowLogs(true)
+        if (r.status !== 'success' && !auto) setBuildPanel('logs')
         return r
       } catch (e) {
         setError((e as Error).message)
@@ -401,7 +402,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
       else if (pdfDetachedRef.current) {
         pdfWindowSend({ type: 'positions', positions })
       } else {
-        setShowLogs(false)
+        setBuildPanel(null)
         if (layoutRef.current === 'editor') {
           // The PDF is hidden: show it, and scroll once it has its size again.
           setLayoutPref('pdf')
@@ -1030,7 +1031,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
           variant="ghost"
           size="sm"
           disabled={!result}
-          onClick={() => setShowLogs(v => !v)}
+          onClick={() => setBuildPanel(showLogs ? null : 'logs')}
           aria-label={t('Logs')}
           title={t('Logs')}
           aria-pressed={showLogs && !!result}
@@ -1068,26 +1069,14 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
       </div>
       <div className="relative min-h-0 flex-1">
         <PdfViewer ref={pdf} url={pdfUrl} compiling={compiling} onSyncToCode={pos => void syncToCode(pos)} />
-        <AnimatePresence>
-          {showLogs && result && (
-            <motion.div
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 8 }}
-              transition={{ duration: 0.15 }}
-              className="absolute inset-0 bg-background"
-            >
-              <LogPanel
-                result={result}
-                projectId={projectId}
-                onJump={(file, line) => void open(file, line)}
-                onAskAi={aiAvailable ? askAiAbout : undefined}
-                canFix={canEdit}
-              />
-            </motion.div>
-          )}
-        </AnimatePresence>
       </div>
+      {result && (
+        <LogPanel panel={buildPanel} onChange={setBuildPanel} result={result} projectId={projectId}
+          onJump={(file, line) => {
+            if (layout === 'pdf') changeLayout(narrow ? 'editor' : 'split')
+            void run(() => open(file, line))
+          }} onAskAi={aiAvailable ? askAiAbout : undefined} canFix={canEdit} />
+      )}
     </section>
   )
 
@@ -1201,7 +1190,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
                   onApplied={res => {
                     if (res?.compile) {
                       showBuild(res.compile)
-                      if (res.compile.status !== 'success') setShowLogs(true)
+                      if (res.compile.status !== 'success') setBuildPanel('logs')
                     }
                   }}
                   onUndone={res => res && showBuild(res.compile)}

@@ -1,11 +1,10 @@
 import { useMemo, useState } from 'react'
 import { motion } from 'motion/react'
-import { CircleCheck, CircleX, ExternalLink, FileWarning, Info, Lightbulb, Sparkles, TriangleAlert } from 'lucide-react'
-import { OUTPUT, type CompileResult, type Diagnostic } from '@coltex/shared'
+import { CircleCheck, CircleX, ExternalLink, FileWarning, Info, Lightbulb, Maximize2, Minimize2, Sparkles, TriangleAlert, X } from 'lucide-react'
+import { OUTPUT, TEXT_OUTPUT, type CompileResult, type Diagnostic } from '@coltex/shared'
 import { api } from '../lib/api.ts'
 import { BuildFiles } from './build-files.tsx'
 import { t, tk, translateServerMessage } from '../lib/i18n.ts'
-import { Badge } from './ui/badge.tsx'
 import { Button } from './ui/button.tsx'
 import { ToggleGroup, ToggleGroupItem } from './ui/toggle-group.tsx'
 
@@ -27,7 +26,52 @@ type Props = {
   canFix?: boolean
 }
 
-export function LogPanel({ result, projectId, onJump, onAskAi, canFix = true }: Props) {
+export type BuildPanel = 'logs' | 'files' | null
+
+export function LogPanel({ panel, onChange, ...props }: Props & { panel: BuildPanel; onChange: (panel: BuildPanel) => void }) {
+  const { result, projectId } = props
+  const [expanded, setExpanded] = useState(false)
+  const hasFiles = Object.values(TEXT_OUTPUT).some(name => result.outputFiles.includes(name))
+  const files = panel === 'files' && hasFiles
+  const ok = result.status === 'success'
+  const status = ok ? t('Compiled') : result.status === 'timeout' ? t('Timed out') : t('Build failed')
+  return (
+    <>
+      {panel && (
+        <section aria-label={files ? t('Build files') : t('Logs')} className={`flex min-h-0 shrink-0 flex-col border-t bg-card ${expanded ? 'h-[78%]' : 'h-[43%]'}`}
+          onKeyDown={e => { if (e.key === 'Escape') onChange(null) }}>
+          {files ? <BuildFiles projectId={projectId} result={result} /> : <Diagnostics {...props} />}
+        </section>
+      )}
+      <div className="@container/footer flex h-9 shrink-0 items-center gap-1 border-t bg-card px-1 text-xs">
+        <button className="flex min-w-0 items-center gap-1.5 rounded px-1.5 py-1 hover:bg-accent" title={status} aria-label={status}
+          onClick={() => onChange(panel === 'logs' ? null : 'logs')}>
+          {ok ? <CircleCheck className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" /> : <FileWarning className="size-4 shrink-0 text-destructive" />}
+          <span className="truncate">{status}</span>
+        </button>
+        <span className="hidden shrink-0 text-muted-foreground @[31rem]/footer:block">{t('{seconds} s', { seconds: (result.durationMs / 1000).toFixed(1) })}</span>
+        <div className="flex-1" />
+        {hasFiles && <Button variant={files ? 'secondary' : 'ghost'} size="sm" aria-pressed={files} className="h-7 min-w-0 px-2 text-xs"
+          onClick={() => onChange(files ? null : 'files')}><span className="truncate">{t('Build files')}</span></Button>}
+        {result.outputFiles.includes(OUTPUT.log) && (
+          <Button variant="ghost" size="sm" className="h-7 px-1.5 text-xs" asChild>
+            <a href={api.buildUrl(projectId, result.buildId, OUTPUT.log)} aria-label={t('Raw log')} title={t('Raw log')} target="_blank" rel="noreferrer">
+              <span className="hidden @[29rem]/footer:inline">{t('Raw log')}</span><ExternalLink />
+            </a>
+          </Button>
+        )}
+        {panel && <>
+          <Button size="icon-sm" variant="ghost" aria-label={expanded ? t('Collapse') : t('Expand')} onClick={() => setExpanded(v => !v)}>
+            {expanded ? <Minimize2 /> : <Maximize2 />}
+          </Button>
+          <Button size="icon-sm" variant="ghost" aria-label={t('Close')} onClick={() => onChange(null)}><X /></Button>
+        </>}
+      </div>
+    </>
+  )
+}
+
+function Diagnostics({ result, onJump, onAskAi, canFix = true }: Props) {
   const [filter, setFilter] = useState<Filter>('all')
   const order = { error: 0, warning: 1, typesetting: 2 }
   const items = useMemo(() => [...result.diagnostics].sort((a, b) => order[a.level] - order[b.level]), [result.diagnostics])
@@ -39,11 +83,6 @@ export function LogPanel({ result, projectId, onJump, onAskAi, canFix = true }: 
   return (
     <div className="flex h-full flex-col">
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b bg-card px-3 py-2">
-        <Badge variant={ok ? 'outline' : 'destructive'} className="gap-1">
-          {ok ? <CircleCheck className="text-emerald-600 dark:text-emerald-400" /> : <FileWarning />}
-          {ok ? t('Compiled') : result.status === 'timeout' ? t('Timed out') : t('Build failed')}
-        </Badge>
-        <span className="text-sm text-muted-foreground">{t('{seconds} s', { seconds: (result.durationMs / 1000).toFixed(1) })}</span>
         <ToggleGroup type="single" size="sm" value={filter} onValueChange={v => v && setFilter(v as Filter)} className="ml-2">
           <ToggleGroupItem value="all" className="h-8 px-2.5 text-sm">
             {t('All {count}', { count: items.length })}
@@ -63,20 +102,12 @@ export function LogPanel({ result, projectId, onJump, onAskAi, canFix = true }: 
               <Sparkles /> {canFix ? t('Fix with AI') : t('Explain with AI')}
             </Button>
           )}
-          <BuildFiles result={result} projectId={projectId} />
-          {result.outputFiles.includes(OUTPUT.log) && (
-            <Button variant="ghost" size="sm" asChild>
-              <a href={api.buildUrl(projectId, result.buildId, OUTPUT.log)} target="_blank" rel="noreferrer">
-                {t('Raw log')} <ExternalLink />
-              </a>
-            </Button>
-          )}
         </div>
       </div>
 
       <div className="min-h-0 flex-1 space-y-2 overflow-auto p-3">
         {result.message && <pre className="whitespace-pre-wrap rounded-lg bg-muted p-3 font-mono text-sm">{result.message}</pre>}
-        {items.length === 0 && (
+        {ok && items.length === 0 && (
           <div className="flex flex-col items-center gap-2 py-12 text-sm text-muted-foreground">
             <CircleCheck className="size-8 text-emerald-500" />
             {t('No errors or warnings.')}

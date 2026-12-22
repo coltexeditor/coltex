@@ -1,11 +1,12 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import * as pdfjs from 'pdfjs-dist'
-import { EventBus, LinkTarget, PDFLinkService, PDFViewer } from 'pdfjs-dist/web/pdf_viewer.mjs'
+import { EventBus, LinkTarget, PDFFindController, PDFLinkService, PDFViewer } from 'pdfjs-dist/web/pdf_viewer.mjs'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import 'pdfjs-dist/web/pdf_viewer.css'
 import { FileText, FileWarning } from 'lucide-react'
 import type { PdfPosition } from '@coltex/shared'
 import { t } from '../lib/i18n.ts'
+import { PdfControls } from './pdf-controls.tsx'
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
 
@@ -43,6 +44,8 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({
   const viewer = useRef<PDFViewer>(null)
   const links = useRef<PDFLinkService>(null)
   const [failed, setFailed] = useState<string | null>(null)
+  const [documentId, setDocumentId] = useState(0)
+  const scale = useRef('page-width')
   const loadingTask = useRef<pdfjs.PDFDocumentLoadingTask>(null)
   const onSync = useRef(onSyncToCode)
   onSync.current = onSyncToCode
@@ -56,21 +59,20 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({
       viewer: container.current!.firstElementChild as HTMLDivElement,
       eventBus,
       linkService,
+      findController: new PDFFindController({ eventBus, linkService }),
     })
     linkService.setViewer(v)
     links.current = linkService
     eventBus.on('pagesinit', () => {
-      v.currentScaleValue = 'page-width'
+      v.currentScaleValue = scale.current
+      setDocumentId(id => id + 1)
     })
     viewer.current = v
     // Fit the width whenever the pane changes size (window or panel resize).
-    let lastWidth = 0
     const resizeObserver = new ResizeObserver(([entry]) => {
-      const width = Math.round(entry?.contentRect.width ?? 0)
-      // Hidden (e.g. while the history view is open): nothing to fit, and pdf.js can't scroll.
-      if (width === 0 || width === lastWidth) return
-      lastWidth = width
-      if (v.pdfDocument) v.currentScaleValue = 'page-width'
+      if (!entry?.contentRect.width || !entry.contentRect.height || !v.pagesCount) return
+      const mode = v.currentScaleValue
+      if (mode === 'page-width' || mode === 'page-fit') v.currentScaleValue = mode
     })
     resizeObserver.observe(container.current!)
 
@@ -93,6 +95,8 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({
     return () => {
       resizeObserver.disconnect()
       el.removeEventListener('dblclick', onDoubleClick)
+      v.setDocument(null)
+      void loadingTask.current?.destroy()
     }
   }, [])
 
@@ -101,8 +105,6 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({
     setFailed(null)
     if (!v || !url) return
     let cancelled = false
-    // Preserve the reading position across recompiles.
-    const scrollTop = container.current!.scrollTop
     const task = pdfjs.getDocument({
       url,
       // Needed for CJK and other non-embedded encodings; served by the Vite plugin / server.
@@ -114,15 +116,19 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({
     })
     task.promise.then(
       doc => {
-        if (cancelled) return void task.destroy()
+        if (cancelled) return
         const previous = loadingTask.current
+        // Read as late as possible: the author may still be scrolling while the PDF loads.
+        const scroller = container.current!
+        const { scrollTop, scrollLeft } = scroller
+        if (v.currentScaleValue) scale.current = v.currentScaleValue
         loadingTask.current = task
         v.setDocument(doc)
         links.current?.setDocument(doc, null)
         v.eventBus.on(
           'pagesloaded',
           () => {
-            container.current!.scrollTop = scrollTop
+            if (!cancelled && v.pdfDocument === doc) scroller.scrollTo(scrollLeft, scrollTop)
           },
           { once: true },
         )
@@ -137,6 +143,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({
     )
     return () => {
       cancelled = true
+      if (loadingTask.current !== task) void task.destroy()
     }
   }, [url])
 
@@ -172,32 +179,24 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({
   }))
 
   return (
-    <>
-      <div ref={container} className="absolute inset-0 overflow-auto bg-muted">
-        <div className="pdfViewer" />
-        {url && failed && (
+    <div className="absolute inset-0 flex flex-col">
+      {url && !failed && documentId > 0 && viewer.current && <PdfControls viewer={viewer.current} documentId={documentId} />}
+      <div className="relative min-h-0 flex-1">
+        <div ref={container} className="absolute inset-0 overflow-auto bg-muted">
+          <div className="pdfViewer" />
+        </div>
+        {(!url || failed) && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-muted p-6 text-center text-sm text-muted-foreground">
-            <span className="rounded-2xl bg-card p-4 shadow-sm">
-              <FileWarning className="size-8 text-amber-600 dark:text-amber-400" />
-            </span>
-            {`Can't display this PDF: ${failed}`}
+            {failed ? <FileWarning className="size-8 text-amber-600 dark:text-amber-400" /> : <FileText className="size-8 text-primary/60" />}
+            {failed ? `Can't display this PDF: ${failed}` : compiling ? t('Compiling…') : t('Compile to see the PDF')}
           </div>
         )}
-        {!url && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-sm text-muted-foreground">
-            <span className="rounded-2xl bg-card p-4 shadow-sm">
-              <FileText className="size-8 text-primary/60" />
-            </span>
-            {compiling ? t('Compiling…') : t('Compile to see the PDF')}
-            {!compiling && <span className="text-xs">{t('Press ⌘S or ⌘↵ in the editor')}</span>}
+        {compiling && (
+          <div className="pointer-events-none absolute inset-x-0 top-0 h-0.5 overflow-hidden bg-primary/15">
+            <div className="h-full w-1/3 animate-[coltex-progress_1.1s_ease-in-out_infinite] rounded-full bg-primary" />
           </div>
         )}
       </div>
-      {compiling && (
-        <div className="pointer-events-none absolute inset-x-0 top-0 h-0.5 overflow-hidden bg-primary/15">
-          <div className="h-full w-1/3 animate-[coltex-progress_1.1s_ease-in-out_infinite] rounded-full bg-primary" />
-        </div>
-      )}
-    </>
+    </div>
   )
 })

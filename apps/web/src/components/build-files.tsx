@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Copy, Download } from 'lucide-react'
+import { Check, Copy, Download } from 'lucide-react'
 import { toast } from 'sonner'
 import { TEXT_OUTPUT, type CompileResult } from '@coltex/shared'
 import { api } from '../lib/api.ts'
@@ -7,7 +7,6 @@ import { copyText } from '../lib/clipboard.ts'
 import { formatBytes } from '../lib/format.ts'
 import { t } from '../lib/i18n.ts'
 import { Button } from './ui/button.tsx'
-import { Dialog, DialogContent, DialogTitle, DialogTrigger } from './ui/dialog.tsx'
 
 const MAX_PREVIEW = 2 * 1024 * 1024
 
@@ -19,26 +18,18 @@ export function BuildFiles({ result, projectId }: { result: CompileResult; proje
   const url = api.buildUrl(projectId, result.buildId, name)
 
   return (
-    <Dialog>
-      <DialogTrigger asChild>
-        <Button variant="outline" size="sm">{t('Build files')}</Button>
-      </DialogTrigger>
-      <DialogContent className="flex h-[min(640px,85dvh)] flex-col gap-0 overflow-hidden p-0 sm:max-w-4xl" aria-describedby={undefined}>
-        <DialogTitle className="border-b px-4 py-3 pr-12">{t('Build files')}</DialogTitle>
-        <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
-          <div className="flex shrink-0 gap-1 overflow-auto border-b bg-muted/40 p-2 sm:w-44 sm:flex-col sm:border-r sm:border-b-0">
-            {files.map(file => (
-              <Button key={file} size="sm" variant={file === name ? 'secondary' : 'ghost'} aria-pressed={file === name}
-                className="justify-start font-mono text-xs" onClick={() => setSelected(file)}>
-                {file}
-              </Button>
-            ))}
-          </div>
-          {/* Never leave the previous file's contents on screen during a fetch or auto-compile. */}
-          <Preview key={url} name={name} url={url} />
-        </div>
-      </DialogContent>
-    </Dialog>
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex shrink-0 gap-1 overflow-x-auto border-b bg-muted/40 p-1 [scrollbar-width:thin]">
+        {files.map(file => (
+          <Button key={file} size="sm" variant={file === name ? 'secondary' : 'ghost'} aria-pressed={file === name}
+            className="h-7 shrink-0 font-mono text-xs" onClick={() => setSelected(file)}>
+            {file}
+          </Button>
+        ))}
+      </div>
+      {/* Never leave the previous file's contents on screen during a fetch or auto-compile. */}
+      <Preview key={url} name={name} url={url} />
+    </div>
   )
 }
 
@@ -65,9 +56,16 @@ function Preview({ name, url }: { name: string; url: string }) {
     return () => controller.abort()
   }, [url])
 
+  const [copied, setCopied] = useState(false)
+  useEffect(() => {
+    if (!copied) return
+    const timer = window.setTimeout(() => setCopied(false), 1600)
+    return () => clearTimeout(timer)
+  }, [copied])
+
   async function copy() {
     if (file?.text === undefined) return
-    if (await copyText(file.text)) toast.success(t('Copied'))
+    if (await copyText(file.text)) setCopied(true)
     else toast.error('Could not copy the file')
   }
 
@@ -77,7 +75,9 @@ function Preview({ name, url }: { name: string; url: string }) {
         <span className="mr-auto truncate font-mono text-xs">{name}</span>
         {file && <span className="text-xs text-muted-foreground">{formatBytes(file.size)}</span>}
         <div className="flex gap-1">
-          <Button variant="ghost" size="sm" disabled={!file?.text} onClick={copy}><Copy /> {t('Copy')}</Button>
+          <Button variant="ghost" size="sm" disabled={!file?.text} onClick={copy} aria-live="polite">
+            {copied ? <><Check /> {t('Copied')}</> : <><Copy /> {t('Copy')}</>}
+          </Button>
           <Button variant="outline" size="sm" asChild><a href={url} download={name}><Download /> {t('Download')}</a></Button>
         </div>
       </div>
