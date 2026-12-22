@@ -76,10 +76,11 @@ export function useFileTabs(projectId: string, socket: Parameters<typeof useColl
   const syncTree = useCallback((data: Awaited<ReturnType<typeof api.getProject>>) => {
     setTabs(prev => reconcile(prev, data.files, data.docs))
   }, [])
+  const move = useCallback((from: string, to: string) => setTabs(prev => moveBinaries(prev, from, to)), [])
   return {
     tabs, doc, binaryPath, shared, unsynced, failed, open, close, syncTree,
     openRange: (path: string, from: number, to: number) => open(path, undefined, false, { from, to }),
-    move: (from: string, to: string) => setTabs(prev => moveBinaries(prev, from, to)),
+    move,
     reorder: (from: string, to: string) => setTabs(prev => reorder(prev, from, to)),
   }
 }

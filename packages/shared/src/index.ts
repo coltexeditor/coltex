@@ -875,6 +875,9 @@ export const CompileResult = z.object({
 })
 export type CompileResult = z.infer<typeof CompileResult>
 
+/** Generated on demand from a single build, never kept in the work directory. */
+export const BUILD_FILES_ZIP = 'build-files.zip'
+
 /** Text files offered in the log panel, in display order. */
 export const TEXT_OUTPUT = {
   bbl: 'output.bbl',

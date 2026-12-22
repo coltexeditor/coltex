@@ -1,10 +1,11 @@
 import path from 'node:path'
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod'
 import { z } from 'zod'
-import { CodePosition, CompileRequest, CompileResult, OUTPUT, PdfPosition, ProjectId } from '@coltex/shared'
+import { BUILD_FILES_ZIP, CodePosition, CompileRequest, CompileResult, OUTPUT, PdfPosition, ProjectId } from '@coltex/shared'
 import { requireUser } from '../auth/fastify.ts'
 import type { Deps } from '../deps.ts'
 import { engineFor } from '../projects/engine.ts'
+import { buildFilesZip } from '../projects/build-files.ts'
 import { cleanPath } from '../storage/paths.ts'
 
 const BuildParams = z.object({ id: ProjectId, buildId: z.string().regex(/^[a-z0-9]+-[a-z0-9]+$/) })
@@ -128,6 +129,20 @@ export const compileRoutes: FastifyPluginAsyncZod<Deps> = async (app, deps) => {
       await projects.requireAccess(id, requireUser(req).id, 'viewer')
       const result = await queue.synctex({ kind: 'pdf', projectId: id, buildId, ...req.query })
       return { position: result.code ?? null }
+    },
+  )
+
+  app.get(
+    `/projects/:id/builds/:buildId/${BUILD_FILES_ZIP}`,
+    { schema: { params: BuildParams } },
+    async (req, reply) => {
+      const { id, buildId } = req.params
+      await projects.requireAccess(id, requireUser(req).id, 'viewer')
+      const archive = await buildFilesZip(path.join(deps.outputsDir, id, buildId))
+      return reply.type('application/zip')
+        .header('content-disposition', `attachment; filename="${BUILD_FILES_ZIP}"`)
+        .header('cache-control', 'private, no-store')
+        .send(archive)
     },
   )
 

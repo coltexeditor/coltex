@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent as ReactMouseEvent } from 'react'
+import { memo, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import {
   BookMarked,
   ChevronDown,
@@ -192,7 +192,7 @@ function NameInput({ initial, onDone }: { initial: string; onDone: (value: strin
   )
 }
 
-export function FileTree(props: FileTreeProps) {
+export const FileTree = memo(function FileTree(props: FileTreeProps) {
   const { projectId, files, folders, activePath, canEdit, peers = [] } = props
   const tree = useMemo(() => buildTree(files, folders), [files, folders])
   const viewers = useMemo(() => {
@@ -488,4 +488,4 @@ export function FileTree(props: FileTreeProps) {
       )}
     </div>
   )
-}
+})

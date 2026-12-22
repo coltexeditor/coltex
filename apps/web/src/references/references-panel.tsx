@@ -14,7 +14,8 @@ import { Spinner } from '@/components/ui/spinner'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { api } from '@/lib/api'
 import { intlLocale, plural, t, tr } from '@/lib/i18n'
-import { filterEntries, parseBib, type BibEntry } from './bib'
+import { BibliographyOutput } from '@/components/build-files'
+import { duplicateEntries, filterEntries, parseBib, type BibEntry } from './bib'
 
 const NEW_FILE = 'references.bib'
 const WHOLE_LIBRARY = '__all__'
@@ -48,9 +49,9 @@ export function ReferencesPanel({
   canType,
   bibPaths,
   bibSources,
-  version,
   getView,
-  onClose,
+  bblBuild,
+  onJump,
 }: {
   projectId: string
   /** May change files (DOI, Zotero). */
@@ -58,11 +59,10 @@ export function ReferencesPanel({
   /** May insert citations (editors, and reviewers as suggestions). */
   canType: boolean
   bibPaths: string[]
-  bibSources: () => { path: string; content: string }[]
-  /** Changes whenever the .bib contents were read again. */
-  version: unknown
+  bibSources: { path: string; content: string }[]
   getView: () => EditorView | null | undefined
-  onClose: () => void
+  bblBuild?: string
+  onJump: (file: string, line: number) => void
 }) {
   const [tab, setTab] = useState<Tab>('cite')
   const [links, setLinks] = useState<ReferenceLink[]>()
@@ -84,7 +84,8 @@ export function ReferencesPanel({
           </TabsList>
         </Tabs>
       </div>
-      {tab === 'cite' && <CiteTab bibSources={bibSources} version={version} canType={canType} getView={getView} />}
+      {tab === 'cite' && <CiteTab bibSources={bibSources} canType={canType} getView={getView}
+        onJump={onJump} projectId={projectId} bblBuild={bblBuild} />}
       {tab === 'add' && canEdit && <AddTab projectId={projectId} bibPaths={bibPaths.filter(p => !linked.has(p))} />}
       {tab === 'zotero' && canEdit && <ZoteroTab projectId={projectId} links={links} onChanged={loadLinks} />}
     </div>
@@ -92,20 +93,26 @@ export function ReferencesPanel({
 }
 
 function CiteTab({
+  projectId,
+  bblBuild,
+  onJump,
   bibSources,
-  version,
   canType,
   getView,
 }: {
-  bibSources: () => { path: string; content: string }[]
-  version: unknown
+  projectId: string
+  bblBuild?: string
+  onJump: (file: string, line: number) => void
+  bibSources: { path: string; content: string }[]
   canType: boolean
   getView: () => EditorView | null | undefined
 }) {
   const [query, setQuery] = useState('')
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const entries = useMemo(() => bibSources().flatMap(s => parseBib(s.path, s.content)), [bibSources, version])
-  const shown = useMemo(() => filterEntries(entries, query), [entries, query])
+  const [filter, setFilter] = useState<'key' | 'doi'>()
+  const entries = useMemo(() => bibSources.flatMap(s => parseBib(s.path, s.content)), [bibSources])
+  const duplicates = useMemo(() => duplicateEntries(entries), [entries])
+  const active = filter && duplicates[filter].size ? filter : undefined
+  const shown = useMemo(() => filterEntries(active ? [...duplicates[active]] : entries, query), [entries, active, duplicates, query])
 
   const pick = (entry: BibEntry) => {
     const view = getView()
@@ -117,18 +124,29 @@ function CiteTab({
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="grid shrink-0 gap-1.5 p-3 pb-2">
         <Input value={query} onChange={e => setQuery(e.target.value)} placeholder={t('Search by author, title, year or key')} className="h-8" autoFocus />
-        <p className="text-xs text-muted-foreground">
+        <div className="flex flex-wrap items-center justify-between gap-1 text-xs text-muted-foreground">
           {entries.length
             ? t('{n} of {total} entries.', { n: shown.length, total: entries.length })
             : t('No .bib entries in this project yet.')}
-        </p>
+          {bblBuild && <BibliographyOutput projectId={projectId} buildId={bblBuild} />}
+        </div>
+        {(duplicates.key.size > 0 || duplicates.doi.size > 0) && (
+          <div className="flex flex-wrap gap-1">
+            {(['key', 'doi'] as const).map(kind => duplicates[kind].size > 0 && (
+              <Button key={kind} size="sm" className="h-7 px-2 text-xs" variant={active === kind ? 'secondary' : 'outline'}
+                aria-pressed={active === kind} onClick={() => setFilter(active === kind ? undefined : kind)}>
+                {kind === 'key' ? t('Duplicate keys') : t('Duplicate DOIs')} · {duplicates[kind].size}
+              </Button>
+            ))}
+          </div>
+        )}
       </div>
       <ul className="min-h-0 flex-1 overflow-y-auto pb-2">
         {shown.slice(0, SHOWN).map(e => (
-          <li key={`${e.path}:${e.key}`}>
+          <li key={`${e.path}:${e.offset}`} className="border-b border-border/50 pb-1.5">
             <button
               type="button"
-              className="grid w-full gap-0.5 px-3 py-1.5 text-left hover:bg-accent disabled:cursor-default disabled:hover:bg-transparent"
+              className="grid w-full gap-0.5 px-3 pt-1.5 pb-0.5 text-left hover:bg-accent disabled:cursor-default disabled:hover:bg-transparent"
               disabled={!canType}
               onMouseDown={ev => ev.preventDefault()}
               onClick={() => pick(e)}
@@ -138,8 +156,10 @@ function CiteTab({
               <span className="truncate text-xs text-muted-foreground">
                 {[e.authors, e.year, e.venue].filter(Boolean).join(' · ')}
               </span>
-              <span className="truncate font-mono text-[11px] text-muted-foreground">{e.key}</span>
+              <span className="truncate font-mono text-[11px] text-muted-foreground">{e.key}{e.doi && ` · ${e.doi}`}</span>
             </button>
+            <button className="mx-3 block max-w-[calc(100%-1.5rem)] truncate text-left font-mono text-[11px] text-primary hover:underline"
+              title={`${e.path}:${e.line}`} onClick={() => onJump(e.path, e.line)}>{e.path}:{e.line}</button>
           </li>
         ))}
         {shown.length > SHOWN && (

@@ -77,7 +77,7 @@ export function searchFiles(
     for (let m = pattern.exec(content); m; m = pattern.exec(content)) {
       if (m[0] === '') {
         // An empty match (e.g. a*) finds nothing to show or replace; move on.
-        pattern.lastIndex++
+        pattern.lastIndex += (content.codePointAt(pattern.lastIndex) ?? 0) > 0xffff ? 2 : 1
         continue
       }
       if (matches.length >= limit) return { matches, truncated: true }

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest'
 import { EditorState } from '@codemirror/state'
 import { CompletionContext, type CompletionResult, type CompletionSource } from '@codemirror/autocomplete'
 import { syntaxTree, ensureSyntaxTree } from '@codemirror/language'
-import { bibtex, buildProjectMetadata, extractBibKeys, extractTexMetadata, latex, setMetadata } from '../src/index'
+import { bibtex, buildProjectMetadata, extractBibKeys, extractTexMetadata, latex, MetadataCache, setMetadata } from '../src/index'
 
 function stateFor(doc: string, files = new Map<string, string>()) {
   const state = EditorState.create({ doc, extensions: [latex()] })
@@ -58,6 +58,22 @@ Text with $E=mc^2$ and \cite{knuth84}.
 })
 
 describe('project metadata', () => {
+  test('cached completions follow edits, deletions and renames without losing shared labels', () => {
+    const cache = new MetadataCache()
+    const text = new Map([['a.tex', '\\label{x}\\usepackage{amsmath}'], ['b.tex', '\\label{x}'], ['ref.bib', '@book{old,}']])
+    const build = () => buildProjectMetadata([...text.keys()].map(path => ({ path, binary: false })), text, undefined, cache)
+    const before = build()
+    text.set('a.tex', '\\label{y}')
+    text.delete('ref.bib')
+    text.set('new.bib', '@book{new,}')
+    const next = build()
+    expect([...before.referenceKeys]).toEqual(['old'])
+    expect([...next.referenceKeys]).toEqual(['new'])
+    expect([...next.labels].sort()).toEqual(['x', 'y'])
+    expect(next.packageNames.size).toBe(0)
+    expect(next.fileTreeData.docs.map(f => f.name)).toEqual(['a.tex', 'b.tex', 'new.bib'])
+  })
+
   test('labels and packages ignore comments', () => {
     const meta = extractTexMetadata(String.raw`\usepackage[utf8]{inputenc}
 \usepackage{amsmath, graphicx}

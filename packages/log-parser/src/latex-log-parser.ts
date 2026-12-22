@@ -115,7 +115,7 @@ export default class LatexParser {
           throw new Error('LatexParser Error: currentError is undefined')
         }
         this.currentError.content += this.log
-          .linesUpToNextMatchingLine(/^l\.[0-9]+/)
+          .linesUpToNextMatchingLine(/^l\.[0-9]+/, true)
           .join('\n')
         this.currentError.content += '\n'
         this.currentError.content += this.log
@@ -372,7 +372,8 @@ export default class LatexParser {
     }
     const hashes = new Set()
 
-    const hashEntry = (entry: LatexLogEntry) => entry.raw
+    // Two chapters can produce the same warning at the same line number.
+    const hashEntry = (entry: LatexLogEntry) => JSON.stringify([entry.file, entry.line, entry.raw])
 
     data.forEach(item => {
       const hash = hashEntry(item)
@@ -421,14 +422,15 @@ class LogText {
       if (
         prevLine.length === LOG_WRAP_LIMIT &&
         prevLine.slice(-3) !== '...' &&
-        currentLine.charAt(0) !== '!'
+        currentLine.charAt(0) !== '!' &&
+        !FILE_LINE_ERROR_REGEX.test(currentLine)
       ) {
         this.lines[this.lines.length - 1] += currentLine
       } else {
         this.lines.push(currentLine)
       }
     }
-    this.row = 0
+    this.row = -1
   }
 
   nextLine(): string | false {
@@ -458,7 +460,7 @@ class LogText {
         break
       }
 
-      if (stopAtError && nextLine.match(/^! /)) {
+      if (stopAtError && (nextLine.startsWith('! ') || FILE_LINE_ERROR_REGEX.test(nextLine))) {
         this.rewindLine()
         break
       }

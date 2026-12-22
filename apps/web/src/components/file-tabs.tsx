@@ -11,6 +11,7 @@ import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, Command
 import { Dialog, DialogContent, DialogTitle } from './ui/dialog.tsx'
 
 const tabType = 'application/x-coltex-tab'
+const PAGE_SIZE = 60
 const basename = (path: string) => path.slice(path.lastIndexOf('/') + 1)
 
 export type EditorCommand = {
@@ -125,18 +126,33 @@ type PickerProps = Pick<Props, 'files' | 'tabs' | 'active' | 'commands' | 'onOpe
 
 function QuickOpen({ initial, field, files, tabs, active, commands, onOpen, choose }: PickerProps) {
   const [input, setInput] = useState(initial)
+  const [limit, setLimit] = useState(PAGE_SIZE)
+  const search = (text: string) => {
+    setInput(text)
+    setLimit(PAGE_SIZE)
+  }
   const paths = useMemo(() => new Set(files.map(file => file.path)), [files])
   const query = quickOpenQuery(input, paths)
   const palette = query.mode === 'commands'
   const line = palette ? undefined : query.line
+  // cmdk normally mounts every option before filtering. Rank large projects
+  // first so a match beyond the mounted page is still found on the first key.
+  const candidates = useMemo(() => {
+    if (palette) return []
+    const allowed = !line ? files : files.filter(f => !f.binary && (query.search || f.path === active))
+    if (allowed.length <= PAGE_SIZE || !query.search) return allowed
+    return allowed.map(file => ({ file, score: defaultFilter(file.path, query.search) }))
+      .filter(item => item.score > 0).sort((a, b) => b.score - a.score).map(item => item.file)
+  }, [files, active, palette, line, query.search])
   const recent = tabs.recent.slice(0, 10).map(t => t.path)
+  const visible = candidates.slice(0, limit)
+  const more = limit < candidates.length
   const title = palette ? t('Command palette') : t('Open file')
   const setMode = (prefix: string) => {
-    setInput(prefix)
+    search(prefix)
     field.current?.focus()
   }
   const item = (file: FileEntry) => {
-    if (line && (file.binary || (!query.search && file.path !== active))) return null
     return (
       <CommandItem key={file.path} value={file.path} onSelect={() => choose(() => onOpen(file.path, file.binary, line))}>
         {file.binary ? <File /> : <FileText />}
@@ -159,8 +175,11 @@ function QuickOpen({ initial, field, files, tabs, active, commands, onOpen, choo
         const { search } = quickOpenQuery(raw, paths)
         return search ? defaultFilter(value, search) : 1
       }}>
-        <CommandInput ref={field} value={input} onValueChange={setInput} placeholder={t('Search files')} />
-        <CommandList className="max-h-[min(22rem,48dvh)]">
+        <CommandInput ref={field} value={input} onValueChange={search} placeholder={t('Search files')} />
+        <CommandList className="max-h-[min(22rem,48dvh)]" onScroll={event => {
+          const el = event.currentTarget
+          if (more && el.scrollHeight - el.scrollTop - el.clientHeight < 120) setLimit(limit + PAGE_SIZE)
+        }}>
           <CommandEmpty>
             {input === ':' ? <span className="font-mono">{active}:42</span> : palette ? t('No results') : t('No files found.')}
           </CommandEmpty>
@@ -175,8 +194,8 @@ function QuickOpen({ initial, field, files, tabs, active, commands, onOpen, choo
             </CommandGroup>
           ) : (
             <>
-              <CommandGroup heading={t('Recent')}>{recent.map(path => files.find(f => f.path === path)).map(file => file && item(file))}</CommandGroup>
-              <CommandGroup heading={t('Files')}>{files.filter(f => !recent.includes(f.path)).map(item)}</CommandGroup>
+              <CommandGroup heading={t('Recent')}>{recent.map(path => candidates.find(f => f.path === path)).map(file => file && item(file))}</CommandGroup>
+              <CommandGroup heading={t('Files')}>{visible.filter(f => !recent.includes(f.path)).map(item)}</CommandGroup>
             </>
           )}
         </CommandList>

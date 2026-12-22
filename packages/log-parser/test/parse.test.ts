@@ -30,6 +30,21 @@ test('parses errors with file and line relative to compile dir', () => {
   assert.equal(warn.line, 7)
 })
 
+test('deduplicates a warning per location without losing a second chapter', () => {
+  const warning = 'LaTeX Warning: Same warning on input line 4.'
+  const log = ['(./main.tex', '(./a.tex', warning, warning, ')', '(./b.tex', warning, ')', ')'].join('\n')
+  assert.deepEqual(parseLatexLog(log, '/work/p1').map(d => [d.file, d.line]), [['a.tex', 4], ['b.tex', 4]])
+})
+
+test('an error without a source excerpt does not swallow the following file and line', () => {
+  const log = './a.tex:15: First error.\n./b.tex:5: Second error.\nl.5 \\foo\n\n\n'
+  const errors = parseLatexLog(log, '/work/p1')
+  assert.deepEqual(errors.map(d => [d.file, d.line, d.message]), [
+    ['a.tex', 15, 'First error.'], ['b.tex', 5, 'Second error.'],
+  ])
+  assert.doesNotMatch(errors[0]!.raw, /Second error/)
+})
+
 test('parses a real XeLaTeX + ctex log from the compiler container', async () => {
   const { readFile } = await import('node:fs/promises')
   const log = await readFile(new URL('./fixtures/xelatex-ctex-undefined.log', import.meta.url), 'utf8')

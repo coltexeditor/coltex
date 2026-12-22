@@ -151,7 +151,7 @@ export function PdfWindowPage({ projectId }: { projectId: string }) {
             window.opener?.focus()
           } : undefined} />
       </div>
-      {result && <LogPanel panel={buildPanel} onChange={setBuildPanel} result={result} projectId={projectId}
+      {result && <LogPanel diagnosticSources={state?.diagnosticSources} panel={buildPanel} onChange={setBuildPanel} result={result} projectId={projectId}
         onJump={(file, line) => { if (connected) send({ type: 'open', file, line }) }} canFix={state?.canFix}
         onAskAi={canAsk ? d => {
           send({ type: 'ask-log', buildId: result.buildId, index: d && result.diagnostics.indexOf(d) })

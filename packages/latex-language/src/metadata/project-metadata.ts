@@ -51,26 +51,53 @@ export function buildFolder(files: { path: string; binary: boolean }[]): Folder 
   return root
 }
 
+type SourceMetadata = { labels: string[]; packages: string[]; keys: string[] }
+type ProjectFiles = { path: string; binary: boolean }[]
+
+/** One cache per editor. Reuse parsing, never the mutable completion sets. */
+export class MetadataCache {
+  private sources = new Map<string, { text: string; data: SourceMetadata }>()
+  private tree?: { files: ProjectFiles; folder: Folder }
+
+  folder(files: ProjectFiles) {
+    if (this.tree?.files !== files) this.tree = { files, folder: buildFolder(files) }
+    return this.tree.folder
+  }
+
+  prune(contents: Map<string, string>) {
+    for (const path of this.sources.keys()) if (!contents.has(path)) this.sources.delete(path)
+  }
+
+  read(path: string, text: string) {
+    const previous = this.sources.get(path)
+    if (previous?.text === text) return previous.data
+    const data = /\.bib$/i.test(path)
+      ? { labels: [], packages: [], keys: extractBibKeys(text) }
+      : { ...extractTexMetadata(text), keys: [] }
+    this.sources.set(path, { text, data })
+    return data
+  }
+}
+
 export function buildProjectMetadata(
   files: { path: string; binary: boolean }[],
   contents: Map<string, string>,
   /** Overleaf's package → commands mapping (`loadPackageCommands`), once loaded. */
   packageCommands?: Record<string, PackageCommand[]>,
+  cache = new MetadataCache(),
 ): Metadata {
   const labels = new Set<string>()
   const packageNames = new Set<string>()
   const referenceKeys = new Set<string>()
+  cache.prune(contents)
   for (const [path, text] of contents) {
-    const lower = path.toLowerCase()
-    if (lower.endsWith('.bib')) {
-      for (const key of extractBibKeys(text)) referenceKeys.add(key)
-    } else if (/\.(tex|sty|cls|ltx)$/.test(lower)) {
-      const meta = extractTexMetadata(text)
-      meta.labels.forEach(l => labels.add(l))
-      meta.packages.forEach(p => packageNames.add(p))
-    }
+    if (!/\.(tex|sty|cls|ltx|bib)$/i.test(path)) continue
+    const meta = cache.read(path, text)
+    for (const key of meta.keys) referenceKeys.add(key)
+    for (const label of meta.labels) labels.add(label)
+    for (const name of meta.packages) packageNames.add(name)
   }
   // As in Overleaf: the commands of every package the project loads.
   const commands = packageCommands ? [...packageNames].flatMap(name => packageCommands[name] ?? []) : []
-  return { labels, packageNames, referenceKeys, commands, fileTreeData: buildFolder(files) }
+  return { labels, packageNames, referenceKeys, commands, fileTreeData: cache.folder(files) }
 }

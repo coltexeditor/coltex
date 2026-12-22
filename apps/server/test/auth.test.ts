@@ -3,6 +3,7 @@ import path from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { eq } from 'drizzle-orm'
+import { readProjectZip } from '../src/projects/zip.ts'
 import { aiGroups, aiUserGroups, user } from '../src/db/schema.ts'
 import { cookieFrom, createTestApp } from './helpers.ts'
 
@@ -132,6 +133,17 @@ describe('accounts and project permissions', () => {
     assert.equal((await get('output.toc', adminCookie)).statusCode, 404)
     assert.equal((await get('output.fls', adminCookie)).statusCode, 400)
     assert.equal((await get('main.bbl', adminCookie)).statusCode, 400)
+    await fs.writeFile(path.join(dir, 'output.fls'), 'internal')
+    await fs.symlink('output.fls', path.join(dir, 'output.toc'))
+    assert.equal((await get('build-files.zip', aliceCookie)).statusCode, 404)
+    const archive = await get('build-files.zip', adminCookie)
+    assert.equal(archive.statusCode, 200)
+    assert.match(archive.headers['content-type']!, /^application\/zip/)
+    const { files } = await readProjectZip(archive.rawPayload)
+    assert.deepEqual([...files.keys()].sort(), ['output.aux', 'output.bbl', 'output.blg', 'output.ind'])
+    assert.equal(files.get('output.bbl')?.toString(), 'Éclair <b>output.bbl</b>\n')
+    const expired = await t.app.inject({ url: `/api/projects/${projectId}/builds/old-123/build-files.zip`, headers: { cookie: adminCookie } })
+    assert.equal(expired.statusCode, 404)
   })
 
   test('viewers can read and compile but not write; editors can write', async () => {

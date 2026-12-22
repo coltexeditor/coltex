@@ -1,6 +1,6 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { filterEntries, parseBib } from '../src/references/bib.ts'
+import { duplicateEntries, filterEntries, parseBib } from '../src/references/bib.ts'
 
 const BIB = String.raw`% A comment
 @string{nat = "Nature"}
@@ -23,6 +23,21 @@ const BIB = String.raw`% A comment
 `
 
 describe('bibliography parsing for the citation picker', () => {
+  test('finds repeated keys and normalized DOIs, without merging or hiding source entries', () => {
+    const entries = [
+      ...parseBib('a.bib', [
+        '@comment{ @misc{hidden, title="Ignored"} }',
+        '@book(law, title="Tests (revised)", doi={https://doi.org/10.1234/ABC})',
+        '@article{law, title={Methods}} @misc{Law, year=2026}',
+      ].join('\r\n')),
+      ...parseBib('sub/b.bib', '\n@misc{other, doi="doi:10.1234/abc"}'),
+    ]
+    assert.deepEqual(entries.map(e => [e.key, e.line]), [['law', 2], ['law', 3], ['Law', 3], ['other', 2]])
+    const duplicates = duplicateEntries(entries)
+    assert.deepEqual([...duplicates.key].map(e => e.title), ['Tests (revised)', 'Methods'])
+    assert.deepEqual([...duplicates.doi].map(e => e.key), ['law', 'other'])
+    assert.deepEqual(filterEntries(entries, 'sub/b.bib 10.1234/ABC').map(e => e.key), ['other'])
+  })
   test('keys, titles, surnames, years and venues', () => {
     const entries = parseBib('refs.bib', BIB)
     assert.deepEqual(

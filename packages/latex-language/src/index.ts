@@ -3,7 +3,7 @@ export { bibtex } from './languages/bibtex/index'
 /** Spell checking reads the plain-text spans of a line from the syntax tree. */
 export { getNormalTextSpansFromLine } from './utils/tree-query'
 export { metadataState, setMetadata, setMetadataEffect, type Metadata, type PackageCommand } from './extensions/language'
-export { buildProjectMetadata, extractBibKeys, extractTexMetadata, buildFolder } from './metadata/project-metadata'
+export { buildProjectMetadata, extractBibKeys, extractTexMetadata, buildFolder, MetadataCache } from './metadata/project-metadata'
 export { loadPackageCommands, type PackageCommands } from './metadata/package-commands'
 export { countProjectWords, emptyWordCountData, SourceSnapshot } from './word-count/project-snapshot'
 export type { WordCountData } from './word-count/word-count-data'

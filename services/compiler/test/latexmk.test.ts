@@ -68,13 +68,16 @@ test('BibTeX outputs survive incremental builds but disappear when the bibliogra
     const run = await runLatexmk(dir, 'main.tex', 'pdflatex', 60_000)
     assert.equal(run.exitCode, 0, run.output)
     const dest = await fs.mkdtemp(path.join(dir, 'build-'))
-    return collectOutputs(dir, dest, before, true)
+    return { files: await collectOutputs(dir, dest, before, true), dest }
   }
-  for (const files of [await build(), await build()]) {
+  for (const { files, dest } of [await build(), await build()]) {
     for (const name of ['output.bbl', 'output.aux', 'output.blg']) assert.ok(files.includes(name), name)
+    const bbl = await fs.readFile(path.join(dest, 'output.bbl'), 'utf8')
+    assert.ok(bbl.includes('\\bibitem{work}'))
+    assert.equal(bbl, await fs.readFile(path.join(dir, 'output.bbl'), 'utf8'))
   }
   await fs.writeFile(path.join(dir, 'main.tex'), MAIN.replace('\\input{data.bar}', 'No bibliography.'))
-  const files = await build()
+  const { files } = await build()
   assert.ok(files.includes('output.aux'))
   assert.ok(!files.includes('output.bbl'))
   assert.ok(!files.includes('output.blg'))

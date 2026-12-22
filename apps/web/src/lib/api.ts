@@ -248,8 +248,8 @@ export const api = {
 
   deleteProject: (id: string) => request<void>(`/api/projects/${id}`, { method: 'DELETE' }),
 
-  readText: async (id: string, path: string) => {
-    const res = await fetch(filesUrl(id, path))
+  readText: async (id: string, path: string, signal?: AbortSignal) => {
+    const res = await fetch(filesUrl(id, path), { signal })
     if (!res.ok) throw new ApiError(res.status, `Failed to read ${path}`)
     return res.text()
   },
@@ -282,8 +282,8 @@ export const api = {
     request<CompileResult>(`/api/projects/${id}/compile`, json('POST', options)),
 
   /** Current text of the project's .tex files, after flushing live edits (for the word count). */
-  projectSources: (id: string, include: 'tex' | 'text' = 'tex') =>
-    request<ProjectSources>(`/api/projects/${id}/sources${include === 'text' ? '?include=text' : ''}`),
+  projectSources: (id: string, include: 'tex' | 'text' = 'tex', signal?: AbortSignal) =>
+    request<ProjectSources>(`/api/projects/${id}/sources${include === 'text' ? '?include=text' : ''}`, { signal }),
   // Git bridge tokens (the token itself only comes back when created).
   gitTokens: () => request<GitToken[]>('/api/me/git-tokens'),
   createGitToken: (body: CreateGitTokenBody) => request<CreatedGitToken>('/api/me/git-tokens', json('POST', body)),

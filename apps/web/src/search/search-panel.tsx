@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, ChevronRight, RefreshCw } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -9,7 +9,11 @@ import { confirmDialog } from '@/components/confirm'
 import { api } from '@/lib/api'
 import { plural, t } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
-import { replacementFor, searchFiles, type SearchMatch, type SearchOptions } from './project-search'
+import { replacementFor, type SearchMatch, type SearchOptions } from './project-search'
+
+import { useProjectSearch } from './use-project-search.ts'
+
+const PAGE_SIZE = 80
 
 /**
  * Search (and replace) across the project's text files. The files are read
@@ -38,46 +42,24 @@ export function SearchPanel({
   const [caseSensitive, setCaseSensitive] = useState(false)
   const [regex, setRegex] = useState(false)
   const [wholeWord, setWholeWord] = useState(false)
-  const [result, setResult] = useState<{ matches: SearchMatch[]; truncated: boolean }>()
-  const [error, setError] = useState<string>()
-  const [busy, setBusy] = useState(false)
+  const [visible, setVisible] = useState(PAGE_SIZE)
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
   const [selected, setSelected] = useState<string>()
   const input = useRef<HTMLInputElement>(null)
-  const generation = useRef(0)
+  const list = useRef<HTMLDivElement>(null)
 
   const options: SearchOptions = useMemo(
     () => ({ query, caseSensitive, regex, wholeWord }),
     [query, caseSensitive, regex, wholeWord],
   )
 
-  const run = useCallback(async () => {
-    const run = ++generation.current
-    if (!options.query) {
-      setResult(undefined)
-      setError(undefined)
-      return
-    }
-    setBusy(true)
-    try {
-      const { files } = await api.projectSources(projectId, 'text')
-      if (run !== generation.current) return
-      setResult(searchFiles(files, options))
-      setError(undefined)
-    } catch (e) {
-      if (run !== generation.current) return
-      setResult(undefined)
-      setError((e as Error).message)
-    } finally {
-      if (run === generation.current) setBusy(false)
-    }
-  }, [projectId, options])
-
-  // Search as you type, a moment after the last key.
+  const { result, error, run, signal, loading, replacing, setReplacing } = useProjectSearch(projectId, options)
+  const busy = replacing || loading
   useEffect(() => {
-    const timer = window.setTimeout(() => void run(), 300)
-    return () => window.clearTimeout(timer)
-  }, [run])
+    setVisible(PAGE_SIZE)
+    setSelected(undefined)
+    if (list.current) list.current.scrollTop = 0
+  }, [result])
 
   // Every Ctrl/Cmd+F lands in the search box, with the selection (one line of it) if there is one.
   useEffect(() => {
@@ -98,7 +80,9 @@ export function SearchPanel({
     return [...map].sort(([a], [b]) => Number(b === currentPath) - Number(a === currentPath))
   }, [result, currentPath])
 
+  const incomplete = result?.truncated || groups.length > 1000
   const replace = async (matches: SearchMatch[]) => {
+    if (!signal || signal.aborted || busy) return
     const byFile = new Map<string, { from: number; to: number; expected: string; insert: string }[]>()
     for (const m of matches) {
       const edit = { from: m.from, to: m.to, expected: m.matched, insert: replacementFor(m, replacement, regex) }
@@ -106,7 +90,7 @@ export function SearchPanel({
       if (list) list.push(edit)
       else byFile.set(m.path, [edit])
     }
-    setBusy(true)
+    setReplacing(true)
     try {
       const res = await api.replaceInProject(projectId, { files: [...byFile].map(([path, edits]) => ({ path, edits })) })
       if (res.skipped.length) {
@@ -116,14 +100,13 @@ export function SearchPanel({
     } catch (e) {
       toast.error((e as Error).message)
     } finally {
-      setBusy(false)
-      void run()
+      setReplacing(false)
     }
   }
 
   const replaceAll = async () => {
     const matches = result?.matches ?? []
-    if (!matches.length) return
+    if (!matches.length || incomplete || busy) return
     const ok = await confirmDialog({
       title: t('Replace all matches?'),
       description: t('{n} matches in {files} files will be replaced. The current state is saved as a version first, so you can restore it from the history.', {
@@ -147,6 +130,20 @@ export function SearchPanel({
   )
 
   const count = result?.matches.length ?? 0
+  // Rendering is paged separately from matching and replacement.
+  const rows = useMemo(() => {
+    let remaining = visible
+    const page = []
+    for (const [path, matches] of groups) {
+      if (remaining <= 0) break
+      const open = !collapsed.has(path)
+      const shown = open ? matches.slice(0, remaining) : []
+      page.push({ path, open, shown, total: matches.length })
+      remaining -= Math.max(1, shown.length)
+    }
+    return { page, more: page.length < groups.length || page.some(row => row.open && row.shown.length < row.total) }
+  }, [visible, groups, collapsed])
+  const more = () => setVisible(n => n + PAGE_SIZE)
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -159,7 +156,8 @@ export function SearchPanel({
             placeholder={t('Search in project')}
             onChange={e => setQuery(e.target.value)}
             onKeyDown={e => {
-              if (e.key === 'Enter') void run()
+              if (e.nativeEvent.isComposing) return
+              if (e.key === 'Enter' && !busy) void run()
               if (e.key === 'Escape') onClose()
             }}
             className="h-8"
@@ -167,14 +165,14 @@ export function SearchPanel({
           {toggle(t('Match case'), caseSensitive, setCaseSensitive, 'Aa')}
           {toggle(t('Whole word'), wholeWord, setWholeWord, 'ab')}
           {toggle(t('Regular expression'), regex, setRegex, '.*')}
-          <Button variant="ghost" size="icon-sm" onClick={() => void run()} aria-label={t('Search again')} disabled={!query}>
+          <Button variant="ghost" size="icon-sm" onClick={() => void run()} aria-label={t('Search again')} disabled={!query || busy}>
             <RefreshCw className={cn(busy && 'animate-spin')} />
           </Button>
         </div>
         {canReplace && (
           <div className="flex items-center gap-1">
             <Input value={replacement} placeholder={t('Replace with')} onChange={e => setReplacement(e.target.value)} className="h-8" />
-            <Button variant="outline" size="sm" className="h-8 shrink-0" disabled={!count || busy} onClick={() => void replaceAll()}>
+            <Button variant="outline" size="sm" className="h-8 shrink-0" disabled={!count || busy || incomplete} onClick={() => void replaceAll()}>
               {t('Replace all')}
             </Button>
           </div>
@@ -187,6 +185,7 @@ export function SearchPanel({
               <>
                 {plural(count, '1 result', '{n} results')} · {plural(groups.length, 'in 1 file', 'in {n} files')}
                 {result.truncated && ` · ${t('showing the first {n}', { n: count })}`}
+                {canReplace && incomplete && <p className="mt-1 text-amber-700 dark:text-amber-400">{t('Narrow your search to replace all matches.')}</p>}
               </>
             ) : (
               t('No results')
@@ -197,9 +196,11 @@ export function SearchPanel({
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto py-1">
-        {groups.map(([path, matches]) => {
-          const open = !collapsed.has(path)
+      <div ref={list} className="min-h-0 flex-1 overflow-y-auto py-1" onScroll={e => {
+        const el = e.currentTarget
+        if (rows.more && el.scrollHeight - el.scrollTop - el.clientHeight < 160) more()
+      }}>
+        {rows.page.map(({ path, open, shown, total }) => {
           return (
             <div key={path}>
               <button
@@ -216,10 +217,10 @@ export function SearchPanel({
               >
                 {open ? <ChevronDown className="size-3.5 shrink-0" /> : <ChevronRight className="size-3.5 shrink-0" />}
                 <span className="min-w-0 truncate">{path}</span>
-                <span className="ml-auto shrink-0 rounded bg-muted px-1.5 text-xs text-muted-foreground">{matches.length}</span>
+                <span className="ml-auto shrink-0 rounded bg-muted px-1.5 text-xs text-muted-foreground">{total}</span>
               </button>
               {open &&
-                matches.map(m => {
+                shown.map(m => {
                   const key = `${m.path}:${m.from}`
                   return (
                     <div key={key} className={cn('group flex items-start', selected === key && 'bg-accent')}>
@@ -255,6 +256,7 @@ export function SearchPanel({
             </div>
           )
         })}
+        {rows.more && <Button variant="ghost" size="sm" className="w-full" onClick={more}>{t('Load more')}</Button>}
       </div>
     </div>
   )

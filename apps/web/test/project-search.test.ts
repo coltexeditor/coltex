@@ -45,6 +45,7 @@ describe('project search', () => {
   test('regular expressions, empty matches and limits', () => {
     assert.equal(searchFiles(files, { ...opts, query: 'colou?rs?', regex: true }).matches.length, 5)
     assert.equal(searchFiles(files, { ...opts, query: 'x*', regex: true }).matches.length, 0)
+    assert.equal(searchFiles([{ path: 'u.tex', content: '📝x' }], { ...opts, query: 'x*', regex: true }).matches.length, 1)
     assert.throws(() => searchFiles(files, { ...opts, query: '(', regex: true }))
     const limited = searchFiles(files, { ...opts, query: 'o' }, 3)
     assert.equal(limited.matches.length, 3)

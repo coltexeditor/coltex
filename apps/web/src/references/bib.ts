@@ -8,6 +8,9 @@ export type BibEntry = {
   key: string
   type: string
   path: string
+  line: number
+  offset: number
+  doi: string
   title: string
   authors: string
   year: string
@@ -36,12 +39,9 @@ function fields(body: string): Map<string, string> {
           j++
           continue
         }
-        if (open === '{') {
-          if (ch === '{') depth++
-          else if (ch === '}' && --depth === 0) break
-        } else if (ch === close && j > i) {
-          break
-        }
+        if (ch === '{') depth++
+        else if (ch === '}' && --depth === 0 && open === '{') break
+        else if (ch === close && depth === 0 && j > i) break
       }
       value = body.slice(i + 1, j)
       i = j + 1
@@ -79,21 +79,36 @@ function surnames(authors: string): string {
 
 export function parseBib(path: string, text: string): BibEntry[] {
   const entries: BibEntry[] = []
-  const start = /@([A-Za-z]+)\s*[{(]\s*([^,\s]+)\s*,/g
+  const start = /@([A-Za-z]+)\s*([{(])/g
+  const key = /\s*([^,\s{}()]+)\s*,/y
+  let line = 1
+  let cursor = 0
   for (let m = start.exec(text); m; m = start.exec(text)) {
     const type = m[1]!.toLowerCase()
-    if (type === 'comment' || type === 'string' || type === 'preamble') continue
-    // The entry runs to its closing brace.
-    let depth = 1
+    const skip = type === 'comment' || type === 'string' || type === 'preamble'
+    key.lastIndex = start.lastIndex
+    const id = skip ? undefined : key.exec(text)?.[1]
+    if (!skip && !id) continue
+    const close = m[2] === '(' ? ')' : '}'
+    let depth = 0
+    let quoted = false
     let j = start.lastIndex
-    for (; j < text.length && depth > 0; j++) {
+    for (; j < text.length; j++) {
       if (text[j] === '\\') j++
       else if (text[j] === '{') depth++
-      else if (text[j] === '}') depth--
+      else if (text[j] === '}' && depth) depth--
+      else if (!depth && text[j] === '"' && type !== 'comment') quoted = !quoted
+      else if (!depth && !quoted && text[j] === close) break
     }
-    const f = fields(text.slice(start.lastIndex, j - 1))
+    start.lastIndex = j + 1
+    if (!id) continue
+    while (cursor < m.index) if (text[cursor++] === '\n') line++
+    const f = fields(text.slice(key.lastIndex, j))
     entries.push({
-      key: m[2]!,
+      key: id,
+      line,
+      offset: m.index,
+      doi: (f.get('doi') ?? '').trim().replace(/^(?:doi:\s*|https?:\/\/(?:dx\.)?doi\.org\/)/i, '').toLowerCase(),
       type,
       path,
       title: plainText(f.get('title') ?? ''),
@@ -101,17 +116,30 @@ export function parseBib(path: string, text: string): BibEntry[] {
       year: (f.get('year') ?? f.get('date') ?? '').match(/\d{4}/)?.[0] ?? '',
       venue: plainText(f.get('journal') ?? f.get('journaltitle') ?? f.get('booktitle') ?? f.get('publisher') ?? ''),
     })
-    start.lastIndex = j
   }
   return entries
 }
 
-/** Entries matching every word of the query, in key, title, authors, year or venue. */
+/** Keep all occurrences, including duplicates in one file. BibTeX keys are case-sensitive. */
+export function duplicateEntries(entries: BibEntry[]) {
+  const keys = new Map<string, number>()
+  const dois = new Map<string, number>()
+  for (const e of entries) {
+    keys.set(e.key, (keys.get(e.key) ?? 0) + 1)
+    if (e.doi) dois.set(e.doi, (dois.get(e.doi) ?? 0) + 1)
+  }
+  return {
+    key: new Set(entries.filter(e => keys.get(e.key)! > 1)),
+    doi: new Set(entries.filter(e => e.doi && dois.get(e.doi)! > 1)),
+  }
+}
+
+/** Match all words, including a DOI or a source path. */
 export function filterEntries(entries: BibEntry[], query: string): BibEntry[] {
   const words = query.toLocaleLowerCase().split(/\s+/).filter(Boolean)
   if (!words.length) return entries
   return entries.filter(e => {
-    const hay = `${e.key} ${e.title} ${e.authors} ${e.year} ${e.venue}`.toLocaleLowerCase()
+    const hay = `${e.key} ${e.title} ${e.authors} ${e.year} ${e.venue} ${e.doi} ${e.path}`.toLocaleLowerCase()
     return words.every(w => hay.includes(w))
   })
 }

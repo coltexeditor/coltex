@@ -236,7 +236,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
   const me = useMemo(() => collabUser(user), [user])
   const socket = useCollabSocket()
   const tabs = useFileTabs(projectId, socket, me, editor)
-  const { doc, binaryPath, shared, unsynced, failed, open, openRange, syncTree } = tabs
+  const { doc, binaryPath, shared, unsynced, failed, open, openRange, syncTree, move } = tabs
   const { peers, treeVersion, reviewVersion, chatVersion, connected } = useProjectPresence(socket, projectId, me, doc?.path ?? binaryPath)
   const chat = useChat(projectId, chatVersion, user.id, chatOpen)
 
@@ -251,14 +251,14 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
   }, [projectId, syncTree])
 
   /** Run a file-tree action, surfacing failures in the error banner. */
-  const run = async (action: () => Promise<void>) => {
+  const run = useCallback(async (action: () => Promise<void>) => {
     setError(undefined)
     try {
       await action()
     } catch (e) {
       setError((e as Error).message)
     }
-  }
+  }, [])
 
   useEffect(() => {
     refresh()
@@ -438,7 +438,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
   // ---- Linked files (from another project or a URL) ----
   const [linked, setLinked] = useState<Map<string, LinkedFile>>(new Map())
   const [linkDir, setLinkDir] = useState<string>()
-  const filePaths = files.map(f => f.path).join('\n')
+  const filePaths = useMemo(() => files.map(f => f.path).join('\n'), [files])
   const loadLinked = useCallback(
     () =>
       api.listLinkedFiles(projectId).then(
@@ -449,7 +449,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
   )
   // Again whenever files come or go (renames, deletes, a new link).
   useEffect(() => void loadLinked(), [loadLinked, filePaths])
-  const refreshLinked = (path: string) =>
+  const refreshLinked = useCallback((path: string) =>
     run(async () => {
       const id = toast.loading(t('Refreshing “{path}”…', { path }))
       try {
@@ -461,21 +461,21 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
       }
       await refresh()
       await loadLinked()
-    })
+    }), [run, projectId, refresh, loadLinked])
 
   // ---- The PDF in a window of its own (lib/pdf-window.ts) ----
   const [pdfDetached, setPdfDetached] = useState(false)
   const pdfDetachedRef = useRef(false)
   pdfDetachedRef.current = pdfDetached
   const [layoutPref, setLayoutPref] = useState<PdfLayout>(readPdfLayout)
-  const changeLayout = (l: PdfLayout) => {
+  const changeLayout = useCallback((l: PdfLayout) => {
     setLayoutPref(l)
     try {
       localStorage.setItem(PDF_LAYOUT_KEY, l)
     } catch {
       // Private mode: the layout lasts for this page only.
     }
-  }
+  }, [])
   /** What is on screen: a narrow window has room for one of the two; a PDF window takes the PDF. */
   const layout: PdfLayout = pdfDetached ? 'editor' : narrow && layoutPref === 'split' ? 'editor' : layoutPref
   const layoutRef = useRef(layout)
@@ -523,8 +523,13 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
   const pdfWindowActions = useRef({ compile, syncToPdf, syncToCode, open })
   pdfWindowActions.current = { compile, syncToPdf, syncToCode, open }
   const pdfAi = useRef<(message: PdfWindowMessage) => void>(undefined)
+  // The popup only needs to know which diagnostic links open real source files.
+  const diagnosticSources = useMemo(() => {
+    const paths = new Set(result?.diagnostics.map(d => d.file?.replace(/^\.\//, '')))
+    return new Set(files.filter(f => !f.binary && paths.has(f.path)).map(f => f.path))
+  }, [files, result])
   const pdfWindowState = useRef<EditorMessage>(undefined)
-  pdfWindowState.current = { type: 'state', name: project?.name ?? '', result, pdfBuild, compiling, error, ai: aiAvailable, canFix: canEdit }
+  pdfWindowState.current = { type: 'state', diagnosticSources, name: project?.name ?? '', result, pdfBuild, compiling, error, ai: aiAvailable, canFix: canEdit }
   useEffect(() => {
     const release = () => {
       popup.current = null
@@ -567,25 +572,32 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
   }, [projectId])
   useEffect(() => {
     if (pdfDetached) pdfWindowSend(pdfWindowState.current!)
-  }, [pdfDetached, project?.name, result, pdfBuild, compiling, error, aiAvailable, canEdit])
+  }, [pdfDetached, diagnosticSources, project?.name, result, pdfBuild, compiling, error, aiAvailable, canEdit])
 
-  const createEntry = (type: 'file' | 'folder', path: string) =>
+  // Keep the tree independent of keystrokes, save acknowledgements and compilation.
+  const openEntry = useCallback((path: string, binary: boolean) => {
+    if (compact) setSide(null)
+    if (layout === 'pdf') changeLayout(narrow ? 'editor' : 'split')
+    void run(() => open(path, undefined, binary))
+  }, [compact, layout, changeLayout, narrow, run, open])
+
+  const createEntry = useCallback((type: 'file' | 'folder', path: string) =>
     run(async () => {
       if (type === 'folder') await api.createFolder(projectId, path)
       else await api.writeFile(projectId, path, '', { createOnly: true })
       await refresh()
       if (type === 'file') await open(path)
-    })
+    }), [run, projectId, refresh, open])
 
-  const moveEntry = (from: string, to: string) =>
+  const moveEntry = useCallback((from: string, to: string) =>
     run(async () => {
       await api.move(projectId, from, to)
       // The open text document follows via its docId in refresh(); binary previews by path.
-      tabs.move(from, to)
+      move(from, to)
       await refresh()
-    })
+    }), [run, projectId, move, refresh])
 
-  const deleteEntry = async (path: string, type: 'file' | 'folder') => {
+  const deleteEntry = useCallback(async (path: string, type: 'file' | 'folder') => {
     const ok = await confirmDialog({
       title: type === 'folder' ? t('Delete the folder “{path}”?', { path }) : t('Delete “{path}”?', { path }),
       description:
@@ -601,9 +613,9 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
       else await api.deleteFile(projectId, path)
       await refresh()
     })
-  }
+  }, [run, projectId, refresh])
 
-  const uploadFiles = (dir: string, picked: File[]) =>
+  const uploadFiles = useCallback((dir: string, picked: File[]) =>
     run(async () => {
       const existing = new Set(files.map(f => f.path))
       for (const file of picked) {
@@ -621,7 +633,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
         await api.writeFile(projectId, target, file)
       }
       await refresh()
-    })
+    }), [run, projectId, files, refresh])
 
   const update = async (patch: Partial<Pick<ProjectMeta, 'name' | 'rootFile' | 'engine' | 'spellCheckLanguage'>>) => {
     setProject(await api.updateProject(projectId, patch))
@@ -648,8 +660,8 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
           ]
         : [],
     )
-  }, [result, doc])
-  const texFiles = files.filter(f => f.path.endsWith('.tex'))
+  }, [result, doc?.path])
+  const texFiles = useMemo(() => files.filter(f => f.path.endsWith('.tex')), [files])
   // Figures for the visual editor: paths as \includegraphics writes them, relative to the project root.
   const visualFiles = useMemo<VisualOptions>(() => {
     const paths = new Set(files.map(f => f.path))
@@ -1142,7 +1154,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
         <PdfViewer ref={pdf} url={pdfUrl} compiling={compiling} onSyncToCode={pos => void syncToCode(pos)} onAskAi={aiAvailable ? askWithQuote : undefined} />
       </div>
       {result && (
-        <LogPanel panel={buildPanel} onChange={setBuildPanel} result={result} projectId={projectId}
+        <LogPanel diagnosticSources={diagnosticSources} panel={buildPanel} onChange={setBuildPanel} result={result} projectId={projectId}
           onJump={(file, line) => {
             if (layout === 'pdf') changeLayout(narrow ? 'editor' : 'split')
             void run(() => open(file, line))
@@ -1169,18 +1181,14 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
                     activePath={doc?.path ?? binaryPath}
                     peers={peers}
                     canEdit={canEdit}
-                    onOpen={(path, binary) => {
-                      if (compact) setSide(null)
-                      if (layout === 'pdf') changeLayout(narrow ? 'editor' : 'split')
-                      void run(() => open(path, undefined, binary))
-                    }}
+                    onOpen={openEntry}
                     onCreate={createEntry}
                     onMove={moveEntry}
                     onDelete={deleteEntry}
                     onUpload={uploadFiles}
                     linked={linked}
                     onAddLinked={setLinkDir}
-                    onRefreshLinked={path => void refreshLinked(path)}
+                    onRefreshLinked={refreshLinked}
                   />
                 </div>
                 <OutlinePane editor={editorHandle} isTexFile={!!doc && doc.path.endsWith('.tex')} />
@@ -1196,12 +1204,16 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
                 <ReferencesPanel
                   projectId={projectId}
                   canEdit={canEdit}
-                  canType={canType}
+                  canType={canType && !!doc && !/\.bib$/i.test(doc.path)}
                   bibPaths={files.filter(f => /\.bib$/i.test(f.path)).map(f => f.path)}
                   bibSources={bibSources}
-                  version={metadata}
                   getView={() => editor.current?.getView()}
-                  onClose={() => setSide('files')}
+                  bblBuild={result?.status === 'success' && result.outputFiles.includes(OUTPUT.bbl) ? result.buildId : undefined}
+                  onJump={(file, line) => {
+                    if (compact) setSide(null)
+                    if (layout === 'pdf') changeLayout(narrow ? 'editor' : 'split')
+                    void run(() => open(file, line))
+                  }}
                 />
               </motion.aside>
           ),

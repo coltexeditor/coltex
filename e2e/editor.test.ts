@@ -46,10 +46,15 @@ before(async () => {
     const out = path.join(host.outputsDir, job.projectId, job.buildId)
     await fs.mkdir(out, { recursive: true })
     await fs.writeFile(path.join(out, 'output.pdf'), pdf)
+    await fs.writeFile(path.join(out, 'output.toc'), 'Entry\n'.repeat(99) + 'Final entry\n')
   }
   host.compiler.result = job => ({
-    buildId: job.buildId, status: 'success', durationMs: 20, outputFiles: ['output.pdf'],
-    diagnostics: [{ level: 'warning', source: 'latex', raw: 'test', message: 'Test warning', file: 'chapter.tex', line: 2 }],
+    buildId: job.buildId, status: 'success', durationMs: 20, outputFiles: ['output.pdf', 'output.toc'],
+    diagnostics: [
+      { level: 'warning', source: 'latex', raw: 'test', message: 'Test warning', file: 'chapter.tex', line: 2 },
+      { level: 'typesetting', source: 'latex', raw: 'toc', message: 'Overflow', file: 'output.toc', line: 100 },
+      { level: 'warning', source: 'latex', raw: 'missing', message: 'Missing', file: 'missing.tex', line: 8 },
+    ],
   })
 })
 
@@ -90,6 +95,10 @@ test('each PDF controls only the editor that opened it, including across reloads
   const compiled = a.waitForResponse(res => res.url().endsWith('/compile'))
   await button(first, 'Recompile').click()
   assert.ok((await compiled).ok())
+  await button(first, 'Logs').click()
+  assert.ok(await button(first, 'missing.tex:8').isDisabled())
+  await button(first, 'output.toc:100').click()
+  await first.getByText('Final entry', { exact: true }).waitFor()
   await button(first, 'Logs').click()
   await button(first, 'chapter.tex:2').click()
   await active(a, 'chapter.tex').waitFor()
@@ -213,5 +222,114 @@ test('two-page PDF layout advances a spread, survives recompile and stays local 
   await popup.close()
   await button(page, 'View').waitFor()
   assert.equal(await spread.count(), 2)
+  await page.close()
+})
+
+test('references locate duplicates and expose only the current build’s bibliography', async t => {
+  const page = await context.newPage()
+  const id = url.split('/').at(-1)
+  const source = [
+    '@book{first, title={A book}, doi={10.1234/Test}}',
+    '@article{first, title={Same key}}',
+    '@article{other, title={Same work}, doi={https://doi.org/10.1234/test}}',
+  ].join('\n')
+  const res = await page.request.put(new URL(url).origin + '/api/projects/' + id + '/files/library.bib', {
+    data: source, headers: { 'content-type': 'text/plain', origin: new URL(url).origin },
+  })
+  assert.equal(res.status(), 204)
+  const bbl = '\\begin{thebibliography}{1}\n\\bibitem{first} A book.\n\\end{thebibliography}\n'
+  // Split the first character of the last citation across the 2 MiB boundary.
+  const row = '\\bibcite{first}{1}'.padEnd(63) + '\n'
+  const aux = row.repeat(32767) + ' '.repeat(63) + '中文{last}\n'
+  let output: string | undefined = bbl
+  const compiler = { ...host.compiler }
+  t.after(() => { Object.assign(host.compiler, compiler) })
+  host.compiler.wait = async job => {
+    await compiler.wait(job)
+    const out = path.join(host.outputsDir, job.projectId, job.buildId)
+    await fs.writeFile(path.join(out, 'output.aux'), aux)
+    if (output) await fs.writeFile(path.join(out, 'output.bbl'), output)
+  }
+  host.compiler.result = job => ({
+    ...compiler.result(job), outputFiles: ['output.pdf', 'output.aux', ...(output ? ['output.bbl'] : [])],
+  })
+  await page.goto(url)
+  await button(page, 'Build files').waitFor()
+  await button(page, 'References').click()
+  await page.getByRole('button', { name: /Duplicate DOIs/ }).click()
+  await button(page, 'library.bib:3').waitFor()
+  assert.equal(await button(page, 'library.bib:2').count(), 0)
+  await page.getByRole('button', { name: /Duplicate keys/ }).click()
+  await button(page, 'library.bib:2').click()
+  await page.locator('.cm-activeLine').filter({ hasText: 'Same key' }).waitFor()
+  await button(page, 'output.bbl').click()
+  const dialog = page.getByRole('dialog', { name: 'Build files' })
+  await dialog.getByText(/copy of your manuscript/).waitFor()
+  const download = page.waitForEvent('download')
+  await dialog.getByRole('link', { name: 'Download' }).click()
+  const file = await download
+  assert.equal(file.suggestedFilename(), 'output.bbl')
+  assert.equal(await fs.readFile(await file.path(), 'utf8'), bbl)
+  output = '% $ biblatex auxiliary file $\n\\refsection{0}'
+  await page.keyboard.press('Escape')
+  const biber = page.waitForResponse(r => r.url().endsWith('/compile'))
+  await button(page, 'Recompile').click()
+  await biber
+  await button(page, 'Build files').click()
+  const region = page.getByRole('region', { name: 'Build files' })
+  await region.getByText(/biblatex data/).waitFor()
+  const first = page.waitForResponse(r => r.url().endsWith('/output.aux'))
+  await region.getByRole('button', { name: 'output.aux' }).click()
+  assert.equal((await first).headers()['content-range'], `bytes 0-2097151/${Buffer.byteLength(aux)}`)
+  await region.getByText(/bibcite/).first().waitFor()
+  await button(page, 'Load full file').click()
+  await region.getByRole('button', { name: 'Find', exact: true }).click()
+  const input = region.getByRole('searchbox')
+  await input.fill('中文{last}')
+  await input.press('Enter')
+  await region.getByText('中文{last}').waitFor()
+  await input.press('Escape')
+  output = undefined
+  const next = page.waitForResponse(r => r.url().endsWith('/compile'))
+  await button(page, 'Recompile').click()
+  await next
+  await button(page, 'output.bbl').first().waitFor({ state: 'detached' })
+  await page.close()
+})
+
+test('project search invalidates edits immediately and never replaces a truncated result', async () => {
+  const page = await editor()
+  let reads = 0
+  const writes: unknown[] = []
+  await page.route('**/sources?include=text', async route => {
+    reads++
+    await route.fulfill({ json: { files: [{ path: 'chapter.tex', content: 'old term\n' + 'match\n'.repeat(2001) }] } })
+  })
+  await page.route('**/replace', async route => {
+    writes.push(route.request().postDataJSON())
+    await route.fulfill({ json: { replaced: 1, skipped: [] } })
+  })
+  await button(page, 'Search').click()
+  const query = page.getByPlaceholder('Search in project')
+  const all = button(page, 'Replace all')
+  await query.fill('old')
+  await query.press('Enter')
+  await page.locator('mark').first().waitFor()
+  await page.waitForTimeout(350)
+  assert.equal(reads, 1)
+  await query.fill('match')
+  assert.ok(await all.isDisabled())
+  await page.getByText('Narrow your search to replace all matches.').waitFor()
+  assert.ok(await all.isDisabled())
+  assert.ok(await page.locator('mark').count() < 2000)
+  await button(page, 'Load more').click()
+  assert.equal(await page.locator('mark').count(), 160)
+  await query.fill('term')
+  await page.locator('mark').filter({ hasText: 'term' }).first().waitFor()
+  await page.getByPlaceholder('Replace with').fill('new')
+  await all.click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Replace all' }).click()
+  await page.getByText('Replaced 1 match').first().waitFor()
+  assert.deepEqual(writes, [{ files: [{ path: 'chapter.tex', edits: [{ from: 4, to: 8, expected: 'term', insert: 'new' }] }] }])
   await page.close()
 })
