@@ -78,8 +78,8 @@ describe('admin overview', () => {
     const earlier = new MonitorHistory(t.db, async () => [])
     // Both samples in one minute, wherever in the minute the test runs.
     const minuteStart = Math.floor((now - 50 * min) / min) * min
-    await earlier.record(sample(10, 100), minuteStart + 5_000)
-    await earlier.record(sample(30, 300), minuteStart + 15_000)
+    await earlier.record({ ...sample(10, 100), projectCpu: 140, projectMem: 600, compilerCorePct: 120 }, minuteStart + 5_000)
+    await earlier.record({ ...sample(30, 300), projectCpu: 40, projectMem: 500, compilerCorePct: 20 }, minuteStart + 15_000)
     await earlier.stop()
     // The current one.
     await t.monitor.record({ ...sample(50, 500), compilerCpu: 20, compilerMem: 2e9, compilerMemLimit: 4e9 }, now - 5 * min)
@@ -95,6 +95,9 @@ describe('admin overview', () => {
     const at = (ms: number) => h.points.find(p => p.at === new Date(Math.floor(ms / min) * min).toISOString())!
     // A minute is one row: average CPU, peak memory, memory as a share of the limit.
     assert.deepEqual([at(now - 50 * min).serverCpu, at(now - 50 * min).serverMem, at(now - 50 * min).serverMemPct], [20, 300, 30])
+    const totals = at(now - 50 * min)
+    assert.deepEqual([totals.projectCpu, totals.projectMem, totals.compilerCorePct], [90, 600, 70])
+    assert.equal(at(now - 5 * min).projectMem, null)
     // Nothing recorded while the server was down.
     assert.equal(at(now - 30 * min).serverCpu, null)
     const recent = at(now - 5 * min)

@@ -616,6 +616,9 @@ export const signInLocks = pgTable('sign_in_locks', {
 export const monitorSamples = pgTable('monitor_samples', {
   at: timestamp('at', { withTimezone: true }).primaryKey(),
   boot: timestamp('boot', { withTimezone: true }).notNull(),
+  projectCpu: real('project_cpu'),
+  projectMem: bigint('project_mem', { mode: 'number' }),
+  compilerCorePct: real('compiler_core_pct'),
   serverCpu: real('server_cpu').notNull(),
   serverMem: bigint('server_mem', { mode: 'number' }).notNull(),
   serverMemLimit: bigint('server_mem_limit', { mode: 'number' }).notNull(),

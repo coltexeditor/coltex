@@ -4,6 +4,9 @@ const messages: Record<string, string> = {
   'Saved copy is up to date': '保存済みのコピーは最新です',
   'Refresh needed': '更新が必要です',
   'Sync status unknown': '同期状態は不明です',
+  'ColTex total': 'ColTex 合計',
+  'Waiting for all four services': '4 サービスのデータを待っています',
+  '100% equals one CPU core.': '100% は CPU 1 コア分です。',
   'Local changes': 'ローカルの変更',
   'Source unavailable': '参照元に接続できません',
   'Synced': '同期済み',
@@ -22,6 +25,10 @@ const messages: Record<string, string> = {
   'Unavailable': '利用不可',
   'Import libraries as .bib files and refresh them in your projects.': 'ライブラリを .bib ファイルとして取り込み、プロジェクト内で更新します。',
   'Not connected': '未接続',
+  '{share} of {size} container limit': 'コンテナ上限 {size} の {share}',
+  '{share} of {size} host memory · no separate limit': 'ホストメモリ {size} の {share} · 個別の上限なし',
+  'Peak memory used in each interval.': '各区間のピークメモリ使用量。',
+  'Compiler (memory limit)': 'コンパイラ（メモリ上限）',
   'AI management': 'AI 管理',
 
   // Shell

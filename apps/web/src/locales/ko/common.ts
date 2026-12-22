@@ -4,6 +4,9 @@ const messages: Record<string, string> = {
   'Saved copy is up to date': '저장된 사본이 최신 상태입니다',
   'Refresh needed': '새로 고침 필요',
   'Sync status unknown': '동기화 상태 알 수 없음',
+  'ColTex total': 'ColTex 합계',
+  'Waiting for all four services': '네 서비스의 데이터 대기 중',
+  '100% equals one CPU core.': '100%는 CPU 코어 1개에 해당합니다.',
   'Local changes': '로컬 변경 사항',
   'Source unavailable': '원본을 사용할 수 없음',
   'Synced': '동기화됨',
@@ -22,6 +25,10 @@ const messages: Record<string, string> = {
   'Unavailable': '사용 불가',
   'Import libraries as .bib files and refresh them in your projects.': '라이브러리를 .bib 파일로 가져와 프로젝트에서 갱신합니다.',
   'Not connected': '연결 안 됨',
+  '{share} of {size} container limit': '컨테이너 한도 {size}의 {share}',
+  '{share} of {size} host memory · no separate limit': '호스트 메모리 {size}의 {share} · 별도 한도 없음',
+  'Peak memory used in each interval.': '각 구간의 최대 메모리 사용량입니다.',
+  'Compiler (memory limit)': '컴파일러(메모리 한도)',
   'AI management': 'AI 관리',
 
   // Shell

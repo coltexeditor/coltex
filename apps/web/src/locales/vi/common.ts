@@ -4,6 +4,9 @@ const messages: Record<string, string> = {
   'Saved copy is up to date': 'Bản đã lưu khớp với nguồn',
   'Refresh needed': 'Cần làm mới',
   'Sync status unknown': 'Chưa rõ trạng thái đồng bộ',
+  'ColTex total': 'Tổng ColTex',
+  'Waiting for all four services': 'Đang chờ dữ liệu của cả bốn dịch vụ',
+  '100% equals one CPU core.': '100% tương ứng với một lõi CPU.',
   'Local changes': 'Thay đổi cục bộ',
   'Source unavailable': 'Nguồn không khả dụng',
   'Synced': 'Đã đồng bộ',
@@ -22,6 +25,10 @@ const messages: Record<string, string> = {
   'Unavailable': 'Không khả dụng',
   'Import libraries as .bib files and refresh them in your projects.': 'Nhập thư viện dưới dạng tệp .bib và cập nhật trong dự án.',
   'Not connected': 'Chưa kết nối',
+  '{share} of {size} container limit': '{share} giới hạn {size} của vùng chứa',
+  '{share} of {size} host memory · no separate limit': '{share} bộ nhớ máy chủ {size} · không có giới hạn riêng',
+  'Peak memory used in each interval.': 'Mức dùng bộ nhớ cao nhất trong mỗi khoảng.',
+  'Compiler (memory limit)': 'Trình biên dịch (giới hạn bộ nhớ)',
   'AI management': 'Quản lý AI',
 
   // Shell

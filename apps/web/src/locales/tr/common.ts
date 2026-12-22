@@ -4,6 +4,9 @@ const messages: Record<string, string> = {
   'Saved copy is up to date': 'Kaydedilen kopya güncel',
   'Refresh needed': 'Yenileme gerekiyor',
   'Sync status unknown': 'Eşitleme durumu bilinmiyor',
+  'ColTex total': 'ColTex toplamı',
+  'Waiting for all four services': 'Dört hizmetin verileri bekleniyor',
+  '100% equals one CPU core.': '%100 bir CPU çekirdeğine eşittir.',
   'Local changes': 'Yerel değişiklikler',
   'Source unavailable': 'Kaynak kullanılamıyor',
   'Synced': 'Eşitlendi',
@@ -22,6 +25,10 @@ const messages: Record<string, string> = {
   'Unavailable': 'Kullanılamıyor',
   'Import libraries as .bib files and refresh them in your projects.': 'Kitaplıkları .bib dosyası olarak içe aktarın ve projelerinizde güncelleyin.',
   'Not connected': 'Bağlı değil',
+  '{share} of {size} container limit': '{size} kapsayıcı sınırının {share} kadarı',
+  '{share} of {size} host memory · no separate limit': '{size} ana makine belleğinin {share} kadarı · ayrı sınır yok',
+  'Peak memory used in each interval.': 'Her aralıktaki en yüksek bellek kullanımı.',
+  'Compiler (memory limit)': 'Derleyici (bellek sınırı)',
   'AI management': 'Yapay zekâ yönetimi',
 
   // Shell

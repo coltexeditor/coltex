@@ -4,6 +4,9 @@ const messages: Record<string, string> = {
   'Saved copy is up to date': 'Salinan tersimpan sudah terkini',
   'Refresh needed': 'Perlu diperbarui',
   'Sync status unknown': 'Status sinkronisasi tidak diketahui',
+  'ColTex total': 'Total ColTex',
+  'Waiting for all four services': 'Menunggu data dari keempat layanan',
+  '100% equals one CPU core.': '100% setara dengan satu inti CPU.',
   'Local changes': 'Perubahan lokal',
   'Source unavailable': 'Sumber tidak tersedia',
   'Synced': 'Disinkronkan',
@@ -22,6 +25,10 @@ const messages: Record<string, string> = {
   'Unavailable': 'Tidak tersedia',
   'Import libraries as .bib files and refresh them in your projects.': 'Impor pustaka sebagai berkas .bib dan perbarui di proyek Anda.',
   'Not connected': 'Belum terhubung',
+  '{share} of {size} container limit': '{share} dari batas kontainer {size}',
+  '{share} of {size} host memory · no separate limit': '{share} dari memori host {size} · tanpa batas tersendiri',
+  'Peak memory used in each interval.': 'Penggunaan memori puncak tiap interval.',
+  'Compiler (memory limit)': 'Kompilator (batas memori)',
   'AI management': 'Pengelolaan AI',
 
   // Shell

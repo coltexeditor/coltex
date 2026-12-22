@@ -3,7 +3,8 @@ import type { MonitorHistory as History, MonitorPoint, MonitorRange, ResourceSam
 import type { CompilerContainer } from './compile-queue.ts'
 import type { Db } from './db/client.ts'
 import { compileRuns, monitorSamples } from './db/schema.ts'
-import { cgroupMemory, cpuAllowance, hostMemory } from './monitor.ts'
+import { ProjectResources } from './project-resources.ts'
+import { cgroupMemory, cpuAllowance, hostMemory, inDocker } from './monitor.ts'
 
 /** How often resources are sampled; each minute's samples become one row. */
 const TICK_MS = 10_000
@@ -19,7 +20,8 @@ const RANGES: Record<MonitorRange, { ms: number; bucketSeconds: number }> = {
   '30d': { ms: 30 * 86_400_000, bucketSeconds: 4 * 3600 },
 }
 
-const round = (n: number) => Math.round(n * 10) / 10
+// Small CPU shares on multi-core hosts should survive minute aggregation.
+const round = (n: number) => Math.round(n * 100) / 100
 const pct = (used: number | null, limit: number | null) => (used === null || !limit ? null : round((used / limit) * 100))
 
 /** Sum the compiler workers: memory adds up, CPU is weighted by each worker's CPUs. */
@@ -44,6 +46,7 @@ export function compilerTotals(containers: CompilerContainer[]): Pick<ResourceSa
 export class MonitorHistory {
   private readonly db: Db
   private readonly compilers: () => Promise<CompilerContainer[]>
+  private readonly project = new ProjectResources()
   private readonly boot = new Date()
   private timer: ReturnType<typeof setInterval> | undefined
   private sampling = false
@@ -83,6 +86,7 @@ export class MonitorHistory {
     this.lastCpu = { usage: process.cpuUsage(), at: now }
     const [cpus, own, host, containers] = await Promise.all([cpuAllowance(), cgroupMemory(), hostMemory(), this.compilers().catch(() => [])])
     const sample: ResourceSample = {
+      ...await this.project.sample(await inDocker() ? own : undefined, containers),
       serverCpu: elapsed > 0 ? Math.min(100, round(((usage.user + usage.system) / 1000 / elapsed / cpus) * 100)) : 0,
       // In a container, what `docker stats` shows; otherwise the process.
       serverMem: own?.used ?? process.memoryUsage().rss,
@@ -118,6 +122,9 @@ export class MonitorHistory {
       return xs.length ? Math.max(...xs) : null
     }
     return {
+      projectCpu: avg(s => s.projectCpu ?? null),
+      projectMem: max(s => s.projectMem ?? null),
+      compilerCorePct: avg(s => s.compilerCorePct ?? null),
       serverCpu: avg(s => s.serverCpu) ?? 0,
       serverMem: max(s => s.serverMem) ?? 0,
       serverMemLimit: max(s => s.serverMemLimit) ?? 0,
@@ -169,6 +176,9 @@ export class MonitorHistory {
     const samples = await this.db
       .select({
         b: sql<Date>`${bucket(monitorSamples.at)}`.as('b'),
+        projectCpu: sql<number | null>`avg(${monitorSamples.projectCpu})`,
+        projectMem: sql<number | null>`max(${monitorSamples.projectMem})`,
+        compilerCorePct: sql<number | null>`avg(${monitorSamples.compilerCorePct})`,
         serverCpu: sql<number>`avg(${monitorSamples.serverCpu})`,
         serverMem: sql<number>`max(${monitorSamples.serverMem})`,
         serverMemLimit: sql<number>`max(${monitorSamples.serverMemLimit})`,
@@ -202,10 +212,13 @@ export class MonitorHistory {
         byBucket.get(at) ?? { serverCpu: null, serverMem: null, serverMemLimit: null, compilerCpu: null, compilerMem: null, compilerMemLimit: null }
       // The current minute isn't written yet: show it from memory.
       if (this.pending?.samples.length && at === Math.floor(this.pending.minute / step) * step && s.serverCpu === null) s = this.summary(this.pending.samples)
-      const num = (x: number | string | null) => (x === null ? null : Number(x))
+      const num = (x: number | string | null | undefined) => (x == null ? null : Number(x))
       const b = buildsBy.get(at)
       points.push({
         at: new Date(at).toISOString(),
+        projectCpu: s.projectCpu == null ? null : round(Number(s.projectCpu)),
+        projectMem: num(s.projectMem),
+        compilerCorePct: s.compilerCorePct == null ? null : round(Number(s.compilerCorePct)),
         serverCpu: s.serverCpu === null ? null : round(Number(s.serverCpu)),
         serverMem: num(s.serverMem),
         serverMemPct: pct(num(s.serverMem), num(s.serverMemLimit)),

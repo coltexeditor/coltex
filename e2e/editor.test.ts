@@ -371,6 +371,39 @@ test('settings separate sync services from account and retain activity links', a
   }
 })
 
+test('Overview plots MB on one scale and identifies the separate live memory bases', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  const MB = 1024 ** 2
+  for (let i = 4; i >= 0; i--) {
+    await host.monitor.record({
+      projectCpu: 125, projectMem: 833 * MB, compilerCorePct: 4, compilerCpus: 2,
+      serverCpu: 1, compilerCpu: 2, serverMem: (512 + i) * MB, serverMemLimit: 16384 * MB,
+      compilerMem: 256 * MB, compilerMemLimit: 1024 * MB,
+    }, Date.now() - i * 60_000)
+  }
+  await page.route('**/api/admin/stats', async route => {
+    const response = await route.fetch()
+    const stats = await response.json()
+    stats.host = { ...stats.host, docker: true, memTotal: 16384 * MB, memAvailable: 8192 * MB }
+    stats.containers = [
+      { id: 'server', name: 'app', used: 512 * MB, limit: null },
+      { id: 'compiler', name: 'worker', used: 256 * MB, limit: 1024 * MB },
+    ]
+    await route.fulfill({ response, json: stats })
+  })
+  await page.goto(new URL(url).origin + '/#/admin')
+  const memory = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Memory', exact: true }) })
+  await page.getByText(/of 16 GB host memory · no separate limit/).waitFor()
+  await memory.getByText('833 MB').waitFor()
+  await page.getByText('125.0%').waitFor()
+  await page.getByText('256 MB / 1.0 GB').waitFor()
+  assert.equal(await page.getByText('Memory (all containers)').count(), 0)
+  await memory.locator('svg text').filter({ hasText: / MB$/ }).first().waitFor()
+  assert.equal(await memory.locator('svg text').filter({ hasText: /%$/ }).count(), 0)
+  assert.equal(await page.getByRole('progressbar').count(), 3)
+})
+
 test('service status excludes expired and MCP-only tokens and shows a connected Zotero account', async t => {
   const page = await context.newPage()
   t.after(() => page.close())

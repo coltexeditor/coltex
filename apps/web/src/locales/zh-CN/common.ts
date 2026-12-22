@@ -4,6 +4,9 @@ const messages: Record<string, string> = {
   'Saved copy is up to date': '已保存的副本与来源一致',
   'Refresh needed': '需要刷新',
   'Sync status unknown': '同步状态未知',
+  'ColTex total': 'ColTex 合计',
+  'Waiting for all four services': '等待四项服务的数据',
+  '100% equals one CPU core.': '100% 表示占用一个 CPU 核心。',
   'Local changes': '本地有修改',
   'Source unavailable': '来源不可用',
   'Synced': '已同步',
@@ -22,6 +25,10 @@ const messages: Record<string, string> = {
   'Unavailable': '暂不可用',
   'Import libraries as .bib files and refresh them in your projects.': '将文库导入为 .bib 文件，并在项目中刷新。',
   'Not connected': '未连接',
+  '{share} of {size} container limit': '占容器上限 {size} 的 {share}',
+  '{share} of {size} host memory · no separate limit': '占整机内存 {size} 的 {share} · 未单独限额',
+  'Peak memory used in each interval.': '各时间段内的内存占用峰值。',
+  'Compiler (memory limit)': '编译器（内存限额）',
   'AI management': 'AI 管理',
 
   // Shell

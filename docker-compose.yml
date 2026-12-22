@@ -25,6 +25,13 @@ services:
       VALKEY_PASSWORD: ${VALKEY_PASSWORD:-}
     volumes:
       - valkey:/data
+      - ./services/sample-resources.sh:/sample-resources.sh:ro
+      - valkey-sample:/run/coltex-sample
+    healthcheck:
+      test: ["CMD-SHELL", 'sh /sample-resources.sh || true; VALKEYCLI_AUTH="$$VALKEY_PASSWORD" valkey-cli ping | grep -q PONG']
+      interval: 5s
+      timeout: 3s
+      retries: 10
     networks: [default, backend]
 
   postgres:
@@ -36,8 +43,10 @@ services:
       POSTGRES_DB: coltex
     volumes:
       - postgres:/var/lib/postgresql
+      - ./services/sample-resources.sh:/sample-resources.sh:ro
+      - postgres-sample:/run/coltex-sample
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U coltex -d coltex"]
+      test: ["CMD-SHELL", "sh /sample-resources.sh || true; pg_isready -U coltex -d coltex"]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -120,6 +129,8 @@ services:
       TS_HOSTNAME: ${TS_HOSTNAME:-coltex}
     volumes:
       - ./data:/data
+      - postgres-sample:/run/coltex-samples/postgres:ro
+      - valkey-sample:/run/coltex-samples/valkey:ro
     networks: [default, backend]
     ports:
       # COLTEX_BIND=127.0.0.1 (install.sh --domain): only Caddy and this machine reach it.
@@ -150,5 +161,7 @@ networks:
 volumes:
   postgres:
   valkey:
+  postgres-sample:
+  valkey-sample:
   compile-cache:
   caddy-data:

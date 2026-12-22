@@ -1703,7 +1703,16 @@ export type ServiceHealth = z.infer<typeof ServiceHealth>
  * container's, else the machine's). The compiler side sums all workers and
  * is null while none reports.
  */
+// CPU on the common Docker scale (one fully used core = 100%). Older rows
+// lack these samples and cannot be reconstructed from individual peaks.
+const projectMetrics = {
+  projectCpu: z.number().nullable().optional(),
+  projectMem: z.number().nullable().optional(),
+  compilerCorePct: z.number().nullable().optional(),
+}
 export const ResourceSample = z.object({
+  ...projectMetrics,
+  compilerCpus: z.number().nullable().optional(),
   serverCpu: z.number(),
   serverMem: z.number(),
   serverMemLimit: z.number(),
@@ -1718,6 +1727,7 @@ export type MonitorRange = z.infer<typeof MonitorRange>
 
 /** One bucket of the monitoring history: averages for CPU, peaks for memory; null where nothing was recorded (the server was down). */
 export const MonitorPoint = z.object({
+  ...projectMetrics,
   at: z.string(),
   serverCpu: z.number().nullable(),
   serverMem: z.number().nullable(),

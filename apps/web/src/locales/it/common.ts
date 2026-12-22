@@ -4,6 +4,9 @@ const messages: Record<string, string> = {
   'Saved copy is up to date': 'La copia salvata è aggiornata',
   'Refresh needed': 'Aggiornamento necessario',
   'Sync status unknown': 'Stato di sincronizzazione sconosciuto',
+  'ColTex total': 'Totale ColTex',
+  'Waiting for all four services': 'In attesa dei dati dei quattro servizi',
+  '100% equals one CPU core.': 'Il 100% equivale a un core della CPU.',
   'Local changes': 'Modifiche locali',
   'Source unavailable': 'Origine non disponibile',
   'Synced': 'Sincronizzato',
@@ -22,6 +25,10 @@ const messages: Record<string, string> = {
   'Unavailable': 'Non disponibile',
   'Import libraries as .bib files and refresh them in your projects.': 'Importa le librerie come file .bib e aggiornale nei tuoi progetti.',
   'Not connected': 'Non connesso',
+  '{share} of {size} container limit': '{share} del limite del container di {size}',
+  '{share} of {size} host memory · no separate limit': '{share} di {size} di memoria host · nessun limite separato',
+  'Peak memory used in each interval.': 'Picco di memoria per intervallo.',
+  'Compiler (memory limit)': 'Compilatore (limite di memoria)',
   'AI management': 'Gestione IA',
 
   // Shell
