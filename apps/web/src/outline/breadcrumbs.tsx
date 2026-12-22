@@ -39,6 +39,8 @@ export function Breadcrumbs({ editor, path, isTexFile }: { editor: CodeEditorHan
     [outline, highlightedLine, isTexFile],
   )
   const numOutlineItems = outlineHierarchy.length
+  // ColTex: the tab already shows the file name.
+  if (!parts.length && !numOutlineItems) return null
 
   return (
     <div

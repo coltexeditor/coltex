@@ -46,7 +46,9 @@ import type { ReviewState } from '@coltex/shared'
 import { aiPick, useAiSession, useAiStatus } from '../lib/ai.ts'
 import { api } from '../lib/api.ts'
 import type { SessionUser } from '../lib/auth.ts'
-import { collabUser, useCollabDoc, useCollabSocket, useProjectPresence, userColor, type Peer } from '../lib/collab.ts'
+import { collabUser, useCollabSocket, useProjectPresence, userColor, type Peer } from '../lib/collab.ts'
+import { useFileTabs } from '../lib/use-file-tabs.ts'
+import { FileTabs } from './file-tabs.tsx'
 import type { ReviewFocus } from '../lib/review-extension.ts'
 import { useChat } from '../lib/chat.ts'
 import { useCompileSettings } from '../lib/compile-settings.ts'
@@ -106,9 +108,6 @@ import { initials } from '../lib/format.ts'
 import { cn } from '../lib/utils.ts'
 import { t, tk, translateServerMessage } from '../lib/i18n.ts'
 
-/** The open text file; `docId` identifies its collaborative session and survives renames. */
-type OpenDoc = { path: string; docId: string }
-
 const IMAGE_EXT = /\.(png|jpe?g|gif|svg|webp)$/i
 const EDITOR_MODE_KEY = 'coltex:editor-mode'
 function readEditorMode(): boolean {
@@ -147,7 +146,6 @@ function readLinkTarget(projectId: string): LinkTarget {
   return params.has('chat') ? { chat: true } : null
 }
 
-const isInside = (p: string, dir: string) => p === dir || p.startsWith(`${dir}/`)
 const joinPath = (dir: string, name: string) => (dir ? `${dir}/${name}` : name)
 
 export function EditorPage({ projectId, user }: { projectId: string; user: SessionUser }) {
@@ -157,9 +155,6 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
   const [wordCountOpen, setWordCountOpen] = useState(false)
   const [files, setFiles] = useState<FileEntry[]>([])
   const [folders, setFolders] = useState<string[]>([])
-  const [doc, setDoc] = useState<OpenDoc>()
-  /** A binary file shown in the centre pane instead of the editor. */
-  const [binaryPath, setBinaryPath] = useState<string>()
   const [compiling, setCompiling] = useState(false)
   const [result, setResult] = useState<CompileResult>()
   /** The latest build that produced a PDF: a failed build (e.g. stopped at the first error) keeps the last PDF on screen. */
@@ -199,19 +194,15 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
   const reviewOpenRef = useRef(reviewOpen)
   reviewOpenRef.current = reviewOpen
   const sidePanel = usePanelRef()
-  // Diffs need room: widen the panel while the assistant's changes are reviewed, then give the space back.
-  const reviewWidth = useRef<number>(undefined)
+  // Keep the same panel registered, but give files and conversations independent widths.
+  const widths = useRef(new Map<SidePanel, number>())
+  const sideWidth = (side && widths.current.get(side)) || (side === 'files' ? (window.innerWidth < 1150 ? 184 : 212) : side === 'ai' ? 380 : 320)
+  const wideDiff = aiReviewing && aiOpen
   useEffect(() => {
-    const panel = sidePanel.current
-    if (!panel) return
-    if (aiReviewing) {
-      reviewWidth.current = panel.getSize().inPixels
-      panel.resize('50%')
-    } else if (reviewWidth.current) {
-      panel.resize(reviewWidth.current)
-      reviewWidth.current = undefined
-    }
-  }, [aiReviewing, sidePanel])
+    if (!side || compact) return
+    const frame = requestAnimationFrame(() => sidePanel.current?.resize(wideDiff ? '50%' : sideWidth))
+    return () => cancelAnimationFrame(frame)
+  }, [side, compact, wideDiff, sidePanel])
 
   const { metadata, updateContent, findLabel, bibSources } = useProjectMetadata(projectId, files)
   const learnedWords = useLearnedWords()
@@ -233,15 +224,13 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
     } catch {}
   }, [])
   const pdf = useRef<PdfViewerHandle>(null)
-  const pendingJump = useRef<number>(null)
-  /** A range to select once the target document's editor is ready (project search). */
-  const pendingRange = useRef<{ from: number; to: number }>(null)
 
   const me = useMemo(() => collabUser(user), [user])
   const socket = useCollabSocket()
+  const tabs = useFileTabs(projectId, socket, me, editor)
+  const { doc, binaryPath, shared, unsynced, failed, open, openRange, syncTree } = tabs
   const { peers, treeVersion, reviewVersion, chatVersion, connected } = useProjectPresence(socket, projectId, me, doc?.path ?? binaryPath)
   const chat = useChat(projectId, chatVersion, user.id, chatOpen)
-  const { doc: shared, unsynced, failed } = useCollabDoc(socket, projectId, doc?.docId, me)
 
   const refresh = useCallback(async () => {
     const data = await api.getProject(projectId)
@@ -249,37 +238,9 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
     setRole(data.role)
     setFiles(data.files)
     setFolders(data.folders)
-    // Follow the open document if someone renamed or moved it; drop it if it was deleted.
-    setDoc(current => {
-      if (!current) return current
-      const now = data.docs.find(d => d.id === current.docId)
-      if (!now) {
-        setError(`“${current.path}” was deleted.`)
-        return undefined
-      }
-      return now.path === current.path ? current : { ...current, path: now.path }
-    })
+    syncTree(data)
     return data
-  }, [projectId])
-
-  const open = useCallback(
-    async (path: string, line?: number, binary = false) => {
-      if (binary) {
-        setDoc(undefined)
-        setBinaryPath(path)
-        return
-      }
-      setBinaryPath(undefined)
-      if (doc?.path === path) {
-        if (line) editor.current?.goToLine(line)
-        return
-      }
-      const { docId } = await api.resolveDoc(projectId, path)
-      pendingJump.current = line ?? null
-      setDoc({ path, docId })
-    },
-    [doc?.path, projectId],
-  )
+  }, [projectId, syncTree])
 
   /** Run a file-tree action, surfacing failures in the error banner. */
   const run = async (action: () => Promise<void>) => {
@@ -337,35 +298,6 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
     liveRef.current = undefined
     setLive(undefined)
   }, [doc?.docId])
-
-  // Apply a jump requested before the target document's editor was ready.
-  useEffect(() => {
-    if (shared && pendingJump.current) {
-      editor.current?.goToLine(pendingJump.current)
-      pendingJump.current = null
-    }
-    if (shared && pendingRange.current) {
-      const { from, to } = pendingRange.current
-      editor.current?.selectRange(from, to)
-      pendingRange.current = null
-    }
-  }, [shared])
-
-  /** Open a text file with a range selected (a project search result). */
-  const openRange = useCallback(
-    async (path: string, from: number, to: number) => {
-      setBinaryPath(undefined)
-      if (doc?.path === path) {
-        editor.current?.selectRange(from, to)
-        return
-      }
-      const { docId } = await api.resolveDoc(projectId, path)
-      pendingJump.current = null
-      pendingRange.current = { from, to }
-      setDoc({ path, docId })
-    },
-    [doc?.path, projectId],
-  )
 
   // Ctrl/Cmd+Shift+F: search the project.
   useEffect(() => {
@@ -629,7 +561,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
     run(async () => {
       await api.move(projectId, from, to)
       // The open text document follows via its docId in refresh(); binary previews by path.
-      if (binaryPath && isInside(binaryPath, from)) setBinaryPath(to + binaryPath.slice(from.length))
+      tabs.move(from, to)
       await refresh()
     })
 
@@ -647,8 +579,6 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
     return run(async () => {
       if (type === 'folder') await api.deleteFolder(projectId, path)
       else await api.deleteFile(projectId, path)
-      if (doc && isInside(doc.path, path)) setDoc(undefined)
-      if (binaryPath && isInside(binaryPath, path)) setBinaryPath(undefined)
       await refresh()
     })
   }
@@ -951,17 +881,19 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
   )
 
   const latexDoc = !!doc && languageFor(doc.path) === 'latex'
-  const recompileButton = (className: string) => (
+  const recompileButton = (inEditor = false) => (
     <Button
       size={compact ? 'icon-sm' : 'sm'}
       onClick={() => void compile()}
       disabled={compiling}
-      className={compact ? className : `${className} min-w-24`}
+      className={cn(inEditor && 'mx-1', !compact && '@[28rem]/preview:min-w-24')}
       onMouseDown={e => e.preventDefault()}
       aria-label={t('Recompile')}
     >
       {compiling ? <Spinner /> : <Play className="fill-current" />}
-      {!compact && (compiling ? t('Compiling…') : t('Recompile'))}
+      {!compact && <span className={cn('max-w-36 truncate', !inEditor && 'hidden @[24rem]/preview:block')}>
+        {compiling ? t('Compiling…') : t('Recompile')}
+      </span>}
     </Button>
   )
   const viewSwitch = (
@@ -970,7 +902,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
   /** Beside the editor while the PDF isn't: build, and the way to the PDF. */
   const editorTrailing: ReactNode = pdfDetached ? (
     <>
-      {recompileButton('ml-1')}
+      {recompileButton(true)}
       <Tooltip>
         <TooltipTrigger asChild>
           <Button
@@ -990,7 +922,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
     </>
   ) : layout === 'editor' ? (
     <>
-      {recompileButton('ml-1 mr-1')}
+      {recompileButton(true)}
       {viewSwitch}
     </>
   ) : undefined
@@ -1010,6 +942,11 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
         />
       )}
       {!(doc && shared) && editorTrailing && <div className="flex h-11 shrink-0 items-center justify-end gap-0.5 border-b bg-card px-2">{editorTrailing}</div>}
+      <FileTabs tabs={tabs.tabs} files={files} visible={layout !== 'pdf'} active={doc?.path ?? binaryPath}
+        onOpen={(path, binary) => {
+          if (layout === 'pdf') changeLayout(narrow ? 'editor' : 'split')
+          void run(() => open(path, undefined, binary))
+        }} onClose={tabs.close} onMove={tabs.reorder} />
       {doc && shared && editorPrefs.breadcrumbs && <Breadcrumbs editor={editorHandle} path={doc.path} isTexFile={latexDoc} />}
       <div className="min-h-0 flex-1">{editorBody}</div>
       {latexDoc && canType && (
@@ -1034,10 +971,10 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
   )
 
   const previewPane = (
-    <section className="flex h-full min-w-0 flex-col bg-muted/40">
+    <section className="@container/preview flex h-full min-w-0 flex-col bg-muted/40">
       <div className="flex h-11 shrink-0 items-center gap-1 overflow-hidden border-b bg-card px-2">
         <ButtonGroup className="shrink-0">
-          {recompileButton('')}
+          {recompileButton()}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button size="icon-sm" aria-label={t('More compile options')} className="relative border-l border-l-primary-foreground/20">
@@ -1094,12 +1031,13 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
           size="sm"
           disabled={!result}
           onClick={() => setShowLogs(v => !v)}
-          aria-label={compact ? t('Logs') : undefined}
+          aria-label={t('Logs')}
+          title={t('Logs')}
           aria-pressed={showLogs && !!result}
           className={showLogs && result ? 'bg-accent text-accent-foreground hover:bg-accent' : ''}
         >
-          <ScrollText /> {!compact && t('Logs')}
-          {result && (
+          <ScrollText /> <span className="hidden max-w-20 truncate @[27rem]/preview:block">{t('Logs')}</span>
+          {errorCount > 0 && (
             <Badge variant={errorCount ? 'destructive' : 'secondary'} className="h-4 min-w-4 px-1 text-[11px] tabular-nums">
               {errorCount}
             </Badge>
@@ -1108,7 +1046,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
         <Tooltip>
           <TooltipTrigger asChild>
             <Button variant="ghost" size={compact ? 'icon-sm' : 'sm'} onClick={() => void syncToPdf()} disabled={!pdfUrl || !doc} aria-label={t('Go to PDF')}>
-              <LocateFixed /> {!compact && t('Locate')}
+              <LocateFixed /> <span className="hidden max-w-20 truncate @[36rem]/preview:block">{t('Locate')}</span>
             </Button>
           </TooltipTrigger>
           <TooltipContent>{t('Go to PDF')}</TooltipContent>
@@ -1173,6 +1111,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
                     canEdit={canEdit}
                     onOpen={(path, binary) => {
                       if (compact) setSide(null)
+                      if (layout === 'pdf') changeLayout(narrow ? 'editor' : 'split')
                       void run(() => open(path, undefined, binary))
                     }}
                     onCreate={createEntry}
@@ -1432,7 +1371,8 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
             {sidePane && !compact && (
               <>
                 {/* One panel for every kind, so switching keeps the width the person set. */}
-                <ResizablePanel id="side" panelRef={sidePanel} defaultSize={320} minSize={240} maxSize="50%" {...sidePane.props}>
+                <ResizablePanel id="side" panelRef={sidePanel} defaultSize={sideWidth} minSize={side === 'files' ? 176 : 240} maxSize="50%"
+                  onResize={size => { if (side && !wideDiff && size.inPixels > 0) widths.current.set(side, size.inPixels) }} {...sidePane.props}>
                   {sidePane.node}
                 </ResizablePanel>
                 <ResizableHandle />
@@ -1561,42 +1501,26 @@ function ViewSwitch({
   onChange: (layout: PdfLayout) => void
   onDetach: () => void
 }) {
-  const item = (active: boolean) =>
-    cn(
-      'flex size-7 items-center justify-center rounded-[5px] text-muted-foreground transition-colors hover:text-foreground [&_svg]:size-4',
-      active && 'bg-background text-foreground shadow-sm',
-    )
+  const Icon = VIEWS.find(v => v.id === layout)!.icon
   return (
-    <div className="flex h-8 shrink-0 items-center gap-0.5 rounded-md bg-muted p-0.5" role="radiogroup" aria-label={t('View')}>
-      {VIEWS.filter(v => v.id !== 'split' || !narrow).map(v => (
-        <Tooltip key={v.id}>
-          <TooltipTrigger asChild>
-            <button
-              type="button"
-              role="radio"
-              aria-checked={layout === v.id}
-              aria-label={t(v.label)}
-              className={item(layout === v.id)}
-              onMouseDown={e => e.preventDefault()}
-              onClick={() => onChange(v.id)}
-            >
-              <v.icon />
-            </button>
-          </TooltipTrigger>
-          <TooltipContent>{t(v.label)}</TooltipContent>
-        </Tooltip>
-      ))}
-      {!compact && (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <button type="button" aria-label={t('Open the PDF in a new window')} className={item(false)} onMouseDown={e => e.preventDefault()} onClick={onDetach}>
-              <ExternalLink />
-            </button>
-          </TooltipTrigger>
-          <TooltipContent>{t('Open the PDF in a new window')}</TooltipContent>
-        </Tooltip>
-      )}
-    </div>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button size="sm" variant="ghost" aria-label={t('View')} title={t('View')} className="gap-1 px-2">
+          <Icon /><ChevronDown className="size-3" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuRadioGroup value={layout} onValueChange={value => onChange(value as PdfLayout)}>
+          {VIEWS.filter(v => v.id !== 'split' || !narrow).map(v => (
+            <DropdownMenuRadioItem key={v.id} value={v.id}><v.icon />{t(v.label)}</DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+        {!compact && <>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onSelect={onDetach}><ExternalLink />{t('Open the PDF in a new window')}</DropdownMenuItem>
+        </>}
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
 

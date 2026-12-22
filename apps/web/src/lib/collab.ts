@@ -160,6 +160,7 @@ export function useCollabDoc(
 
   useEffect(() => {
     setDoc(undefined)
+    setUnsynced(0)
     setFailed(undefined)
     if (!socket || !docId) return
     const ydoc = new Y.Doc()
@@ -193,5 +194,7 @@ export function useCollabDoc(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [socket, projectId, docId, generation])
 
-  return { doc, unsynced, failed }
+  // During a tab change the previous effect has not been cleaned up yet.
+  const current = doc?.provider.configuration.name === `${projectId}/${docId}` ? doc : undefined
+  return { doc: current, unsynced, failed }
 }
