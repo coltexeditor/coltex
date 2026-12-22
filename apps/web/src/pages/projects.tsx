@@ -1,8 +1,11 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { AnimatePresence, motion } from 'motion/react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { motion } from 'motion/react'
 import {
   Archive,
   ArchiveRestore,
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   FileArchive,
   FilePlus2,
   FileText,
@@ -10,7 +13,6 @@ import {
   LayoutGrid,
   List,
   Pencil,
-  Search,
   Tag as TagIcon, // i18n-ignore
   Trash2,
   Undo2,
@@ -19,27 +21,28 @@ import {
   X,
 } from 'lucide-react'
 import type { ProjectSummary, Tag } from '@coltex/shared'
-import { ProjectTags, ProjectActions, TagMenuItems, deleteOrLeave, setArchived, setTrashed } from '@/components/project-actions'
-import { ProjectCard, ROLE_LABEL } from '@/components/project-card'
+import { ProjectTags, ProjectActions, ProjectContextMenu, TagMenuItems, deleteOrLeave, setArchived, setTrashed } from '@/components/project-actions'
+import { ProjectCard, ProjectCheckbox, ROLE_LABEL, type Selection } from '@/components/project-card'
+import { FilterInput } from '@/components/shell/filter-input'
+import { filterProjects, projectOrder, selectRange, type ProjectOrder } from '@/lib/project-list'
 import { PageHeader } from '@/components/shell/app-shell'
 import { COLUMN } from '@/lib/table'
 import { cn } from '@/lib/utils'
-import { openImportProject, openNewProject } from '@/components/shell/project-dialogs'
-import { TagBadge, deleteTag, openTagDialog } from '@/components/tag-dialog'
+import { openImportProject, openNewProject, openRenameProject } from '@/components/shell/project-dialogs'
+import { deleteTag, openTagDialog } from '@/components/tag-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Empty, EmptyContent, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
-import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { UserAvatar } from '@/components/user-avatar'
 import { timeAgo } from '@/lib/format'
-import { intlLocale, plural, t } from '@/lib/i18n'
+import { intlLocale, plural, t, tk } from '@/lib/i18n'
 import { navigate } from '@/lib/router'
 import { useTags } from '@/lib/tags'
 import { inView, useProjects, type ListView } from './projects-data'
@@ -49,33 +52,71 @@ type Layout = 'grid' | 'list'
 
 const VIEW_KEY = 'coltex.projects.view'
 
-function readLayout(): Layout {
+const SORT_KEY = 'coltex.projects.sort'
+const fields = { updatedAt: tk('Last edited'), name: tk('Project name'), ownerName: tk('Owner') }
+
+function saved(key: string) {
   try {
-    return localStorage.getItem(VIEW_KEY) === 'grid' ? 'grid' : 'list'
+    return localStorage.getItem(key)
   } catch {
-    return 'list'
+    return null
   }
 }
 
+function remember(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value)
+  } catch {
+    // Storage can be disabled.
+  }
+}
+
+function SortMenu({ order, change }: { order: ProjectOrder; change: (next: ProjectOrder) => void }) {
+  const label = `${t('Sort by')}: ${t(fields[order.field])} · ${order.descending ? t('Descending') : t('Ascending')}`
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="outline" className="bg-card px-2" title={label} aria-label={label}>
+          {order.descending ? <ArrowDown /> : <ArrowUp />}
+          <span className="hidden @3xl:block">{t(fields[order.field])}</span>
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuRadioGroup value={order.field} onValueChange={field => {
+          if (field !== order.field) change({ field: field as ProjectOrder['field'], descending: field === 'updatedAt' })
+        }}>
+          {Object.entries(fields).map(([key, title]) => <DropdownMenuRadioItem key={key} value={key}>{t(title)}</DropdownMenuRadioItem>)}
+        </DropdownMenuRadioGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuRadioGroup value={order.descending ? 'desc' : 'asc'} onValueChange={v => change({ ...order, descending: v === 'desc' })}>
+          <DropdownMenuRadioItem value="asc">{t('Ascending')}</DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="desc">{t('Descending')}</DropdownMenuRadioItem>
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
 export function ProjectsPage({ view }: { view: ListView }) {
-  const { projects } = useProjects()
+  const { projects, error, reload } = useProjects()
   const tags = useTags()
   const tag = view.kind === 'tag' ? tags?.find(x => x.id === view.tagId) : undefined
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
-  const [layout, setLayout] = useState<Layout>(readLayout)
+  const [layout, setLayout] = useState<Layout>(() => saved(VIEW_KEY) === 'grid' ? 'grid' : 'list')
+  const [order, setOrder] = useState(() => projectOrder(saved(SORT_KEY)))
+  const anchor = useRef<string | undefined>(undefined)
+  const results = useRef<HTMLDivElement>(null)
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const withFilter = view.kind === 'all' || view.kind === 'tag'
 
+  const locale = intlLocale()
   const shown = useMemo(() => {
-    const q = query.trim().toLowerCase()
-    return (projects ?? []).filter(
-      p =>
-        inView(p, view) &&
-        (!withFilter || filter === 'all' || (filter === 'owned' ? p.role === 'owner' : p.role !== 'owner')) &&
-        (!q || p.name.toLowerCase().includes(q) || p.ownerName.toLowerCase().includes(q)),
-    )
-  }, [projects, query, filter, view, withFilter])
+    const visible = (projects ?? []).filter(p => inView(p, view) && (
+      !withFilter || filter === 'all' || (filter === 'owned' ? p.role === 'owner' : p.role !== 'owner')
+    ))
+    return filterProjects(visible, tags ?? [], query, order, locale)
+  }, [projects, tags, query, filter, view, withFilter, order, locale])
 
   // Keep only selected projects that are still on screen (after a reload, a search, or a move).
   useEffect(() => {
@@ -86,22 +127,51 @@ export function ProjectsPage({ view }: { view: ListView }) {
     })
   }, [shown])
 
-  const changeLayout = (v: Layout) => {
-    setLayout(v)
-    // Only the list has checkboxes; a selection you can't see would be confusing.
-    setSelected(new Set())
-    try {
-      localStorage.setItem(VIEW_KEY, v)
-    } catch {
-      // Private mode: the choice just isn't remembered.
-    }
+  const changeOrder = (next: ProjectOrder) => {
+    setOrder(next)
+    remember(SORT_KEY, (next.descending ? '-' : '+') + next.field)
   }
-
+  const toggle = (id: string, range: boolean) => {
+    const start = range && selected.size ? anchor.current : undefined
+    setSelected(prev => selectRange(shown, prev, id, start))
+    if (!start || !shown.some(p => p.id === start)) anchor.current = id
+  }
+  const selectAll = (on: boolean) => {
+    anchor.current = undefined
+    setSelected(new Set(on ? shown.map(p => p.id) : []))
+  }
   const picked = shown.filter(p => selected.has(p.id))
+  const selection = { selected, toggle }
+  const all = picked.length === 0 ? false : picked.length === shown.length ? true : 'indeterminate'
+  const checkAll = <Checkbox checked={all} onCheckedChange={v => selectAll(v === true)} aria-label={t('Select all')} />
+  const links = () => Array.from(results.current?.querySelectorAll<HTMLAnchorElement>('a[data-project]') ?? [])
+  const navigateResults = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.defaultPrevented || e.nativeEvent.isComposing || e.ctrlKey || e.metaKey || e.altKey) return
+    if (!(e.target instanceof HTMLElement) || !e.currentTarget.contains(e.target)) return
+    if (e.key === 'Escape' && picked.length && !e.target.closest('input,textarea,[aria-expanded=true]')) {
+      selectAll(false)
+      return
+    }
+    if (!e.target.matches('a[data-project]')) return
+    if (!['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Home', 'End', ' ', 'F2'].includes(e.key)) return
+    const items = links()
+    const index = items.findIndex(a => a === e.target)
+    const p = shown.find(project => project.id === items[index]?.dataset.project)
+    if (!p) return
+    // Use the actual grid, including a collapsed sidebar or a partly filled last row.
+    const grid = e.target.closest('[data-grid]')
+    const columns = grid ? getComputedStyle(grid).gridTemplateColumns.split(' ').length : 1
+    const step = { ArrowDown: columns, ArrowUp: -columns, ArrowLeft: -1, ArrowRight: 1, Home: -index, End: items.length - index - 1 }
+    if (Object.hasOwn(step, e.key)) items[index + step[e.key as keyof typeof step]]?.focus()
+    else if (e.key === ' ') toggle(p.id, e.shiftKey)
+    else if (e.key === 'F2' && (p.role === 'owner' || p.role === 'editor')) openRenameProject(p.id, p.name)
+    else return
+    e.preventDefault()
+  }
   const { title, empty } = viewText(view, tag)
 
   return (
-    <>
+    <div className="@container" ref={results} onKeyDown={navigateResults}>
       <PageHeader
         title={
           tag ? (
@@ -136,67 +206,62 @@ export function ProjectsPage({ view }: { view: ListView }) {
         }
       />
 
-      <div className="mb-4 flex min-h-9 flex-wrap items-center gap-3">
-        <AnimatePresence mode="wait" initial={false}>
-          {picked.length > 0 ? (
-            <motion.div
-              key="bulk"
-              initial={{ opacity: 0, y: -4 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.15 }}
-              className="flex flex-wrap items-center gap-2"
-            >
-              <span className="text-sm font-medium">{plural(picked.length, '{n} selected', '{n} selected')}</span>
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <div className="w-full @xl:w-auto @xl:min-w-48 @xl:max-w-80 @xl:flex-1">
+          <FilterInput label={t('Search by name, owner or tag')} value={query} onChange={setQuery} onFirst={() => links()[0]?.focus()} />
+        </div>
+        {withFilter && (
+          <Tabs className="min-w-0 max-w-full" value={filter} onValueChange={v => setFilter(v as Filter)}>
+            <TabsList className="max-w-full @max-xs:[&>button]:text-xs">
+              <TabsTrigger value="all">{t('All')}</TabsTrigger>
+              <TabsTrigger value="owned">{t('Owned by me')}</TabsTrigger>
+              <TabsTrigger value="shared">{t('Shared')}</TabsTrigger>
+            </TabsList>
+          </Tabs>
+        )}
+        <div className="ml-auto flex items-center gap-2">
+          <SortMenu order={order} change={changeOrder} />
+          <ToggleGroup
+            type="single"
+            variant="outline"
+            value={layout}
+            onValueChange={v => {
+              if (!v) return
+              setLayout(v as Layout)
+              remember(VIEW_KEY, v)
+            }}
+            className="bg-card"
+          >
+            <ToggleGroupItem value="list" aria-label={t('List view')}>
+              <List />
+            </ToggleGroupItem>
+            <ToggleGroupItem value="grid" aria-label={t('Grid view')}>
+              <LayoutGrid />
+            </ToggleGroupItem>
+          </ToggleGroup>
+        </div>
+      </div>
+      {(picked.length > 0 || (layout === 'grid' && shown.length > 0)) && (
+        <div className="mb-3 flex min-h-8 flex-wrap items-center gap-2 text-sm">
+          {layout === 'grid' && <label className="flex items-center gap-2">{checkAll} {t('Select all')}</label>}
+          {picked.length > 0 && (
+            <>
+              <span role="status" className="font-medium">{plural(picked.length, '{n} selected', '{n} selected')}</span>
               <BulkActions view={view} projects={picked} />
-              <Button variant="ghost" size="sm" onClick={() => setSelected(new Set())}>
+              <Button variant="ghost" size="sm" onClick={() => selectAll(false)}>
                 <X /> {t('Clear selection')}
               </Button>
-            </motion.div>
-          ) : (
-            <motion.div
-              key="filters"
-              initial={{ opacity: 0, y: -4 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.15 }}
-              className="flex flex-wrap items-center gap-3"
-            >
-              <InputGroup className="w-full max-w-xs bg-card">
-                <InputGroupInput placeholder={t('Search by name or owner')} value={query} onChange={e => setQuery(e.target.value)} />
-                <InputGroupAddon>
-                  <Search />
-                </InputGroupAddon>
-              </InputGroup>
-              {withFilter && (
-                <Tabs value={filter} onValueChange={v => setFilter(v as Filter)}>
-                  <TabsList>
-                    <TabsTrigger value="all">{t('All')}</TabsTrigger>
-                    <TabsTrigger value="owned">{t('Owned by me')}</TabsTrigger>
-                    <TabsTrigger value="shared">{t('Shared')}</TabsTrigger>
-                  </TabsList>
-                </Tabs>
-              )}
-            </motion.div>
+            </>
           )}
-        </AnimatePresence>
-        <ToggleGroup
-          type="single"
-          variant="outline"
-          value={layout}
-          onValueChange={v => v && changeLayout(v as Layout)}
-          className="ml-auto bg-card"
-        >
-          <ToggleGroupItem value="list" aria-label={t('List view')}>
-            <List />
-          </ToggleGroupItem>
-          <ToggleGroupItem value="grid" aria-label={t('Grid view')}>
-            <LayoutGrid />
-          </ToggleGroupItem>
-        </ToggleGroup>
-      </div>
-
-      {!projects ? (
+        </div>
+      )}
+      {error && (
+        <div role="alert" className="mb-4 flex items-center gap-3 text-sm text-destructive">
+          {error}
+          <Button variant="outline" onClick={reload}>{t('Try again')}</Button>
+        </div>
+      )}
+      {!projects && error ? null : !projects ? (
         <div className="grid gap-2">
           {Array.from({ length: 5 }, (_, i) => (
             <Skeleton key={i} className="h-14 rounded-lg" />
@@ -207,9 +272,9 @@ export function ProjectsPage({ view }: { view: ListView }) {
           <Empty>
             <EmptyHeader>
               <EmptyMedia variant="icon">{empty.icon}</EmptyMedia>
-              <EmptyTitle>{query ? t('No matching projects') : empty.title}</EmptyTitle>
+              <EmptyTitle>{query || filter !== 'all' ? t('No matching projects') : empty.title}</EmptyTitle>
             </EmptyHeader>
-            {!query && view.kind === 'all' && (
+            {!query && filter === 'all' && view.kind === 'all' && (
               <EmptyContent className="flex-row justify-center">
                 <Button onClick={openNewProject}>
                   <FilePlus2 /> {t('New project')}
@@ -219,17 +284,13 @@ export function ProjectsPage({ view }: { view: ListView }) {
           </Empty>
         </Card>
       ) : layout === 'grid' ? (
-        <motion.div layout className="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 min-[1900px]:grid-cols-5">
-          <AnimatePresence mode="popLayout">
-            {shown.map((p, i) => (
-              <ProjectCard key={p.id} project={p} index={i} />
-            ))}
-          </AnimatePresence>
-        </motion.div>
+        <div data-grid className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,17rem),1fr))] gap-4">
+          {shown.map((p, i) => <ProjectCard key={p.id} project={p} index={i} selection={selection} />)}
+        </div>
       ) : (
-        <ProjectTable projects={shown} tags={tags ?? []} selected={selected} onSelect={setSelected} />
+        <ProjectTable projects={shown} selection={selection} checkAll={checkAll} order={order} changeOrder={changeOrder} />
       )}
-    </>
+    </div>
   )
 }
 
@@ -291,96 +352,95 @@ function BulkActions({ view, projects }: { view: ListView; projects: ProjectSumm
 
 function ProjectTable({
   projects,
-  tags,
-  selected,
-  onSelect,
+  selection,
+  checkAll,
+  order,
+  changeOrder,
 }: {
   projects: ProjectSummary[]
-  tags: Tag[]
-  selected: Set<string>
-  onSelect: (next: Set<string>) => void
+  selection: Selection
+  checkAll: ReactNode
+  order: ProjectOrder
+  changeOrder: (next: ProjectOrder) => void
 }) {
-  const all = projects.length > 0 && projects.every(p => selected.has(p.id))
-  const some = !all && projects.some(p => selected.has(p.id))
-  const toggle = (id: string, on: boolean) => {
-    const next = new Set(selected)
-    if (on) next.add(id)
-    else next.delete(id)
-    onSelect(next)
+  const heading = (field: ProjectOrder['field'], className: string) => {
+    const active = order.field === field
+    const Icon = !active ? ArrowUpDown : order.descending ? ArrowDown : ArrowUp
+    return (
+      <TableHead className={className} aria-sort={!active ? undefined : order.descending ? 'descending' : 'ascending'}>
+        <button
+          className="group/sort flex max-w-full items-center gap-1 rounded-sm text-left whitespace-normal hover:text-primary focus-visible:ring-2 focus-visible:ring-ring"
+          onClick={() => changeOrder({ field, descending: active ? !order.descending : field === 'updatedAt' })}
+        >
+          {t(fields[field])}
+          <Icon className={cn('size-3.5 shrink-0', !active && 'opacity-0 group-hover/sort:opacity-60 group-focus-visible/sort:opacity-60')} />
+        </button>
+      </TableHead>
+    )
   }
   // Columns follow the card's width (container queries), not the window's: the sidebar takes a varying share.
   return (
     <Card className="@container gap-0 overflow-hidden py-0">
-      <Table>
+      <Table className="table-fixed">
         <TableHeader>
           <TableRow className="bg-muted/40 hover:bg-muted/40">
-            <TableHead className="w-10 pl-4">
-              <Checkbox
-                checked={all ? true : some ? 'indeterminate' : false}
-                onCheckedChange={v => onSelect(v === true ? new Set(projects.map(p => p.id)) : new Set())}
-                aria-label={t('Select all')}
-              />
-            </TableHead>
-            <TableHead className={COLUMN.first}>{t('Project name')}</TableHead>
-            <TableHead className={cn(COLUMN.gap, COLUMN.person, '@max-2xl:hidden')}>{t('Owner')}</TableHead>
-            <TableHead className={cn(COLUMN.gap, '@max-4xl:hidden')}>{t('Access')}</TableHead>
-            <TableHead className={cn(COLUMN.gap, COLUMN.tags, '@max-3xl:hidden')}>{t('Tags')}</TableHead>
-            <TableHead className={cn(COLUMN.gap, '@max-xl:hidden')}>{t('Last edited')}</TableHead>
-            {/* Takes what is left, so the columns stay next to the name instead of spreading out. */}
-            <TableHead className="w-full @max-xl:hidden" />
+            <TableHead className="w-10 pl-4">{checkAll}</TableHead>
+            {heading('name', 'w-auto')}
+            {heading('ownerName', cn(COLUMN.gap, 'w-44 @max-2xl:hidden'))}
+            <TableHead className={cn(COLUMN.gap, 'w-44 @max-5xl:hidden')}>{t('Access')}</TableHead>
+            <TableHead className={cn(COLUMN.gap, 'w-56 @max-4xl:hidden')}>{t('Tags')}</TableHead>
+            {heading('updatedAt', cn(COLUMN.gap, 'w-48 @max-xl:hidden'))}
             <TableHead className="w-12" />
           </TableRow>
         </TableHeader>
         <TableBody>
-          <AnimatePresence initial={false}>
-            {projects.map((p, i) => {
-              const projectTags = tags.filter(tag => p.tagIds.includes(tag.id))
-              const isSelected = selected.has(p.id)
-              return (
+          {projects.map((p, i) => (
+              <ProjectContextMenu key={p.id} project={p}>
                 <motion.tr
-                  key={p.id}
-                  layout
+                  layout="position"
                   initial={{ opacity: 0, y: 6 }}
                   animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0 }}
-                  transition={{ delay: Math.min(i, 10) * 0.025, duration: 0.2 }}
-                  onClick={() => navigate(`/project/${p.id}`)}
-                  data-state={isSelected ? 'selected' : undefined}
-                  className="group cursor-pointer border-b transition-colors hover:bg-accent/40 data-[state=selected]:bg-accent/60"
+                  transition={{ delay: Math.min(i, 6) * 0.02, duration: 0.16 }}
+                  onClick={e => {
+                    if (e.ctrlKey || e.metaKey || e.shiftKey) window.open(`#/project/${p.id}`, '_blank', 'noopener')
+                    else navigate(`/project/${p.id}`)
+                  }}
+                  data-selected={selection.selected.has(p.id)}
+                  className="group cursor-pointer border-b transition-colors hover:bg-accent/40 has-[:focus-visible]:bg-accent/60 data-[selected=true]:bg-accent/60"
                 >
                   <TableCell className="pl-4" onClick={e => e.stopPropagation()}>
-                    <Checkbox checked={isSelected} onCheckedChange={v => toggle(p.id, v === true)} aria-label={t('Select {name}', { name: p.name })} />
+                    <ProjectCheckbox project={p} selection={selection} />
                   </TableCell>
                   {/* Takes the free width, so a long name truncates instead of pushing the actions out of view. */}
-                  <TableCell className={cn('w-full max-w-0', COLUMN.first)}>
+                  <TableCell>
                     <div className="flex items-center gap-3">
-                      <span className="shrink-0 rounded-lg bg-primary/10 p-2 text-primary">
-                        <FileText className="size-4" />
-                      </span>
+                      <FileText className="size-4 shrink-0 text-muted-foreground @max-sm:hidden" />
                       <div className="min-w-0 flex-1">
-                        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                          <span className="max-w-full truncate font-medium">{p.name}</span>
-                          {/* Without the Tags column (narrow), the tags sit by the name. */}
-                          {projectTags.map(tag => (
-                            <TagBadge key={tag.id} tag={tag} className="@3xl:hidden" />
-                          ))}
-                        </div>
-                        <div className="truncate text-xs text-muted-foreground">
-                          {p.rootFile}
-                          <span className="@xl:hidden"> · {timeAgo(p.updatedAt)}</span>
+                        <a
+                          href={`#/project/${p.id}`} data-project={p.id} title={p.name}
+                          className="block truncate rounded-sm font-medium hover:text-primary focus-visible:ring-2 focus-visible:ring-ring"
+                          onClick={e => e.stopPropagation()}
+                        >{p.name}</a>
+                        <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+                          <span className="truncate">
+                            {p.rootFile}
+                            {p.role !== 'owner' && <span className="@2xl:hidden"> · {p.ownerName}</span>}
+                            <span className="@xl:hidden"> · {timeAgo(p.updatedAt)}</span>
+                          </span>
+                          <ProjectTags project={p} className="min-h-5 @4xl:hidden" />
                         </div>
                       </div>
                     </div>
                   </TableCell>
-                  <TableCell className={cn(COLUMN.gap, COLUMN.person, '@max-2xl:hidden')}>
+                  <TableCell className={cn(COLUMN.gap, '@max-2xl:hidden')}>
                     <div className="flex items-center gap-2">
                       <UserAvatar id={p.ownerId} name={p.ownerName} className="size-6 text-[11px]" />
                       <span className="truncate text-sm">{p.role === 'owner' ? t('You') : p.ownerName}</span>
                     </div>
                   </TableCell>
-                  <TableCell className={cn(COLUMN.gap, '@max-4xl:hidden')}>
-                    <div className="flex items-center gap-2">
-                      <Badge variant={p.role === 'owner' ? 'default' : 'secondary'}>{t(ROLE_LABEL[p.role])}</Badge>
+                  <TableCell className={cn(COLUMN.gap, '@max-5xl:hidden')}>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge variant="secondary">{t(ROLE_LABEL[p.role])}</Badge>
                       {p.memberCount > 1 && (
                         <span className="flex items-center gap-1 text-xs text-muted-foreground">
                           <Users className="size-3.5" /> {p.memberCount}
@@ -388,20 +448,18 @@ function ProjectTable({
                       )}
                     </div>
                   </TableCell>
-                  <TableCell className={cn(COLUMN.gap, COLUMN.tags, '@max-3xl:hidden')} onClick={e => e.stopPropagation()}>
+                  <TableCell className={cn(COLUMN.gap, '@max-4xl:hidden')} onClick={e => e.stopPropagation()}>
                     <ProjectTags project={p} />
                   </TableCell>
-                  <TableCell className={cn(COLUMN.gap, 'text-sm whitespace-nowrap text-muted-foreground @max-xl:hidden')} title={new Date(p.updatedAt).toLocaleString(intlLocale())}>
+                  <TableCell className={cn(COLUMN.gap, 'text-sm whitespace-normal text-muted-foreground @max-xl:hidden')} title={new Date(p.updatedAt).toLocaleString(intlLocale())}>
                     {timeAgo(p.updatedAt)}
                   </TableCell>
-                  <TableCell className="@max-xl:hidden" />
                   <TableCell onClick={e => e.stopPropagation()}>
                     <ProjectActions project={p} />
                   </TableCell>
                 </motion.tr>
-              )
-            })}
-          </AnimatePresence>
+              </ProjectContextMenu>
+          ))}
         </TableBody>
       </Table>
     </Card>

@@ -45,7 +45,13 @@ const messages: Record<string, string> = {
   'No projects yet': 'Ancora nessun progetto',
 
   // Project list
-  'Search by name or owner': 'Cerca per nome o proprietario',
+  'Search by name, owner or tag': 'Nome, proprietario o tag',
+  'Search settings': 'Cerca nelle impostazioni',
+  'Clear search': 'Cancella ricerca',
+  'Sort by': 'Ordina per',
+  Ascending: 'Crescente',
+  Descending: 'Decrescente',
+  'Open in new tab': 'Apri in una nuova scheda',
   'Owned by me': 'Di mia proprietà',
   Shared: 'Condivisi',
   'List view': 'Vista elenco',

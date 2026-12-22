@@ -102,14 +102,16 @@ function ProfileCard({ user }: { user: SessionUser }) {
         <CardContent>
           <div className="mb-5 flex items-center gap-3">
             <UserAvatar id={user.id} name={name || user.name} className="size-12 rounded-xl text-base" />
-            <div className="grid text-sm">
-              <span className="font-medium">{user.name}</span>
+            <div className="grid min-w-0 gap-1 text-sm wrap-anywhere">
+              <div className="flex flex-wrap items-center gap-2 font-medium">
+                {user.name}
+                <Badge variant="secondary">
+                  {user.role === 'admin' && <ShieldCheck />}
+                  {t(ROLE_NAME[user.role ?? 'user'] ?? 'Member')}
+                </Badge>
+              </div>
               <span className="text-muted-foreground">{user.email}</span>
             </div>
-            <Badge variant={user.role === 'admin' ? 'default' : 'secondary'} className="ml-auto">
-              {user.role === 'admin' && <ShieldCheck />}
-              {t(ROLE_NAME[user.role ?? 'user'] ?? 'Member')}
-            </Badge>
           </div>
           <FieldGroup>
             <Field>
@@ -219,14 +221,14 @@ export function AccountSettingsPage({ user }: { user: SessionUser }) {
   return (
     <>
       {/* Side by side, one height: the shorter card keeps its button at the bottom. */}
-      <div className="grid gap-6 grid-cols-1 xl:grid-cols-2">
-        <div className="grid gap-6">
+      <div className="grid grid-cols-1 gap-4 md:gap-6 xl:grid-cols-2">
+        <div className="grid min-w-0 gap-4 md:gap-6">
           <ProfileCard user={user} />
           <TwoFactorCard user={user} />
         </div>
         <PasswordCard />
       </div>
-      <Card className="mt-6 gap-0 overflow-hidden pb-0">
+      <Card className="mt-4 gap-0 overflow-hidden pb-0 md:mt-6">
         <CardHeader className="pb-4">
           <CardTitle className="flex items-center gap-2">
             <History className="size-4 text-muted-foreground" /> {t('Sign-in activity')}

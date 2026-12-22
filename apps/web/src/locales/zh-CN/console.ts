@@ -45,7 +45,13 @@ const messages: Record<string, string> = {
   'No projects yet': '还没有项目',
 
   // Project list
-  'Search by name or owner': '按名称或所有者搜索',
+  'Search by name, owner or tag': '按名称、所有者或标签搜索',
+  'Search settings': '搜索设置',
+  'Clear search': '清除搜索',
+  'Sort by': '排序方式',
+  Ascending: '升序',
+  Descending: '降序',
+  'Open in new tab': '在新标签页中打开',
   'Owned by me': '我拥有的',
   Shared: '与我共享',
   'List view': '列表视图',

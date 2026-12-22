@@ -1,86 +1,77 @@
-import type { CSSProperties } from 'react'
 import { motion } from 'motion/react'
 import { FileText, Users } from 'lucide-react'
 import type { ProjectSummary } from '@coltex/shared'
 import { Badge } from '@/components/ui/badge'
 import { Card } from '@/components/ui/card'
+import { Checkbox } from '@/components/ui/checkbox'
 import { UserAvatar } from '@/components/user-avatar'
 import { timeAgo } from '@/lib/format'
-import { plural, t, tk } from '@/lib/i18n'
-import { ProjectActions, ProjectTags } from './project-actions'
+import { intlLocale, plural, t, tk } from '@/lib/i18n'
+import { ProjectActions, ProjectContextMenu, ProjectTags } from './project-actions'
 
 export const ENGINE_LABEL = { pdflatex: 'pdfLaTeX', xelatex: 'XeLaTeX', lualatex: 'LuaLaTeX' } as const
-/** Translate at render: `t(ROLE_LABEL[role])`. */
 export const ROLE_LABEL = { owner: tk('Owner'), editor: tk('Can edit'), reviewer: tk('Can review'), viewer: tk('Can view') } as const
 
-/** Deterministic shift per project around the theme's hue (`--theme-hue` in index.css), so cards differ but stay in its colour. */
-function hueShift(id: string): number {
-  let hash = 0
-  for (const ch of id) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0
-  return (hash % 40) - 20
+export type Selection = { selected: Set<string>; toggle: (id: string, range: boolean) => void }
+
+export function ProjectCheckbox({ project, selection }: { project: ProjectSummary; selection: Selection }) {
+  return (
+    <Checkbox
+      checked={selection.selected.has(project.id)}
+      onClick={e => selection.toggle(project.id, e.shiftKey)}
+      aria-label={t('Select {name}', { name: project.name })}
+    />
+  )
 }
 
-// The gradient reads the hue from `--hue`, so dark mode can swap in deeper tones.
-const HEADER =
-  '[--hue:calc(var(--theme-hue)_+_var(--hue-shift))] ' +
-  'bg-[linear-gradient(135deg,oklch(0.93_0.05_var(--hue)),oklch(0.85_0.1_calc(var(--hue)_+_25)))] ' +
-  'dark:bg-[linear-gradient(135deg,oklch(0.34_0.07_var(--hue)),oklch(0.27_0.1_calc(var(--hue)_+_25)))]'
-
-export function ProjectCard({ project, index = 0 }: { project: ProjectSummary; index?: number }) {
+export function ProjectCard({ project, index, selection }: { project: ProjectSummary; index: number; selection: Selection }) {
+  const selected = selection.selected.has(project.id)
   return (
-    <motion.div
-      layout
-      initial={{ opacity: 0, y: 12 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, scale: 0.97 }}
-      transition={{ delay: Math.min(index, 8) * 0.04, duration: 0.25 }}
-      whileHover={{ y: -3 }}
-    >
-      <Card className="group relative gap-0 overflow-hidden py-0 transition-shadow hover:shadow-lg hover:shadow-primary/10">
-        <a href={`#/project/${project.id}`} className="absolute inset-0 z-0" aria-label={t('Open {name}', { name: project.name })} />
-        <div className={`relative h-24 overflow-hidden ${HEADER}`} style={{ '--hue-shift': hueShift(project.id) } as CSSProperties}>
-          {/* A sheet of paper peeking out: the project as a document. */}
-          <div className="absolute bottom-0 left-5 h-16 w-28 translate-y-3 rounded-t-md bg-white/90 p-2 shadow-sm dark:bg-slate-300/80 transition-transform duration-300 group-hover:translate-y-1">
-            <div className="mb-1.5 h-1.5 w-14 rounded-full bg-slate-300 dark:bg-slate-500" />
-            <div className="mb-1 h-1 w-20 rounded-full bg-slate-200 dark:bg-slate-400/80" />
-            <div className="mb-1 h-1 w-16 rounded-full bg-slate-200 dark:bg-slate-400/80" />
-            <div className="h-1 w-18 rounded-full bg-slate-200 dark:bg-slate-400/80" />
+    <ProjectContextMenu project={project}>
+      <motion.div
+        layout="position"
+        initial={{ opacity: 0, y: 6 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ delay: Math.min(index, 6) * 0.02, duration: 0.16 }}
+      >
+        <Card
+          data-selected={selected}
+          className="group relative h-full gap-3 p-4 transition-colors hover:ring-primary/40 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring data-[selected=true]:bg-accent/50 data-[selected=true]:ring-primary"
+        >
+          <a
+            data-project={project.id}
+            href={`#/project/${project.id}`}
+            className="absolute inset-0 rounded-[inherit] outline-none"
+            title={project.name}
+            aria-label={t('Open {name}', { name: project.name })}
+          />
+          <div className="pointer-events-none relative flex items-center gap-2">
+            <div className="pointer-events-auto flex"><ProjectCheckbox project={project} selection={selection} /></div>
+            <span className="truncate text-xs text-muted-foreground">{t(ROLE_LABEL[project.role])}</span>
+            {project.engine !== 'auto' && <Badge variant="secondary">{ENGINE_LABEL[project.engine]}</Badge>}
+            <div className="pointer-events-auto -mr-1 ml-auto"><ProjectActions project={project} /></div>
           </div>
-          {/* Only a compiler someone chose; 'auto' needs no label. */}
-          {project.engine !== 'auto' && (
-            <Badge variant="secondary" className="absolute top-3 right-3 bg-white/80 backdrop-blur dark:bg-background/60">
-              {ENGINE_LABEL[project.engine]}
-            </Badge>
-          )}
-        </div>
-        <div className="relative z-10 grid gap-3 p-4 pointer-events-none">
-          <div className="flex items-start gap-2">
-            <div className="min-w-0 flex-1">
-              <div className="truncate font-medium">{project.name}</div>
-              <div className="flex items-center gap-1 truncate text-xs text-muted-foreground">
-                <FileText className="size-3" /> {project.rootFile}
-              </div>
-            </div>
-            <div className="pointer-events-auto -mr-1 -mt-1">
-              <ProjectActions project={project} />
+          <div className="pointer-events-none">
+            <div className="line-clamp-2 font-medium wrap-anywhere">{project.name}</div>
+            <div className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
+              <FileText className="size-3.5 shrink-0" /> <span className="truncate">{project.rootFile}</span>
             </div>
           </div>
-          <div className="pointer-events-auto -mx-1 -my-0.5">
-            <ProjectTags project={project} />
-          </div>
-          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+          <ProjectTags project={project} className="relative -ml-1 w-fit" />
+          <div className="pointer-events-none mt-auto flex items-center gap-2 border-t pt-3 text-xs text-muted-foreground">
             <UserAvatar id={project.ownerId} name={project.ownerName} className="size-5 text-[11px]" />
             <span className="truncate">{project.role === 'owner' ? t('You') : project.ownerName}</span>
-            <span>·</span>
-            <span className="truncate">{timeAgo(project.updatedAt)}</span>
             {project.memberCount > 1 && (
-              <span className="ml-auto flex items-center gap-1" title={plural(project.memberCount, '{n} person has access', '{n} people have access')}>
+              <span className="flex items-center gap-1" title={plural(project.memberCount, '{n} person has access', '{n} people have access')}>
                 <Users className="size-3.5" /> {project.memberCount}
               </span>
             )}
+            <time className="ml-auto truncate" dateTime={project.updatedAt} title={new Date(project.updatedAt).toLocaleString(intlLocale())}>
+              {timeAgo(project.updatedAt)}
+            </time>
           </div>
-        </div>
-      </Card>
-    </motion.div>
+        </Card>
+      </motion.div>
+    </ProjectContextMenu>
   )
 }

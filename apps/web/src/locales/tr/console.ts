@@ -45,7 +45,13 @@ const messages: Record<string, string> = {
   'No projects yet': 'Henüz proje yok',
 
   // Project list
-  'Search by name or owner': 'Ada veya sahibe göre arayın',
+  'Search by name, owner or tag': 'Ad, sahip veya etiket ara',
+  'Search settings': 'Ayarlarda ara',
+  'Clear search': 'Aramayı temizle',
+  'Sort by': 'Sıralama ölçütü',
+  Ascending: 'Artan',
+  Descending: 'Azalan',
+  'Open in new tab': 'Yeni sekmede aç',
   'Owned by me': 'Sahibi olduklarım',
   Shared: 'Paylaşılanlar',
   'List view': 'Liste görünümü',

@@ -45,7 +45,13 @@ const messages: Record<string, string> = {
   'No projects yet': '還沒有專案',
 
   // Project list
-  'Search by name or owner': '依名稱或擁有者搜尋',
+  'Search by name, owner or tag': '依名稱、擁有者或標籤搜尋',
+  'Search settings': '搜尋設定',
+  'Clear search': '清除搜尋',
+  'Sort by': '排序方式',
+  Ascending: '遞增',
+  Descending: '遞減',
+  'Open in new tab': '在新分頁開啟',
   'Owned by me': '我擁有的',
   Shared: '與我共用',
   'List view': '清單檢視',

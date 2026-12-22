@@ -45,7 +45,13 @@ const messages: Record<string, string> = {
   'No projects yet': 'Chưa có dự án nào',
 
   // Project list
-  'Search by name or owner': 'Tìm theo tên hoặc chủ sở hữu',
+  'Search by name, owner or tag': 'Tên, chủ sở hữu hoặc thẻ',
+  'Search settings': 'Tìm trong cài đặt',
+  'Clear search': 'Xóa tìm kiếm',
+  'Sort by': 'Sắp xếp theo',
+  Ascending: 'Tăng dần',
+  Descending: 'Giảm dần',
+  'Open in new tab': 'Mở trong thẻ mới',
   'Owned by me': 'Do tôi sở hữu',
   Shared: 'Được chia sẻ',
   'List view': 'Dạng danh sách',

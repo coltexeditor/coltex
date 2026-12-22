@@ -228,7 +228,7 @@ export function TwoFactorCard({ user }: { user: SessionUser }) {
       <CardContent className="text-sm text-muted-foreground">
         {on ? t('Signing in asks for a code from your authenticator app after the password.') : t('Signing in asks only for your password.')}
       </CardContent>
-      <CardFooter className="mt-auto justify-end gap-2 border-t">
+      <CardFooter className="mt-auto flex-wrap justify-end gap-2 border-t">
         {on ? (
           <>
             <Button variant="outline" onClick={() => setStep({ kind: 'password', purpose: 'codes' })}>

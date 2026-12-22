@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ProjectSummary } from '@coltex/shared'
 import { PROJECTS_CHANGED } from '@/components/shell/project-dialogs'
 import { api } from '@/lib/api'
@@ -8,13 +8,17 @@ export function useProjects() {
   const [projects, setProjects] = useState<ProjectSummary[]>()
   const [error, setError] = useState<string>()
 
+  // Responses to rapid bulk edits can arrive in reverse order.
+  const generation = useRef(0)
   const reload = useCallback(() => {
+    const request = ++generation.current
     api.listProjects().then(
       p => {
+        if (generation.current !== request) return
         setProjects(p)
         setError(undefined)
       },
-      e => setError((e as Error).message),
+      e => { if (generation.current === request) setError((e as Error).message) },
     )
   }, [])
 

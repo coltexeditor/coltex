@@ -45,7 +45,13 @@ const messages: Record<string, string> = {
   'No projects yet': 'Belum ada proyek',
 
   // Project list
-  'Search by name or owner': 'Cari berdasarkan nama atau pemilik',
+  'Search by name, owner or tag': 'Nama, pemilik, atau tag',
+  'Search settings': 'Cari pengaturan',
+  'Clear search': 'Hapus pencarian',
+  'Sort by': 'Urutkan menurut',
+  Ascending: 'Menaik',
+  Descending: 'Menurun',
+  'Open in new tab': 'Buka di tab baru',
   'Owned by me': 'Milik saya',
   Shared: 'Dibagikan',
   'List view': 'Tampilan daftar',

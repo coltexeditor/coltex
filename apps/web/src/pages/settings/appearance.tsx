@@ -1,4 +1,4 @@
-import { Check, Flower2, Grape, Leaf, Moon, Sun, Trees } from 'lucide-react'
+import { Check } from 'lucide-react'
 import { useTheme, type ThemeChoice } from '@/lib/theme'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { LOCALES, setLocale, t, tk, useLocale } from '@/lib/i18n'
@@ -18,12 +18,12 @@ const PALETTES: Record<ThemeChoice, Palette> = {
 
 // Light themes on the first row, their dark counterparts under them.
 const THEMES = [
-  { id: 'light', label: tk('Light'), icon: Sun },
-  { id: 'forest', label: tk('Forest'), icon: Trees },
-  { id: 'lavender', label: tk('Lavender'), icon: Flower2 },
-  { id: 'dark', label: tk('Dark'), icon: Moon },
-  { id: 'moss', label: tk('Moss'), icon: Leaf },
-  { id: 'plum', label: tk('Plum'), icon: Grape },
+  { id: 'light', label: tk('Light') },
+  { id: 'forest', label: tk('Forest') },
+  { id: 'lavender', label: tk('Lavender') },
+  { id: 'dark', label: tk('Dark') },
+  { id: 'moss', label: tk('Moss') },
+  { id: 'plum', label: tk('Plum') },
 ] as const
 
 /** A miniature of the console in the given theme, so the choice is visual. */
@@ -52,13 +52,12 @@ export function AppearanceSettingsPage() {
 
   return (
     <>
-      <div className="grid gap-6 grid-cols-1 xl:grid-cols-2">
-        <Card>
+      <div className="grid grid-cols-1 items-start gap-4 md:gap-6 xl:grid-cols-2">
+        <Card className="@container min-w-0">
           <CardHeader>
             <CardTitle>{t('Theme')}</CardTitle>
           </CardHeader>
-          {/* Two rows of three that stretch to the language card's height beside it. */}
-          <CardContent className="grid flex-1 auto-rows-fr grid-cols-3 gap-3">
+          <CardContent className="grid grid-cols-2 gap-3 @md:grid-cols-3">
             {THEMES.map(x => (
               <button
                 key={x.id}
@@ -66,16 +65,15 @@ export function AppearanceSettingsPage() {
                 onClick={() => setTheme(x.id)}
                 aria-pressed={theme === x.id}
                 className={cn(
-                  'flex flex-col gap-2 rounded-lg border p-2 text-left text-sm transition-colors hover:border-primary/50',
-                  theme === x.id && 'border-primary ring-2 ring-primary/25',
+                  'flex min-w-0 flex-col gap-2 rounded-lg border p-2 text-left text-sm transition-colors hover:border-primary/50 focus-visible:ring-2 focus-visible:ring-ring',
+                  theme === x.id && 'border-primary bg-accent/50 ring-2 ring-primary/25',
                 )}
               >
-                <div className="flex flex-1">
+                <div className="flex aspect-[4/3] w-full">
                   <Preview palette={PALETTES[x.id]} />
                 </div>
-                <span className="flex items-center gap-1.5 px-0.5 font-medium whitespace-nowrap">
-                  <x.icon className="size-4 shrink-0 text-muted-foreground max-sm:hidden" />
-                  <span className="truncate">{t(x.label)}</span>
+                <span className="flex items-center gap-1.5 px-0.5 font-medium wrap-anywhere">
+                  <span>{t(x.label)}</span>
                   {theme === x.id && <Check className="ml-auto size-4 shrink-0 text-primary" />}
                 </span>
               </button>
@@ -86,7 +84,7 @@ export function AppearanceSettingsPage() {
           <CardHeader>
             <CardTitle>{t('Language')}</CardTitle>
           </CardHeader>
-          <CardContent className="grid gap-2 sm:grid-cols-2">
+          <CardContent className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-2">
             {LOCALES.map(x => (
               <button
                 key={x.id}
@@ -95,7 +93,7 @@ export function AppearanceSettingsPage() {
                 onClick={() => void setLocale(x.id)}
                 aria-pressed={locale === x.id}
                 className={cn(
-                  'flex items-center gap-3 rounded-lg border px-3 py-2.5 text-left text-sm transition-colors hover:border-primary/50',
+                  'flex items-center gap-2 rounded-lg border px-3 py-2 text-left text-sm transition-colors hover:border-primary/50 focus-visible:ring-2 focus-visible:ring-ring',
                   locale === x.id && 'border-primary bg-accent/50 ring-2 ring-primary/25',
                 )}
               >

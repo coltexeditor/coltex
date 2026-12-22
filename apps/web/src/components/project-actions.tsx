@@ -1,9 +1,10 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useState, type ReactElement } from 'react'
 import {
   Archive,
   ArchiveRestore,
   Copy,
   Download,
+  ExternalLink,
   FileDown,
   FileType,
   LayoutTemplate,
@@ -26,6 +27,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from '@/components/ui/context-menu'
 import { api } from '@/lib/api'
 import { authClient } from '@/lib/auth'
 import { plural, t } from '@/lib/i18n'
@@ -202,7 +204,7 @@ export function ProjectTags({ project, className }: { project: ProjectSummary; c
           aria-label={t('Tags')}
           className={cn(
             'flex min-h-7 max-w-full flex-wrap items-center gap-1 rounded-md px-1 py-0.5 text-left transition-colors hover:bg-muted data-[state=open]:bg-muted',
-            !own.length && 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100',
+            !own.length && 'pointer-fine:opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100',
             className,
           )}
         >
@@ -226,9 +228,6 @@ export function ProjectTags({ project, className }: { project: ProjectSummary; c
 let closeOpenMenu: (() => void) | undefined
 
 export function ProjectActions({ project }: { project: ProjectSummary }) {
-  const owner = project.role === 'owner'
-  // Publishing as a template is for administrators.
-  const { canShare } = useCanShareTemplates()
   const [open, setOpen] = useState(false)
   const close = useCallback(() => setOpen(false), [])
   const change = (next: boolean) => {
@@ -249,56 +248,86 @@ export function ProjectActions({ project }: { project: ProjectSummary }) {
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-56" onClick={e => e.stopPropagation()}>
-        {(owner || project.role === 'editor') && (
-          <DropdownMenuItem onSelect={() => openRenameProject(project.id, project.name)}>
-            <Pencil /> {t('Rename…')}
-          </DropdownMenuItem>
-        )}
-        <DropdownMenuItem onSelect={() => openCopyProject(project.id, project.name)}>
-          <Copy /> {t('Make a copy')}
-        </DropdownMenuItem>
-        <DropdownMenuItem asChild>
-          <a href={api.downloadUrl(project.id)}>
-            <Download /> {t('Download .zip')}
-          </a>
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => void downloadPdf(project)}>
-          <FileDown /> {t('Download PDF')}
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => openWordExport(project.id, project.name)}>
-          <FileType /> {t('Export to Word…')}
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => openConvert(project.id, project.name)}>
-          <LayoutTemplate /> {t('Convert to template…')}
-        </DropdownMenuItem>
-        {owner && canShare && (
-          <DropdownMenuItem onSelect={() => openPublishTemplate(project.id, project.name)}>
-            <Share2 /> {t('Publish as template…')}
-          </DropdownMenuItem>
-        )}
-        <DropdownMenuSeparator />
-        {project.trashed ? (
-          <>
-            <DropdownMenuItem onSelect={() => void setTrashed([project], false)}>
-              <Undo2 /> {t('Restore')}
-            </DropdownMenuItem>
-            <DropdownMenuItem variant="destructive" onSelect={() => void deleteOrLeave([project])}>
-              {owner ? <Trash2 /> : <LogOut />}
-              {owner ? t('Delete forever') : t('Leave project')}
-            </DropdownMenuItem>
-          </>
-        ) : (
-          <>
-            <DropdownMenuItem onSelect={() => void setArchived([project], !project.archived)}>
-              {project.archived ? <ArchiveRestore /> : <Archive />}
-              {project.archived ? t('Unarchive') : t('Archive')}
-            </DropdownMenuItem>
-            <DropdownMenuItem variant="destructive" onSelect={() => void setTrashed([project], true)}>
-              <Trash2 /> {t('Move to trash')}
-            </DropdownMenuItem>
-          </>
-        )}
+        <ProjectMenuItems project={project} />
       </DropdownMenuContent>
     </DropdownMenu>
+  )
+}
+
+export function ProjectContextMenu({ project, children }: { project: ProjectSummary; children: ReactElement }) {
+  return (
+    <ContextMenu modal={false}>
+      <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
+      <ContextMenuContent className="w-56">
+        <ProjectMenuItems project={project} context />
+      </ContextMenuContent>
+    </ContextMenu>
+  )
+}
+
+/** Keep permissions and destructive actions identical for the context menu and the ⋯ button. */
+function ProjectMenuItems({ project, context }: { project: ProjectSummary; context?: boolean }) {
+  const Item = context ? ContextMenuItem : DropdownMenuItem
+  const Separator = context ? ContextMenuSeparator : DropdownMenuSeparator
+  const owner = project.role === 'owner'
+  const { canShare } = useCanShareTemplates()
+  return (
+    <>
+      <Item asChild>
+        <a href={`#/project/${project.id}`} target="_blank" rel="noopener noreferrer">
+          <ExternalLink /> {t('Open in new tab')}
+        </a>
+      </Item>
+      {(owner || project.role === 'editor') && (
+        <Item onSelect={() => openRenameProject(project.id, project.name)}>
+          <Pencil /> {t('Rename…')} <kbd className="ml-auto text-xs text-muted-foreground max-md:hidden">F2</kbd>
+        </Item>
+      )}
+      <Item onSelect={() => openCopyProject(project.id, project.name)}>
+        <Copy /> {t('Make a copy')}
+      </Item>
+      <Separator />
+      <Item asChild>
+        <a href={api.downloadUrl(project.id)}>
+          <Download /> {t('Download .zip')}
+        </a>
+      </Item>
+      <Item onSelect={() => void downloadPdf(project)}>
+        <FileDown /> {t('Download PDF')}
+      </Item>
+      <Item onSelect={() => openWordExport(project.id, project.name)}>
+        <FileType /> {t('Export to Word…')}
+      </Item>
+      <Item onSelect={() => openConvert(project.id, project.name)}>
+        <LayoutTemplate /> {t('Convert to template…')}
+      </Item>
+      {owner && canShare && (
+        <Item onSelect={() => openPublishTemplate(project.id, project.name)}>
+          <Share2 /> {t('Publish as template…')}
+        </Item>
+      )}
+      <Separator />
+      {project.trashed ? (
+        <>
+          <Item onSelect={() => void setTrashed([project], false)}>
+            <Undo2 /> {t('Restore')}
+          </Item>
+          <Item variant="destructive" onSelect={() => void deleteOrLeave([project])}>
+            {owner ? <Trash2 /> : <LogOut />}
+            {owner ? t('Delete forever') : t('Leave project')}
+          </Item>
+        </>
+      ) : (
+        <>
+          <Item onSelect={() => void setArchived([project], !project.archived)}>
+            {project.archived ? <ArchiveRestore /> : <Archive />}
+            {project.archived ? t('Unarchive') : t('Archive')}
+          </Item>
+          <Item variant="destructive" onSelect={() => void setTrashed([project], true)}>
+            <Trash2 /> {t('Move to trash')}
+          </Item>
+        </>
+      )}
+    </>
   )
 }

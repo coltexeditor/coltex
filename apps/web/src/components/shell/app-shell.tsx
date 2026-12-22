@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode } from 'react'
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import {
   BookOpen,
@@ -46,10 +46,11 @@ import {
   SidebarProvider,
   SidebarRail,
   SidebarTrigger,
+  useSidebar,
 } from '@/components/ui/sidebar'
 import { UserAvatar } from '@/components/user-avatar'
 import { authClient, type SessionUser } from '@/lib/auth'
-import { t, tk } from '@/lib/i18n'
+import { intlLocale, t, tk } from '@/lib/i18n'
 import { useUnreadNotifications } from '@/lib/notifications'
 import { navigate } from '@/lib/router'
 import { adminItems, isSettingsRoute, personalItems, settingsItemActive, settingsTitle, type SettingsItem } from '@/pages/settings/nav'
@@ -60,6 +61,7 @@ import { forgetTheme } from '@/lib/theme'
 import { inView, useProjects } from '@/pages/projects-data'
 import { TagDialogHost, deleteTag, openTagDialog } from '@/components/tag-dialog'
 import { ProjectDialogs } from './project-dialogs'
+import { FilterInput } from './filter-input'
 import { ROLE_NAME } from '@/lib/roles'
 import { cn } from '@/lib/utils'
 
@@ -143,6 +145,7 @@ function TagsGroup({ route }: { route: string }) {
 }
 
 function SettingsGroup({ label, items, route }: { label: string; items: SettingsItem[]; route: string }) {
+  if (!items.length) return null
   return (
     <SidebarGroup>
       <SidebarGroupLabel>{label}</SidebarGroupLabel>
@@ -150,7 +153,7 @@ function SettingsGroup({ label, items, route }: { label: string; items: Settings
         {items.map(item => (
           <SidebarMenuItem key={item.href}>
             <SidebarMenuButton asChild isActive={settingsItemActive(item, route)}>
-              <a href={item.href}>
+              <a href={item.href} aria-current={settingsItemActive(item, route) ? 'page' : undefined} title={t(item.title)}>
                 <span>{t(item.title)}</span>
               </a>
             </SidebarMenuButton>
@@ -164,6 +167,24 @@ function SettingsGroup({ label, items, route }: { label: string; items: Settings
 /** The sidebar while settings are open: a way back, the personal pages, and (for admins) administration. */
 function SettingsNav({ user, route }: { user: SessionUser; route: string }) {
   const aiAvailable = useAiAvailable(user.id, route)
+  const [query, setQuery] = useState('')
+  const matches = useRef<HTMLDivElement>(null)
+  const { openMobile, isMobile, open } = useSidebar()
+  useEffect(() => setQuery(''), [route])
+  const keywords: Record<string, string[]> = {
+    '/settings': [t('Profile'), t('Avatar colour'), t('Password'), t('Two-step verification'), t('Sign-in activity')],
+    '/settings/appearance': [t('Language'), t('Theme')],
+    '/settings/sync': ['Git', 'Zotero'],
+    '/settings/ai': ['MCP', t('Permissions')],
+    '/admin/ai': ['Pi', 'OpenAI', 'Anthropic'],
+    '/admin/backups': ['WebDAV', 'S3'],
+    '/admin/network': ['Tailscale', 'Cloudflare'],
+  }
+  const needle = query.trim().toLocaleLowerCase(intlLocale())
+  const match = (item: SettingsItem) => [t(item.title), item.title, ...(keywords[item.route] ?? [])]
+    .some(word => word.toLocaleLowerCase(intlLocale()).includes(needle))
+  const personal = personalItems(aiAvailable).filter(match)
+  const admin = adminItems(user).filter(match)
   return (
     <>
       <SidebarGroup>
@@ -178,8 +199,18 @@ function SettingsNav({ user, route }: { user: SessionUser; route: string }) {
           </SidebarMenuItem>
         </SidebarMenu>
       </SidebarGroup>
-      <SettingsGroup label={t('Personal')} items={personalItems(aiAvailable)} route={route} />
-      {adminItems(user).length > 0 && <SettingsGroup label={t('Administration')} items={adminItems(user)} route={route} />}
+      {(isMobile ? openMobile : open) && (
+        <div className="px-3">
+          <FilterInput label={t('Search settings')} value={query} onChange={setQuery} onFirst={() => matches.current?.querySelector('a')?.focus()} />
+        </div>
+      )}
+      <div ref={matches} className="mt-2" onClick={e => {
+        if (e.target instanceof Element && e.target.closest('a[href]')) setQuery('')
+      }}>
+        <SettingsGroup label={t('Personal')} items={personal} route={route} />
+        <SettingsGroup label={t('Administration')} items={admin} route={route} />
+        {!personal.length && !admin.length && <p role="status" className="px-4 py-2 text-sm text-muted-foreground">{t('No results')}</p>}
+      </div>
     </>
   )
 }
@@ -223,6 +254,9 @@ function AppSidebar({ user, route }: { user: SessionUser; route: string }) {
   const inSettings = isSettingsRoute(route, user)
   const inHelp = isHelpRoute(route)
   const unread = useUnreadNotifications()
+  const { setOpenMobile } = useSidebar()
+  // A mobile sheet covers the destination. Close it on navigation, including browser Back.
+  useEffect(() => setOpenMobile(false), [route, setOpenMobile])
   return (
     <Sidebar collapsible="offcanvas">
       <SidebarHeader>
@@ -236,7 +270,9 @@ function AppSidebar({ user, route }: { user: SessionUser; route: string }) {
           </SidebarMenuItem>
         </SidebarMenu>
       </SidebarHeader>
-      <SidebarContent className="overflow-x-hidden">
+      <SidebarContent className="overflow-x-hidden" onClick={e => {
+        if (e.target instanceof Element && e.target.closest('a[href]') && !e.metaKey && !e.ctrlKey) setOpenMobile(false)
+      }}>
         {/* Settings take over the sidebar instead of opening a second column of navigation. */}
         <AnimatePresence mode="popLayout" initial={false}>
           {inSettings || inHelp ? (
@@ -350,13 +386,12 @@ export function AppShell({ user, route, children }: { user: SessionUser; route: 
             </BreadcrumbList>
           </Breadcrumb>
         </header>
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div key={pageKey} className="min-h-0 flex-1 overflow-y-auto">
           {/* Enter-only transition: the next page mounts at once (no waiting on an exit animation). */}
           <motion.div
-            key={pageKey}
-            initial={{ opacity: 0, y: 8 }}
+            initial={{ opacity: 0, y: 4 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.22, ease: 'easeOut' }}
+            transition={{ duration: 0.16, ease: 'easeOut' }}
             className="w-full px-4 py-6 md:px-6"
           >
             {children}
