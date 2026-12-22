@@ -1,0 +1,70 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { CompileTargets } from '../src/lib/compile-target.ts'
+
+test('compile targets follow nested includes, standalone sources and relative directives', () => {
+  const index = new CompileTargets()
+  const paths = ['main.tex', 'paper.tex', 'section/a.tex', 'section/b.tex']
+  const target = (path: string) => index.resolve(path, 'main.tex', paths)
+  index.update('main.tex', '\\documentclass{book}\n% \\input{section/a}')
+  index.update('paper.tex', '\\documentclass{article}\\include{section/a}')
+  index.update('section/a.tex', '\\input{b}')
+  index.update('section/b.tex', '% \\documentclass{article}\n\\input{a}')
+  assert.equal(target('paper.tex'), 'paper.tex')
+  assert.equal(target('section/b.tex'), 'paper.tex')
+  assert.equal(target('refs.bib'), 'main.tex')
+  index.update('main.tex', '\\documentclass{book}\\input{section/b.tex}')
+  assert.equal(target('section/a.tex'), 'main.tex')
+  index.update('section/a.tex', '% !TeX root = ../paper.tex\n\\documentclass{article}')
+  assert.equal(target('section/a.tex'), 'paper.tex')
+  index.update('paper.tex', '% !TeX root = section/a.tex')
+  assert.equal(target('section/a.tex'), 'section/a.tex')
+  index.update('section/a.tex', '% !TeX root = ../../main.tex')
+  assert.equal(target('section/a.tex'), 'main.tex')
+})
+
+test('unowned fragments use Main, longer commands are ignored and broken directives fall back to the owner', () => {
+  const index = new CompileTargets()
+  const paths = ['main.tex', 'paper.tex', 'graphics.tex']
+  const target = () => index.resolve('graphics.tex', 'main.tex', paths)
+  index.update('main.tex', '\\documentclass{book}\\includegraphics{cover}')
+  index.update('paper.tex', '\\documentclass{article}')
+  index.update('graphics.tex', 'A chapter')
+  assert.equal(target(), 'main.tex')
+  index.update('paper.tex', '\\documentclass{article}\\input graphics')
+  assert.equal(target(), 'paper.tex')
+  index.update('graphics.tex', '% !TeX root = /main.tex')
+  assert.equal(target(), 'paper.tex')
+  index.update('graphics.tex', '% !TeX root = missing.tex')
+  assert.equal(target(), 'paper.tex')
+})
+
+test('candidates exclude fragments and examples, update with edits and prefer the default among owners', () => {
+  const index = new CompileTargets()
+  const paths = ['zz.tex', 'chapter.tex', 'part.tex', 'aa.tex', 'main.tex', 'dir/b.ltx']
+  for (const p of ['zz.tex', 'aa.tex', 'dir/b.ltx']) index.update(p, '\\documentclass{article}\\input{part}')
+  index.update('main.tex', '\\input{preamble}\\begin{document}\\end{document}')
+  index.update('part.tex', '\\include{chapter}')
+  index.update('chapter.tex', '% \\documentclass{ignored}\n\\begin{verbatim}\\documentclass{example}\\end{verbatim}')
+  assert.deepEqual(index.candidates(paths), ['main.tex', 'aa.tex', 'zz.tex', 'dir/b.ltx'])
+  assert.equal(index.resolve('chapter.tex', 'main.tex', paths), 'aa.tex')
+  assert.equal(index.resolve('chapter.tex', 'main.tex', paths.toReversed()), 'aa.tex')
+  assert.equal(index.resolve('chapter.tex', 'zz.tex', paths), 'zz.tex')
+  index.update('main.tex', '\\documentclass{book}\\input{part}')
+  assert.equal(index.resolve('chapter.tex', 'main.tex', paths), 'main.tex')
+  index.update('chapter.tex', '% !TeX root = zz.tex')
+  assert.equal(index.resolve('chapter.tex', 'main.tex', paths), 'zz.tex')
+  assert.equal(index.resolve('chapter.tex', 'aa.tex', paths, false), 'aa.tex')
+  assert.equal(index.resolve('zz.tex', 'aa.tex', paths, false), 'aa.tex')
+  index.update('part.tex', '\\documentclass{article}')
+  assert.ok(index.candidates(paths).includes('part.tex'))
+  index.remove('part.tex')
+  assert.ok(!index.candidates(paths).includes('part.tex'))
+})
+
+test('a project containing only fragments has no suggested main file', () => {
+  const index = new CompileTargets()
+  index.update('main.tex', '\\section{Introduction}')
+  assert.deepEqual(index.candidates(['main.tex']), [])
+  assert.equal(index.resolve('main.tex', 'main.tex', ['main.tex']), undefined)
+})

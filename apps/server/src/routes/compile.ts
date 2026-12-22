@@ -2,6 +2,7 @@ import path from 'node:path'
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod'
 import { z } from 'zod'
 import { BUILD_FILES_ZIP, CodePosition, CompileRequest, CompileResult, OUTPUT, PdfPosition, ProjectId } from '@coltex/shared'
+import { BadRequestError } from '../errors.ts'
 import { requireUser } from '../auth/fastify.ts'
 import type { Deps } from '../deps.ts'
 import { engineFor } from '../projects/engine.ts'
@@ -55,15 +56,23 @@ export function buildProject(
   { projects, store, queue, collab, builds }: Pick<Deps, 'projects' | 'store' | 'queue' | 'collab' | 'builds'>,
   projectId: string,
   userId: string,
-  { clean, draft, stopOnFirstError }: CompileRequest = { clean: false, draft: false, stopOnFirstError: false },
+  { clean, draft, stopOnFirstError, rootFile }: CompileRequest = { clean: false, draft: false, stopOnFirstError: false },
 ): Promise<CompileResult> {
-  return builds.run(projectId, JSON.stringify([clean, draft, stopOnFirstError]), async () => {
+  return builds.run(projectId, JSON.stringify([clean, draft, stopOnFirstError, rootFile]), async () => {
     // Read the settings when the build starts: the main file or engine may have changed while it waited.
     const { project } = await projects.requireAccess(projectId, userId, 'viewer')
     // Compile what people see in their editors, not what was last autosaved.
     await collab.flushProject(project.id)
-    const engine = await engineFor(store, project)
-    return queue.compile({ projectId: project.id, rootFile: project.rootFile, engine, clean, draft, stopOnFirstError })
+    const target = rootFile === undefined ? project.rootFile : cleanPath(rootFile)
+    let source: Record<string, string> | undefined
+    if (rootFile !== undefined) {
+      if (target !== rootFile || /^[-/]|[\r\n]/.test(target) || !/\.(tex|ltx)$/i.test(target)) throw new BadRequestError('Invalid file path')
+      // A temporary target must be a source file, never a cached build artifact.
+      if (target !== project.rootFile) source = { [target]: (await store.readFile(project.id, target)).toString('utf8') }
+    }
+    const engine = await engineFor(store, { ...project, rootFile: target }, source)
+    const result = await queue.compile({ projectId: project.id, rootFile: target, engine, clean, draft, stopOnFirstError })
+    return { ...result, rootFile: target }
   })
 }
 
@@ -82,8 +91,12 @@ export const compileRoutes: FastifyPluginAsyncZod<Deps> = async (app, deps) => {
     },
     async req => {
       const userId = requireUser(req).id
-      await projects.requireAccess(req.params.id, userId, 'viewer')
-      return buildProject(deps, req.params.id, userId, req.body)
+      const { project } = await projects.requireAccess(req.params.id, userId, 'viewer')
+      const result = await buildProject(deps, req.params.id, userId, req.body)
+      if (!req.body.draft && result.rootFile === project.rootFile && result.status === 'success' && result.outputFiles.includes(OUTPUT.pdf)) {
+        deps.linkedFiles.notePdf(project.id, project.rootFile, result.buildId)
+      }
+      return result
     },
   )
 

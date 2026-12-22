@@ -32,8 +32,23 @@ describe('file tree operations', () => {
     await t?.close()
   })
 
+  test('a temporary root uses its own engine and leaves the shared main file unchanged', async () => {
+    const rootFile = 'submission.tex'
+    const main = (await tree()).project.rootFile
+    assert.equal((await call('PUT', '/files/' + rootFile, '% !TeX program = xelatex\n\\documentclass{article}', 'text/plain')).statusCode, 204)
+    assert.equal((await call('POST', '/compile', { rootFile })).json().rootFile, rootFile)
+    assert.equal(t.compileJobs.at(-1)?.engine, 'xelatex')
+    assert.equal((await tree()).project.rootFile, main)
+    assert.equal((await call('POST', '/compile', {})).json().rootFile, main)
+    assert.equal((await call('POST', '/compile', { rootFile: '../escape.tex' })).statusCode, 400)
+    assert.equal((await call('POST', '/compile', { rootFile: 'missing.tex' })).statusCode, 404)
+    await call('DELETE', '/files/' + rootFile)
+  })
+
   test('folders, including empty ones, are listed', async () => {
-    assert.equal((await call('POST', '/folders', { path: 'chapters' })).statusCode, 201)
+    const created = await call('POST', '/folders', { path: 'chapters' })
+    assert.equal(created.statusCode, 201)
+    assert.deepEqual(created.json(), { path: 'chapters' })
     assert.equal((await call('POST', '/folders', { path: 'figures/plots' })).statusCode, 201)
     assert.equal((await call('POST', '/folders', { path: 'chapters' })).statusCode, 409)
     const { folders } = await tree()

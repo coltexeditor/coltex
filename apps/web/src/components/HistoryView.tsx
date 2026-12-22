@@ -216,11 +216,11 @@ export function HistoryView({ projectId, canEdit, onClose, onRestored }: Props) 
   const showDetail = !narrow || detail
 
   const modeSwitch = (
-    <div className="flex h-8 items-center rounded-md bg-muted p-0.5 text-sm" role="radiogroup" aria-label={t('Compare')}>
+    <div className="grid min-w-0 flex-1 grid-cols-2 gap-1 rounded-lg border bg-muted p-0.5 text-sm" role="radiogroup" aria-label={t('Compare')}>
       {(
         [
-          ['version', tk('This version')],
-          ['current', tk('vs. current')],
+          ['version', tk('Changes')],
+          ['current', tk('Compare')],
         ] as const
       ).map(([m, label]) => (
         <button
@@ -230,8 +230,8 @@ export function HistoryView({ projectId, canEdit, onClose, onRestored }: Props) 
           aria-checked={mode === m}
           onClick={() => setMode(m)}
           className={cn(
-            'h-7 rounded-[5px] px-2.5 whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground',
-            mode === m && 'bg-background font-medium text-foreground shadow-sm',
+            'min-h-7 rounded-md px-1.5 py-1 font-medium leading-tight wrap-anywhere text-muted-foreground transition-colors hover:bg-card/60 hover:text-foreground',
+            mode === m && 'bg-primary text-primary-foreground shadow-sm hover:bg-primary hover:text-primary-foreground',
           )}
         >
           {t(label)}
@@ -241,12 +241,13 @@ export function HistoryView({ projectId, canEdit, onClose, onRestored }: Props) 
   )
 
   return (
-    <div className="flex min-h-0 flex-1 bg-card max-lg:flex-col">
+    // The desktop headers share a grid row, including when a long path wraps.
+    <div className="flex min-h-0 flex-1 flex-col bg-card lg:grid lg:grid-cols-[clamp(16rem,21vw,21rem)_minmax(0,1fr)_clamp(20rem,26vw,24rem)] lg:grid-rows-[auto_minmax(0,1fr)] lg:[&>*]:row-span-2 lg:[&>*]:grid lg:[&>*]:grid-rows-subgrid">
       {showDetail && (
         <>
           {/* Changed files */}
-          <aside className="flex shrink-0 flex-col border-border bg-card max-lg:max-h-56 max-lg:border-b lg:w-64 lg:border-r">
-            <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-2">
+          <aside className="flex min-w-0 shrink-0 flex-col border-border bg-card max-lg:max-h-56 max-lg:border-b lg:border-r">
+            <div className="flex min-h-panel-bar shrink-0 items-center gap-2 border-b border-border px-2 py-1.5">
               {narrow && (
                 <Button variant="ghost" size="sm" onClick={() => setDetail(false)}>
                   <ArrowLeft /> {t('Versions')}
@@ -267,7 +268,7 @@ export function HistoryView({ projectId, canEdit, onClose, onRestored }: Props) 
                   title={c.from ? `${c.from} → ${c.path}` : c.path}
                 >
                   <span className={cn('w-3 font-mono font-semibold', STATUS_STYLE[c.status].className)}>{STATUS_STYLE[c.status].letter}</span>
-                  <span className="min-w-0 flex-1 truncate font-mono">{c.path}</span>
+                  <span className="min-w-0 flex-1 wrap-anywhere font-mono">{c.path}</span>
                 </button>
               ))}
             </div>
@@ -275,11 +276,14 @@ export function HistoryView({ projectId, canEdit, onClose, onRestored }: Props) 
 
           {/* Diff */}
           <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-card">
-            <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-3 text-sm">
+            <div className="flex min-h-panel-bar shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-3 py-1 text-sm">
+              {selected && <h2 className="font-semibold" aria-live="polite">
+                {mode === 'current' ? t('Selected → current') : selected.parent ? t('Previous → selected') : t('Empty → selected')}
+              </h2>}
               {change ? (
                 <>
                   <FileText className="size-4 shrink-0 text-muted-foreground" />
-                  <span className="min-w-0 truncate font-mono">{change.from ? `${change.from} → ${change.path}` : change.path}</span>
+                  <span className="min-w-0 flex-[1_1_9rem] wrap-anywhere font-mono text-xs text-muted-foreground">{change.from ? `${change.from} → ${change.path}` : change.path}</span>
                   <div className="ml-auto flex shrink-0 items-center gap-1">
                     {range && change.status !== 'deleted' && (
                       <Button variant="ghost" size="sm" asChild>
@@ -297,23 +301,25 @@ export function HistoryView({ projectId, canEdit, onClose, onRestored }: Props) 
                 <span className="text-muted-foreground">{changes?.length ? t('Select a file') : ''}</span>
               )}
             </div>
-            {error && (
-              <div className="flex items-center gap-2 border-b border-destructive/20 bg-destructive/10 px-3 py-1.5 text-sm text-destructive">
-                <span className="flex-1">{error}</span>
-                <Button variant="ghost" size="icon-xs" onClick={() => setError(undefined)} aria-label={t('Dismiss')}>
-                  <X />
-                </Button>
-              </div>
-            )}
-            <div className="min-h-0 flex-1 overflow-auto">{range && change && <FileDiff projectId={projectId} range={range} change={change} />}</div>
+            <div className="flex min-h-0 flex-1 flex-col">
+              {error && (
+                <div className="flex items-center gap-2 border-b border-destructive/20 bg-destructive/10 px-3 py-1.5 text-sm text-destructive">
+                  <span className="flex-1">{error}</span>
+                  <Button variant="ghost" size="icon-xs" onClick={() => setError(undefined)} aria-label={t('Dismiss')}>
+                    <X />
+                  </Button>
+                </div>
+              )}
+              <div className="min-h-0 flex-1 overflow-auto">{range && change && <FileDiff projectId={projectId} range={range} change={change} />}</div>
+            </div>
           </section>
         </>
       )}
 
       {/* Timeline: one entry per version, newest first, like a git log. */}
       {showList && (
-        <aside className="flex min-h-0 shrink-0 flex-col border-border bg-card max-lg:flex-1 lg:w-96 lg:border-l">
-          <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-2">
+        <aside className="flex min-h-0 min-w-0 shrink-0 flex-col border-border bg-card max-lg:flex-1 lg:border-l">
+          <div className="flex min-h-panel-bar shrink-0 flex-wrap items-center gap-1 border-b border-border px-2 py-1">
             <Button variant="ghost" size="sm" onClick={onClose}>
               <ArrowLeft /> {t('Back to editor')}
             </Button>
@@ -323,156 +329,158 @@ export function HistoryView({ projectId, canEdit, onClose, onRestored }: Props) 
               </Button>
             )}
           </div>
-          {labeling === 'current' && (
-            <NameForm busy={busy} placeholder={t('What changed, e.g. Finished the introduction')} onCancel={() => setLabeling(undefined)} onSave={commit} />
-          )}
-          {narrow && error && (
-            <div className="flex items-center gap-2 border-b border-destructive/20 bg-destructive/10 px-3 py-1.5 text-sm text-destructive">
-              <span className="flex-1">{error}</span>
-              <Button variant="ghost" size="icon-xs" onClick={() => setError(undefined)} aria-label={t('Dismiss')}>
-                <X />
-              </Button>
-            </div>
-          )}
-          <div className="min-h-0 flex-1 overflow-y-auto">
-            {loading && !versions.length && (
-              <p className="flex items-center gap-2 px-3 py-3 text-sm text-muted-foreground">
-                <Loader2 className="size-3.5 animate-spin" /> {t('Loading history…')}
-              </p>
+          <div className="flex min-h-0 flex-1 flex-col">
+            {labeling === 'current' && (
+              <NameForm busy={busy} placeholder={t('What changed, e.g. Finished the introduction')} onCancel={() => setLabeling(undefined)} onSave={commit} />
             )}
-            {versions.map((v, i) => {
-              const day = dayLabel(v.at)
-              const showDay = i === 0 || dayLabel(versions[i - 1]!.at) !== day
-              const isSelected = v.id === selected?.id
-              const source = v.restoredFrom ?? v.revertOf
-              const named = v.kind === 'commit' || v.labels.length > 0
-              return (
-                <div key={v.id}>
-                  {showDay && <div className="sticky top-0 z-10 border-b border-border bg-muted px-3 py-1 text-xs font-semibold text-muted-foreground">{day}</div>}
-                  <div
-                    onClick={() => setSelectedId(v.id)}
-                    className={cn('relative flex cursor-pointer gap-3 py-2.5 pr-3 pl-3 text-sm', isSelected ? 'bg-accent/70' : 'hover:bg-muted/60')}
-                  >
-                    {/* The line through the versions, with a dot for this one. */}
-                    <div className="relative flex w-3 shrink-0 justify-center">
-                      <span className={cn('absolute w-px bg-border', i === 0 ? 'top-3 bottom-[-10px]' : i === versions.length - 1 && !more ? '-top-2.5 h-5' : '-top-2.5 bottom-[-10px]')} />
-                      <span
-                        className={cn(
-                          'relative mt-1 size-3 rounded-full border-2 bg-card',
-                          isSelected ? 'border-primary bg-primary' : named ? 'border-primary' : 'border-muted-foreground/50',
-                        )}
-                      />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <button
-                        type="button"
-                        onClick={() => setSelectedId(v.id)}
-                        aria-current={isSelected ? 'true' : undefined}
-                        className="block w-full rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-                      >
-                        <span className="flex items-start gap-2">
-                          <span className={cn('min-w-0 flex-1 break-words', named ? 'font-semibold' : 'font-medium')}>{versionLabel(v)}</span>
-                          {i === 0 && <Badge variant="secondary" className="shrink-0">{t('Current')}</Badge>}
-                        </span>
-                        <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-muted-foreground">
-                          <code className="font-mono text-xs text-foreground/70">{short(v.id)}</code>
-                          <span>{time(v.at)}</span>
-                          {v.authors.map(a => (
-                            <span key={a.id} className="flex items-center gap-1">
-                              <span className="size-2 rounded-full" style={{ background: userColor(a.id) }} />
-                              {a.name}
-                            </span>
-                          ))}
-                        </span>
-                      </button>
-                      {source && (
+            {narrow && error && (
+              <div className="flex items-center gap-2 border-b border-destructive/20 bg-destructive/10 px-3 py-1.5 text-sm text-destructive">
+                <span className="flex-1">{error}</span>
+                <Button variant="ghost" size="icon-xs" onClick={() => setError(undefined)} aria-label={t('Dismiss')}>
+                  <X />
+                </Button>
+              </div>
+            )}
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              {loading && !versions.length && (
+                <p className="flex items-center gap-2 px-3 py-3 text-sm text-muted-foreground">
+                  <Loader2 className="size-3.5 animate-spin" /> {t('Loading history…')}
+                </p>
+              )}
+              {versions.map((v, i) => {
+                const day = dayLabel(v.at)
+                const showDay = i === 0 || dayLabel(versions[i - 1]!.at) !== day
+                const isSelected = v.id === selected?.id
+                const source = v.restoredFrom ?? v.revertOf
+                const named = v.kind === 'commit' || v.labels.length > 0
+                return (
+                  <div key={v.id}>
+                    {showDay && <div className="sticky top-0 z-10 border-b border-border bg-muted px-3 py-1 text-xs font-semibold text-muted-foreground">{day}</div>}
+                    <div
+                      onClick={() => setSelectedId(v.id)}
+                      className={cn('relative flex cursor-pointer gap-3 py-2.5 pr-3 pl-3 text-sm', isSelected ? 'bg-accent/70' : 'hover:bg-muted/60')}
+                    >
+                      {/* The line through the versions, with a dot for this one. */}
+                      <div className="relative flex w-3 shrink-0 justify-center">
+                        <span className={cn('absolute w-px bg-border', i === 0 ? 'top-3 bottom-[-10px]' : i === versions.length - 1 && !more ? '-top-2.5 h-5' : '-top-2.5 bottom-[-10px]')} />
+                        <span
+                          className={cn(
+                            'relative mt-1 size-3 rounded-full border-2 bg-card',
+                            isSelected ? 'border-primary bg-primary' : named ? 'border-primary' : 'border-muted-foreground/50',
+                          )}
+                        />
+                      </div>
+                      <div className="min-w-0 flex-1">
                         <button
                           type="button"
-                          className="mt-0.5 font-mono text-xs text-primary underline-offset-4 hover:underline"
-                          onClick={e => {
-                            e.stopPropagation()
-                            if (versions.some(x => x.id === source)) setSelectedId(source)
-                          }}
+                          onClick={() => setSelectedId(v.id)}
+                          aria-current={isSelected ? 'true' : undefined}
+                          className="block w-full rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
                         >
-                          {v.revertOf ? t('Reverts {hash}', { hash: short(source) }) : t('Back to {hash}', { hash: short(source) })}
+                          <span className="flex items-start gap-2">
+                            <span className={cn('min-w-0 flex-1 break-words', named ? 'font-semibold' : 'font-medium')}>{versionLabel(v)}</span>
+                            {i === 0 && <Badge variant="secondary" className="shrink-0">{t('Current')}</Badge>}
+                          </span>
+                          <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-muted-foreground">
+                            <code className="font-mono text-xs text-foreground/70">{short(v.id)}</code>
+                            <span>{time(v.at)}</span>
+                            {v.authors.map(a => (
+                              <span key={a.id} className="flex items-center gap-1">
+                                <span className="size-2 rounded-full" style={{ background: userColor(a.id) }} />
+                                {a.name}
+                              </span>
+                            ))}
+                          </span>
                         </button>
-                      )}
-                      <div className="mt-0.5 truncate text-muted-foreground">
-                        {v.changes.length === 0
-                          ? t('No file changes')
-                          : `${plural(v.changes.length, '{n} file', '{n} files')} · ${v.changes
-                              .slice(0, 2)
-                              .map(c => c.path.slice(c.path.lastIndexOf('/') + 1))
-                              .join(', ')}${v.changes.length > 2 ? ` ${t('+{n} more', { n: v.changes.length - 2 })}` : ''}`}
+                        {source && (
+                          <button
+                            type="button"
+                            className="mt-0.5 font-mono text-xs text-primary underline-offset-4 hover:underline"
+                            onClick={e => {
+                              e.stopPropagation()
+                              if (versions.some(x => x.id === source)) setSelectedId(source)
+                            }}
+                          >
+                            {v.revertOf ? t('Reverts {hash}', { hash: short(source) }) : t('Back to {hash}', { hash: short(source) })}
+                          </button>
+                        )}
+                        <div className="mt-0.5 truncate text-muted-foreground">
+                          {v.changes.length === 0
+                            ? t('No file changes')
+                            : `${plural(v.changes.length, '{n} file', '{n} files')} · ${v.changes
+                                .slice(0, 2)
+                                .map(c => c.path.slice(c.path.lastIndexOf('/') + 1))
+                                .join(', ')}${v.changes.length > 2 ? ` ${t('+{n} more', { n: v.changes.length - 2 })}` : ''}`}
+                        </div>
+                        {v.labels.length > 0 && (
+                          <div className="mt-1.5 flex flex-wrap gap-1">
+                            {v.labels.map(l => (
+                              <span key={l.id} className="flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-xs text-primary">
+                                <Tag className="size-3" />
+                                {l.name}
+                                {canEdit && (
+                                  <button
+                                    onClick={e => {
+                                      e.stopPropagation()
+                                      void confirmDialog({ title: t('Remove the label “{name}”?', { name: l.name }), confirmLabel: t('Remove') }).then(ok => {
+                                        if (ok) void removeLabel(l.id)
+                                      })
+                                    }}
+                                    className="hover:text-foreground"
+                                    aria-label={t('Remove label {name}', { name: l.name })}
+                                  >
+                                    <X className="size-3" />
+                                  </button>
+                                )}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                        {isSelected && (
+                          <div className="mt-2 flex flex-wrap gap-1.5" onClick={e => e.stopPropagation()}>
+                            {narrow && (
+                              <Button size="xs" variant="outline" onClick={() => setDetail(true)}>
+                                <FileText /> {t('View changes')}
+                              </Button>
+                            )}
+                            {canEdit && v.parent && (
+                              <Button size="xs" variant="outline" onClick={() => void revert(v)} disabled={busy}>
+                                <Undo2 /> {t('Revert these changes')}
+                              </Button>
+                            )}
+                            {canEdit && i > 0 && (
+                              <Button size="xs" variant="outline" onClick={() => void restore(v)} disabled={busy}>
+                                <RotateCcw /> {t('Restore project')}
+                              </Button>
+                            )}
+                            {canEdit && (
+                              <Button size="xs" variant="outline" onClick={() => setLabeling(v.id)}>
+                                <Tag /> {t('Add label')}
+                              </Button>
+                            )}
+                            <Button size="xs" variant="outline" asChild>
+                              <a href={api.historyZipUrl(projectId, v.id)}>
+                                <Download /> .zip
+                              </a>
+                            </Button>
+                          </div>
+                        )}
+                        {labeling === v.id && (
+                          <div className="mt-2" onClick={e => e.stopPropagation()}>
+                            <NameForm busy={busy} placeholder={t('Label, e.g. Submitted')} onCancel={() => setLabeling(undefined)} onSave={name => saveLabel(name, v.id)} />
+                          </div>
+                        )}
                       </div>
-                      {v.labels.length > 0 && (
-                        <div className="mt-1.5 flex flex-wrap gap-1">
-                          {v.labels.map(l => (
-                            <span key={l.id} className="flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-xs text-primary">
-                              <Tag className="size-3" />
-                              {l.name}
-                              {canEdit && (
-                                <button
-                                  onClick={e => {
-                                    e.stopPropagation()
-                                    void confirmDialog({ title: t('Remove the label “{name}”?', { name: l.name }), confirmLabel: t('Remove') }).then(ok => {
-                                      if (ok) void removeLabel(l.id)
-                                    })
-                                  }}
-                                  className="hover:text-foreground"
-                                  aria-label={t('Remove label {name}', { name: l.name })}
-                                >
-                                  <X className="size-3" />
-                                </button>
-                              )}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                      {isSelected && (
-                        <div className="mt-2 flex flex-wrap gap-1.5" onClick={e => e.stopPropagation()}>
-                          {narrow && (
-                            <Button size="xs" variant="outline" onClick={() => setDetail(true)}>
-                              <FileText /> {t('View changes')}
-                            </Button>
-                          )}
-                          {canEdit && v.parent && (
-                            <Button size="xs" variant="outline" onClick={() => void revert(v)} disabled={busy}>
-                              <Undo2 /> {t('Revert these changes')}
-                            </Button>
-                          )}
-                          {canEdit && i > 0 && (
-                            <Button size="xs" variant="outline" onClick={() => void restore(v)} disabled={busy}>
-                              <RotateCcw /> {t('Restore project')}
-                            </Button>
-                          )}
-                          {canEdit && (
-                            <Button size="xs" variant="outline" onClick={() => setLabeling(v.id)}>
-                              <Tag /> {t('Add label')}
-                            </Button>
-                          )}
-                          <Button size="xs" variant="outline" asChild>
-                            <a href={api.historyZipUrl(projectId, v.id)}>
-                              <Download /> .zip
-                            </a>
-                          </Button>
-                        </div>
-                      )}
-                      {labeling === v.id && (
-                        <div className="mt-2" onClick={e => e.stopPropagation()}>
-                          <NameForm busy={busy} placeholder={t('Label, e.g. Submitted')} onCancel={() => setLabeling(undefined)} onSave={name => saveLabel(name, v.id)} />
-                        </div>
-                      )}
                     </div>
                   </div>
-                </div>
-              )
-            })}
-            {more && (
-              <button onClick={() => void loadMore()} className="w-full px-3 py-2 text-sm text-muted-foreground hover:bg-muted hover:text-foreground">
-                {t('Load older versions')}
-              </button>
-            )}
+                )
+              })}
+              {more && (
+                <button onClick={() => void loadMore()} className="w-full px-3 py-2 text-sm text-muted-foreground hover:bg-muted hover:text-foreground">
+                  {t('Load older versions')}
+                </button>
+              )}
+            </div>
           </div>
         </aside>
       )}
@@ -481,8 +489,8 @@ export function HistoryView({ projectId, canEdit, onClose, onRestored }: Props) 
 }
 
 /**
- * Restore one file. In "this version" mode the selected version's copy is
- * restored; in "vs. current" mode too (the comparison starts from it).
+ * Restore one file. In "Changes" mode the selected version's copy is
+ * restored; in "Compare" mode too (the comparison starts from it).
  */
 function FileRestoreButton(props: {
   change: HistoryFileChange
@@ -492,8 +500,8 @@ function FileRestoreButton(props: {
   onRestore: (version: HistoryVersion, path: string) => void
 }) {
   const { change, mode, selected } = props
-  // The selected version's copy of the file: gone if it was deleted in "this version" mode,
-  // or if it was added after the selected version in "vs. current" mode.
+  // The selected version's copy of the file: gone if it was deleted in "Changes" mode,
+  // or if it was added after the selected version in "Compare" mode.
   const existsInSelected = mode === 'version' ? change.status !== 'deleted' : change.status !== 'added'
   const path = mode === 'current' && change.status === 'renamed' ? change.from! : change.path
   if (!existsInSelected) return null

@@ -806,6 +806,8 @@ export type CompileJobInput = z.input<typeof CompileJob>
 
 /** What the editor asks for when it compiles (POST /projects/:id/compile). */
 export const CompileRequest = z.object({
+  /** A one-build override, never written to project settings. */
+  rootFile: z.string().min(1).max(1024).optional(),
   clean: z.boolean().default(false),
   draft: z.boolean().default(false),
   stopOnFirstError: z.boolean().default(false),
@@ -888,6 +890,7 @@ export type CompileStatus = z.infer<typeof CompileStatus>
 
 /** Result returned by the compiler worker. */
 export const CompileResult = z.object({
+  rootFile: z.string().optional(),
   buildId: z.string(),
   status: CompileStatus,
   /** Output files copied to the build directory, e.g. output.pdf, output.log */

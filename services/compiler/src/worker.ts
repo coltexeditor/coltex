@@ -97,31 +97,38 @@ async function compile(job: CompileJob): Promise<CompileResult> {
   // A build queued before its project was deleted: leave nothing behind.
   if (!(await fs.stat(srcDir).then(s => s.isDirectory(), () => false))) throw new Error('Project not found')
 
+  // latexmk uses the same output.* names for all roots. Never seed a different
+  // document with the previous document's bibliography or cross-references.
+  const saved = await readIfExists(path.join(projectWorkDir, OPTIONS_FILE))
+  let sameRoot = false
+  try {
+    sameRoot = !!saved && JSON.parse(saved).rootFile === job.rootFile
+  } catch { /* A missing or damaged options file needs a fresh build. */ }
   try {
     if (job.overlay) {
       await fs.rm(workDir, { recursive: true, force: true })
       await fs.mkdir(path.dirname(workDir), { recursive: true })
-      await fs.cp(projectWorkDir, workDir, { recursive: true }).catch(() => fs.mkdir(workDir, { recursive: true }))
+      if (sameRoot) await fs.cp(projectWorkDir, workDir, { recursive: true })
       await syncProject(srcDir, workDir)
       await writeOverlay(workDir, job.overlay)
     } else {
-      if (job.clean) await fs.rm(workDir, { recursive: true, force: true })
+      if (job.clean || !sameRoot) await fs.rm(workDir, { recursive: true, force: true })
       await syncProject(srcDir, workDir)
     }
     const user = projectUser(job.projectId)
     await ownWorkDir(workDir, user)
-    return await build(job, workDir, outDir, started, user)
+    return await build(job, workDir, outDir, started, user, job.clean ? undefined : saved)
   } finally {
     await killUser(projectUser(job.projectId))
     if (job.overlay) await fs.rm(workDir, { recursive: true, force: true })
   }
 }
 
-async function build(job: CompileJob, workDir: string, outDir: string, started: number, user: User): Promise<CompileResult> {
+async function build(job: CompileJob, workDir: string, outDir: string, started: number, user: User, previous?: string): Promise<CompileResult> {
   // Switching engine, draft mode or error handling must rebuild even if no source changed.
-  const options = JSON.stringify({ engine: job.engine, draft: job.draft, stopOnFirstError: job.stopOnFirstError })
+  const options = JSON.stringify({ rootFile: job.rootFile, engine: job.engine, draft: job.draft, stopOnFirstError: job.stopOnFirstError })
   const optionsFile = path.join(workDir, OPTIONS_FILE)
-  const force = (await readIfExists(optionsFile)) !== options
+  const force = previous !== options
   const before = await outputTimes(workDir)
   const run = await runLatexmk(workDir, job.rootFile, job.engine, config.timeoutMs, {
     draft: job.draft,

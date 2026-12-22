@@ -15,6 +15,8 @@
   --text-xs--line-height: calc(1.125 / 0.8125);
   --text-sm: 0.9375rem;
   --text-sm--line-height: calc(1.375 / 0.9375);
+  --spacing-panel-bar: 3rem;
+  --spacing-panel-tabs: 2rem;
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -321,19 +323,30 @@
   }
 }
 
+[data-setting] {
+  scroll-margin-block: 1.5rem;
+}
+[data-setting][data-located] {
+  outline: 3px solid color-mix(in oklch, var(--primary) 70%, transparent);
+  outline-offset: 3px;
+  border-radius: 0.75rem;
+  background: color-mix(in srgb, var(--primary) 7%, var(--card));
+}
+
 /* Set for a moment while the theme flips (lib/theme.ts), so nothing animates its colours. */
 .coltex-theme-switching,
 .coltex-theme-switching * {
   transition: none !important;
 }
 
-/* Keep the tool rail distinct from both the document and the file tree. */
+/* Keep the editor chrome in the active theme, including the selected tool. */
 .editor-rail {
-  background: color-mix(in oklch, var(--primary) 36%, oklch(0.165 0.014 255));
+  background: color-mix(in oklab, var(--sidebar) 94%, var(--primary));
   scrollbar-width: none;
 }
-.dark .editor-rail {
-  background: color-mix(in oklch, var(--primary) 12%, oklch(0.145 0.012 255));
+.editor-rail [aria-pressed='true'] {
+  color: var(--primary);
+  background: color-mix(in oklab, var(--primary) 15%, var(--card));
 }
 
 .cm-editor {

@@ -1,0 +1,26 @@
+import { X } from 'lucide-react'
+import type { ReactNode } from 'react'
+import { t } from '../lib/i18n.ts'
+import { Button } from './ui/button.tsx'
+
+export function PanelHeader({ title, onClose, leading, children }: { title?: string; leading?: ReactNode; onClose: () => void; children?: ReactNode }) {
+  return (
+    <header className="@container/panel relative flex h-panel-bar shrink-0 items-center gap-1 border-b bg-card px-2">
+      {title ? (
+        <>
+          <h2 className="mr-auto ml-1 truncate text-sm font-semibold">{title}</h2>
+          {children}
+        </>
+      ) : (
+        <>
+          <div className="flex min-w-7 flex-1 items-center">{leading}</div>
+          <div className="flex min-w-0 items-center justify-center gap-1">{children}</div>
+          <div className="min-w-7 flex-1" />
+        </>
+      )}
+      <Button variant="ghost" size="icon-sm" className={title ? 'text-muted-foreground' : 'absolute right-2 text-muted-foreground'} onClick={onClose} aria-label={t('Close')} title={t('Close')}>
+        <X />
+      </Button>
+    </header>
+  )
+}

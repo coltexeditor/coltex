@@ -1,6 +1,16 @@
 import { useCallback, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type RefObject } from 'react'
 import { t } from '@/lib/i18n'
 
+/** Keep unsent text across sidebar switches without re-rendering the editor on every keystroke. */
+export function useComposerDraft(input: RefObject<string>) {
+  const [text, setText] = useState(() => input.current)
+  const update = useCallback((value: string) => {
+    input.current = value
+    setText(value)
+  }, [input])
+  return [text, update] as const
+}
+
 const STORAGE = 'coltex:composer-height:'
 /** About two lines. */
 const MIN = 40
@@ -33,7 +43,8 @@ export function useComposerHeight(id: string, text: string, existing?: RefObject
   const fit = useCallback(() => {
     const el = ref.current
     if (!el) return
-    const least = height ?? 0
+    if (!el.clientWidth) return
+    const least = Math.min(height ?? MIN, dragLimit())
     const most = Math.max(least, growLimit())
     el.style.height = 'auto'
     const wanted = Math.min(most, Math.max(least, el.scrollHeight + el.offsetHeight - el.clientHeight))
@@ -43,8 +54,22 @@ export function useComposerHeight(id: string, text: string, existing?: RefObject
 
   useLayoutEffect(fit, [fit, text])
   useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    // A new dock may initially be narrower than its placeholder. Resizing
+    // the dock also reflows the text without a window resize event.
+    let width = el.clientWidth
+    const observer = new ResizeObserver(() => {
+      if (el.clientWidth === width) return
+      width = el.clientWidth
+      fit()
+    })
+    observer.observe(el)
     window.addEventListener('resize', fit)
-    return () => window.removeEventListener('resize', fit)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', fit)
+    }
   }, [fit])
 
   const keep = (h: number | null) => {

@@ -107,6 +107,30 @@ describe('compile options, sources, spelling', () => {
     assert.equal((await t.app.inject({ method: 'GET', url: `/api/projects/${id}/sources`, headers: { cookie: bob } })).statusCode, 404)
   })
 
+  test('a temporary compile target is scoped to its request and must be a project source', async ctx => {
+    const compile = (rootFile?: string) => t.app.inject({
+      method: 'POST', url: `/api/projects/${id}/compile`, headers: { cookie: admin }, payload: { rootFile },
+    })
+    const target = 'submission/root.tex'
+    ctx.after(async () => {
+      await t.app.inject({ method: 'DELETE', url: `/api/projects/${id}/files/${target}`, headers: { cookie: admin } })
+    })
+    await t.app.inject({
+      method: 'PUT', url: `/api/projects/${id}/files/${target}`,
+      headers: { cookie: admin, 'content-type': 'text/plain' }, payload: '\\documentclass{article}',
+    })
+    const result = await compile(target)
+    assert.equal(result.statusCode, 200)
+    assert.equal(result.json().rootFile, target)
+    assert.equal(t.compileJobs.at(-1)!.rootFile, target)
+    assert.equal((await compile()).json().rootFile, 'main.tex')
+    const count = t.compileJobs.length
+    assert.equal((await compile('missing.tex')).statusCode, 404)
+    assert.equal((await compile('refs.bib')).statusCode, 400)
+    assert.equal((await compile('../main.tex')).statusCode, 400)
+    assert.equal(t.compileJobs.length, count)
+  })
+
   test('metadata batches enforce access, paths and read budgets, and tolerate stale trees', async () => {
     const batch = (paths: string[], cookie = admin) =>
       t.app.inject({ method: 'POST', url: `/api/projects/${id}/sources/batch`, headers: { cookie }, payload: { paths } })
@@ -198,6 +222,17 @@ describe('compile options, sources, spelling', () => {
     // Everyone sees the colours people chose, to draw their avatars and cursors.
     const hues = async (cookie: string) => (await t.app.inject({ method: 'GET', url: '/api/users/avatar-hues', headers: { cookie } })).json()
     const adminId = (await t.app.inject({ method: 'GET', url: '/api/auth/get-session', headers: { cookie: admin } })).json().user.id
+    assert.deepEqual(await hues(bob), { [adminId]: 145 })
+    const photo = (pixels: string | null) => t.app.inject({ method: 'PUT', url: '/api/me/avatar', headers: { cookie: admin }, payload: { pixels } })
+    assert.equal((await photo('invalid')).statusCode, 400)
+    const avatar = await photo(Buffer.alloc(128 * 128 * 4, 255).toString('base64'))
+    assert.equal(avatar.statusCode, 200)
+    const url = '/api/users/' + adminId + '/avatars/' + avatar.json().photo
+    assert.equal((await t.app.inject({ method: 'GET', url })).statusCode, 401)
+    const read = () => t.app.inject({ method: 'GET', url, headers: { cookie: bob } })
+    assert.equal((await read()).headers['content-type'], 'image/png')
+    assert.equal((await photo(null)).statusCode, 200)
+    assert.equal((await read()).statusCode, 404)
     assert.deepEqual(await hues(bob), { [adminId]: 145 })
     await prefs('PUT', admin, { avatarHue: null })
     assert.deepEqual(await hues(bob), {})
