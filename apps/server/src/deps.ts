@@ -1,4 +1,5 @@
 import type { NetworkService } from './network/service.ts'
+import type { PiRuntimeManager } from './ai/runtime/manager.ts'
 import type { AiService } from './ai/service.ts'
 import type { AiSessionManager } from './ai/session.ts'
 import type { SkillStore } from './ai/skills.ts'
@@ -37,6 +38,7 @@ export type Deps = {
   queue: Pick<CompileQueue, 'compile' | 'synctex' | 'stats' | 'texLookup' | 'renderPage'>
   collab: CollabHooks
   ai: AiService
+  pi: PiRuntimeManager
   aiSessions: AiSessionManager
   /** AI skills, personal and per project. */
   skills: SkillStore

@@ -1,4 +1,5 @@
 import { Agent } from '@earendil-works/pi-agent-core'
+import type { Guard } from './runtime/process.ts'
 import type { SimpleStreamOptions } from '@earendil-works/pi-ai'
 import {
   OUTPUT,
@@ -309,7 +310,7 @@ export class AiSession extends AgentChat {
     this.turnCheckpoint = false
     this.stopped = false
     let cutOff = false
-    agent.beforeToolCall = async ({ toolCall }) => {
+    const guard: Guard = toolCall => {
       const limit = stepLimit(++this.toolCalls, MAX_TOOL_CALLS)
       if (limit) {
         cutOff ||= !!limit.terminate
@@ -331,9 +332,13 @@ export class AiSession extends AgentChat {
     // Editors may hold unsaved keystrokes in the collaboration layer: read what people see.
     await this.deps.collab.flushProject(this.projectId)
     this.changeset.beginTurn()
-    void agent
-      .prompt(text)
-      .catch((err: unknown) => this.notice('error', err instanceof Error ? err.message : String(err)))
+    const search = this.toolContext.web.native && nativeSearchFits(agent.state.model) ? this.withNativeSearch(undefined) : undefined
+    void this.prompt(agent, text, guard, search)
+      .catch((err: unknown) => {
+        // An interrupted runtime must never auto-apply a partial draft.
+        this.stopped = true
+        this.notice('error', err instanceof Error ? err.message : String(err))
+      })
       .then(async () => {
         if (cutOff) this.notice('info', STEP_LIMIT_NOTICE)
         // A card after the reply listing what this turn changed in the draft.
@@ -369,7 +374,7 @@ export class AiSession extends AgentChat {
     const controller = new AbortController()
     this.compacting = controller
     void (async () => {
-      const res = await ai.models.completeSimple(
+      const res = await ai.backend.completeSimple(
         plan.model,
         { systemPrompt: COMPACT_SYSTEM_PROMPT, messages: [{ role: 'user', content: renderTranscript(messages), timestamp: Date.now() }] },
         { signal: controller.signal },

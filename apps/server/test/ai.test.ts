@@ -757,6 +757,17 @@ describe('AI agent', () => {
     assert.equal((await t.db.select().from(aiCredentials)).length, 0)
   })
 
+  test('only the system administrator can inspect or update Pi, and no unsigned updates are accepted', async () => {
+    const route = '/admin/ai/runtime'
+    assert.equal((await api('GET', route, editor)).statusCode, 403)
+    assert.equal((await api('POST', route, viewer, { action: 'check' })).statusCode, 403)
+    const status = (await api('GET', route, admin)).json()
+    assert.equal(status.enabled, false)
+    assert.equal(status.current, status.bundled)
+    assert.equal((await api('POST', route, admin, { action: 'install', version: '../file' })).statusCode, 400)
+    assert.equal((await api('POST', route, admin, { action: 'automatic', enabled: true })).statusCode, 400)
+  })
+
   test('custom OpenAI-compatible endpoints become providers with models, their limits left to the server', async () => {
     // A stand-in endpoint that records the request and answers with one streamed word.
     const bodies: Record<string, unknown>[] = []

@@ -1,5 +1,18 @@
 // Chinese (Traditional) messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'Pi runtime': 'Pi 核心',
+  'Bundled version only': '僅使用內建版本',
+  'Bundled version': '內建版本',
+  'Latest compatible version': '最新相容版本',
+  'Latest upstream version': '上游最新版本',
+  'Pi changelog': 'Pi 更新紀錄',
+  'Check for updates': '檢查更新',
+  'Switch to Pi {version}?': '切換至 Pi {version}？',
+  'Install {version}': '安裝 {version}',
+  'Restore {version}': '還原至 {version}',
+  'Automatic Pi updates': '自動更新 Pi 核心',
+  'Last checked: {time}': '上次檢查：{time}',
+
   // Page and switch
   'Loading…': '載入中…',
 

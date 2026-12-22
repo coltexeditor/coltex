@@ -4,6 +4,7 @@ import path from 'node:path'
 import pg from 'pg'
 import { CompileJob, type CompileJobInput, type CompileResult, type SynctexJob, type SynctexResult, type TexLookupJob, type TexLookupResult, type WordJob, type WordResult } from '@coltex/shared'
 import { DbCredentialStore, SecretBox } from '../src/ai/credentials.ts'
+import { PiRuntimeManager } from '../src/ai/runtime/manager.ts'
 import { AiService } from '../src/ai/service.ts'
 import { AiSessionManager } from '../src/ai/session.ts'
 import { ConversationStore } from '../src/ai/conversations.ts'
@@ -187,8 +188,10 @@ export async function createTestApp(options: { builtinSkills?: string } = {}) {
       throw new Error(`No fake for ${url}`)
     },
   }
-  const ai = new AiService(db, new DbCredentialStore(db, box), { fetch: (url, init) => webFakes.service(url, init), fetchPage: url => webFakes.page(url) })
+  const credentials = new DbCredentialStore(db, box)
+  const ai = new AiService(db, credentials, { fetch: (url, init) => webFakes.service(url, init), fetchPage: url => webFakes.page(url) })
   await ai.init()
+  const pi = new PiRuntimeManager({ ai, credentials, dir: path.join(dataDir, 'pi') })
   // Not started: tests feed it samples themselves.
   const monitor = new MonitorHistory(db, () => queue.stats().then(s => s.containers))
   const skills = new SkillStore(db, options.builtinSkills ?? path.join(dataDir, 'no-builtin-skills'))
@@ -248,7 +251,7 @@ export async function createTestApp(options: { builtinSkills?: string } = {}) {
   const accounts = new AccountService(db, auth, box)
   const templates = new TemplateService(db, store, collab)
   const app = await buildApp(
-    { db, auth, accounts, projects, store, outputsDir, queue, collab, ai, aiSessions, skills, skillChats, history, review: new ReviewService({ db, collab, history, notifications }), convert: new ConvertService({ store, collab, projects, history, queue, templates }), word: new WordExport({ store, collab, queue, outputsDir }), groups: new GroupService(db, notifications, { closeUser: (projectId, userId) => collab.closeUser(projectId, userId) }), notifications, monitor, backup, references, gitBridge, templates, linkedFiles, builds, network, signIns, places },
+    { db, auth, accounts, projects, store, outputsDir, queue, collab, ai, pi, aiSessions, skills, skillChats, history, review: new ReviewService({ db, collab, history, notifications }), convert: new ConvertService({ store, collab, projects, history, queue, templates }), word: new WordExport({ store, collab, queue, outputsDir }), groups: new GroupService(db, notifications, { closeUser: (projectId, userId) => collab.closeUser(projectId, userId) }), notifications, monitor, backup, references, gitBridge, templates, linkedFiles, builds, network, signIns, places },
     { logger: false, handleUpgrade: (req, socket, head) => collab.handleUpgrade(req, socket, head) },
   )
   return {

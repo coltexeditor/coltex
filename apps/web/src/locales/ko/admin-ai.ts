@@ -1,5 +1,18 @@
 // Korean messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'Pi runtime': 'Pi 런타임',
+  'Bundled version only': '내장 버전만 사용',
+  'Bundled version': '내장 버전',
+  'Latest compatible version': '최신 호환 버전',
+  'Latest upstream version': '업스트림 최신 버전',
+  'Pi changelog': 'Pi 변경 내역',
+  'Check for updates': '업데이트 확인',
+  'Switch to Pi {version}?': 'Pi {version}(으)로 전환할까요?',
+  'Install {version}': '{version} 설치',
+  'Restore {version}': '{version}(으)로 복원',
+  'Automatic Pi updates': 'Pi 자동 업데이트',
+  'Last checked: {time}': '마지막 확인: {time}',
+
   // Page and switch
   'Loading…': '불러오는 중…',
 

@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { DbCredentialStore, SecretBox } from './ai/credentials.ts'
+import { PiRuntimeManager } from './ai/runtime/manager.ts'
 import { AiService } from './ai/service.ts'
 import { AiSessionManager } from './ai/session.ts'
 import { ConversationStore } from './ai/conversations.ts'
@@ -90,8 +91,10 @@ const collab = new CollabServer({
   onEdit: (projectId, userId) => history.noteChange(projectId, userId),
 })
 history.setCollab(collab)
-const ai = new AiService(db, new DbCredentialStore(db, box))
+const credentials = new DbCredentialStore(db, box)
+const ai = new AiService(db, credentials)
 await ai.init()
+const pi = new PiRuntimeManager({ ai, credentials, dir: path.join(config.cacheDir, 'pi'), publicKey: process.env.COLTEX_PI_PUBLIC_KEY })
 const monitor = new MonitorHistory(db, () => queue.stats().then(s => s.containers))
 queue.onBuild = (ms, status) => void monitor.recordBuild(ms, status)
 monitor.start()
@@ -125,7 +128,7 @@ const references = new ReferenceService({ db, box, store, collab, history, proje
 const aiSessions = new AiSessionManager({ ai, store, queue, collab, history, projects, references, linkedFiles, outputsDir: config.outputsDir, conversations: new ConversationStore(db), skills })
 const templates = new TemplateService(db, store, collab)
 const app = await buildApp(
-  { db, auth, accounts, projects, store, outputsDir: config.outputsDir, queue, collab, ai, aiSessions, skills, skillChats, history, review: new ReviewService({ db, collab, history, notifications }), convert: new ConvertService({ store, collab, projects, history, queue, templates }), word: new WordExport({ store, collab, queue, outputsDir: config.outputsDir }), groups: new GroupService(db, notifications, { closeUser: (projectId, userId) => collab.closeUser(projectId, userId) }), notifications, monitor, backup, references, gitBridge, templates, linkedFiles, builds, network, signIns, places },
+  { db, auth, accounts, projects, store, outputsDir: config.outputsDir, queue, collab, ai, pi, aiSessions, skills, skillChats, history, review: new ReviewService({ db, collab, history, notifications }), convert: new ConvertService({ store, collab, projects, history, queue, templates }), word: new WordExport({ store, collab, queue, outputsDir: config.outputsDir }), groups: new GroupService(db, notifications, { closeUser: (projectId, userId) => collab.closeUser(projectId, userId) }), notifications, monitor, backup, references, gitBridge, templates, linkedFiles, builds, network, signIns, places },
   { handleUpgrade: (req, socket, head) => collab.handleUpgrade(req, socket, head) },
 )
 
@@ -136,6 +139,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     await network.dispose()
     await monitor.stop()
     backup.stop()
+    pi.close()
     await collab.close()
     await app.close()
     await queue.close()
@@ -145,6 +149,8 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
 }
 
 await app.listen({ port: config.port, host: config.host })
+// Restoring a local AI package must not delay editing or compiling.
+void pi.start()
 
 // The built-in Tailscale, if it's turned on. `cli.ts tailscale` changes the setting and sends SIGUSR2.
 await network.apply().catch(err => app.log.error(err, 'tailscale'))

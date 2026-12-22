@@ -129,15 +129,14 @@ export class SkillWorkshop extends AgentChat {
     this.emit({ type: 'running', running: true })
     this.toolCalls = 0
     let cutOff = false
-    agent.beforeToolCall = async () => {
+    const guard = () => {
       const limit = stepLimit(++this.toolCalls, MAX_TOOL_CALLS)
       cutOff ||= !!limit?.terminate
       return limit
     }
     const note = body.language && body.language !== this.toldLanguage ? `[${languageNote(body.language)}]\n\n` : ''
     if (body.language) this.toldLanguage = body.language
-    void agent
-      .prompt(note + body.text.trim())
+    void this.prompt(agent, note + body.text.trim(), guard)
       .catch((err: unknown) => this.notice('error', err instanceof Error ? err.message : String(err)))
       .then(() => {
         if (cutOff) this.notice('info', STEP_LIMIT_NOTICE)

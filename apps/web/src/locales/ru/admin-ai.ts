@@ -1,5 +1,18 @@
 // Russian messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'Pi runtime': 'Ядро Pi',
+  'Bundled version only': 'Только встроенная версия',
+  'Bundled version': 'Встроенная версия',
+  'Latest compatible version': 'Последняя совместимая версия',
+  'Latest upstream version': 'Последняя версия от разработчиков',
+  'Pi changelog': 'История изменений Pi',
+  'Check for updates': 'Проверить обновления',
+  'Switch to Pi {version}?': 'Перейти на Pi {version}?',
+  'Install {version}': 'Установить {version}',
+  'Restore {version}': 'Вернуться к {version}',
+  'Automatic Pi updates': 'Автообновление Pi',
+  'Last checked: {time}': 'Последняя проверка: {time}',
+
   // Page and switch
   'Loading…': 'Загрузка…',
 

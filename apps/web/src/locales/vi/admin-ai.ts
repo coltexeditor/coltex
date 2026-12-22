@@ -1,5 +1,18 @@
 // Vietnamese messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'Pi runtime': 'Môi trường chạy Pi',
+  'Bundled version only': 'Chỉ dùng phiên bản đi kèm',
+  'Bundled version': 'Phiên bản đi kèm',
+  'Latest compatible version': 'Phiên bản tương thích mới nhất',
+  'Latest upstream version': 'Phiên bản chính thức mới nhất',
+  'Pi changelog': 'Nhật ký thay đổi Pi',
+  'Check for updates': 'Kiểm tra cập nhật',
+  'Switch to Pi {version}?': 'Chuyển sang Pi {version}?',
+  'Install {version}': 'Cài đặt {version}',
+  'Restore {version}': 'Khôi phục {version}',
+  'Automatic Pi updates': 'Tự động cập nhật Pi',
+  'Last checked: {time}': 'Lần kiểm tra gần nhất: {time}',
+
   // Page and switch
   'Loading…': 'Đang tải…',
 

@@ -1,5 +1,18 @@
 // Indonesian messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'Pi runtime': 'Mesin Pi',
+  'Bundled version only': 'Hanya versi bawaan',
+  'Bundled version': 'Versi bawaan',
+  'Latest compatible version': 'Versi kompatibel terbaru',
+  'Latest upstream version': 'Versi resmi terbaru',
+  'Pi changelog': 'Riwayat perubahan Pi',
+  'Check for updates': 'Periksa pembaruan',
+  'Switch to Pi {version}?': 'Beralih ke Pi {version}?',
+  'Install {version}': 'Instal {version}',
+  'Restore {version}': 'Pulihkan {version}',
+  'Automatic Pi updates': 'Pembaruan Pi otomatis',
+  'Last checked: {time}': 'Terakhir diperiksa: {time}',
+
   // Page and switch
   'Loading…': 'Memuat…',
 

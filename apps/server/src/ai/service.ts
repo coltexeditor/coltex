@@ -4,7 +4,6 @@ import {
   clampThinkingLevel,
   createModels,
   getSupportedThinkingLevels,
-  createProvider,
   type Api,
   type AuthEvent,
   type AuthPrompt,
@@ -12,11 +11,12 @@ import {
   type CredentialStore,
   type Model,
   type MutableModels,
-  type Provider,
   type Usage,
 } from '@earendil-works/pi-ai'
 import { builtinProviders } from '@earendil-works/pi-ai/providers/all'
-import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy'
+import { customProvider } from './runtime/provider.ts'
+import type { PiProcess } from './runtime/process.ts'
+import type { ChatModel } from './runtime/wire.ts'
 import {
   AiAccessPolicy,
   AiUsageLimits,
@@ -55,6 +55,10 @@ const DEVICE_ID_KEY = 'ai-device-id'
 /** Logins left unanswered this long are cancelled. */
 const LOGIN_TTL_MS = 15 * 60_000
 
+function thinkingFor(model: ChatModel, level: ThinkingLevel) {
+  return model.clamped?.[level] ?? clampThinkingLevel(model, level)
+}
+
 export function modelInfo(model: Model<Api>): AiModelInfo {
   return {
     provider: model.provider,
@@ -63,7 +67,7 @@ export function modelInfo(model: Model<Api>): AiModelInfo {
     // A self-hosted model's limits are its server's (see customProvider): unknown here.
     contextWindow: model.maxTokens === 0 ? 0 : model.contextWindow,
     reasoning: model.reasoning,
-    thinkingLevels: getSupportedThinkingLevels(model),
+    thinkingLevels: (model as ChatModel).levels ?? getSupportedThinkingLevels(model),
   }
 }
 
@@ -112,51 +116,6 @@ export type MessagePlan = AiChoice & { tier?: Tier; notices: string[] }
 
 /** The judge must be quick; on timeout the message goes to the strong model. */
 const JUDGE_TIMEOUT_MS = 20_000
-
-/** An OpenAI-compatible endpoint configured by the admin. The key is optional (local servers). */
-function customProvider(config: CustomAiProvider): Provider {
-  const baseUrl = config.baseUrl.replace(/\/+$/, '')
-  return createProvider({
-    id: config.id,
-    name: config.name,
-    baseUrl,
-    auth: {
-      apiKey: {
-        name: `${config.name} API key`,
-        login: async interaction => {
-          const key = await interaction.prompt({
-            type: 'secret',
-            message: `API key for ${config.name} (leave empty if the server needs none)`,
-          })
-          return { type: 'api_key', key: key.trim() || undefined }
-        },
-        // Keyless local servers count as configured; the OpenAI client still wants some key.
-        resolve: async ({ credential }) => ({
-          auth: { apiKey: credential?.key || 'none' },
-          source: credential?.key ? 'stored credential' : 'no key',
-        }),
-      },
-    },
-    models: config.models.map(
-      (m): Model<'openai-completions'> => ({
-        id: m.id,
-        name: m.id,
-        api: 'openai-completions',
-        provider: config.id,
-        baseUrl,
-        reasoning: m.reasoning,
-        input: ['text'],
-        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-        // The context and the answer's length are set on the server (Ollama's num_ctx, vLLM's
-        // max_model_len) and depend on the model: no max_tokens is sent (pi-ai sends none for 0;
-        // its window only bounds that), and the panel shows the tokens used without a share.
-        contextWindow: m.contextWindow,
-        maxTokens: 0,
-      }),
-    ),
-    api: openAICompletionsApi(),
-  })
-}
 
 type PendingPrompt = { id: string; prompt: AuthPrompt; resolve: (value: string) => void; reject: (err: Error) => void }
 
@@ -245,6 +204,9 @@ class LoginSession {
 export class AiService {
   private readonly db: Db
   readonly models: MutableModels
+  /** The embedded SDK remains available for offline installations and recovery. */
+  runtime?: PiProcess
+  get backend() { return this.runtime ?? this.models }
   private readonly credentials: CredentialStore
   private settings: AiSettings = AiSettings.parse({})
   private readonly logins = new Map<string, LoginSession>()
@@ -277,21 +239,26 @@ export class AiService {
     const ids = new Set<string>()
     for (const p of next.customProviders) {
       if (ids.has(p.id)) throw new BadRequestError(`Duplicate provider id ${p.id}`)
-      if (this.models.getProvider(p.id) && !this.settings.customProviders.some(c => c.id === p.id)) {
+      if (this.backend.getProvider(p.id) && !this.settings.customProviders.some(c => c.id === p.id)) {
         throw new BadRequestError(`${p.id} is already a provider`)
       }
       ids.add(p.id)
     }
-    this.applyCustomProviders(this.settings.customProviders, next.customProviders)
     for (const ref of [next.auto.judge, next.auto.light, next.auto.strong]) {
-      if (ref && !this.models.getModel(ref.provider, ref.id)) throw new BadRequestError(`Unknown model ${ref.provider}/${ref.id}`)
+      if (!ref) continue
+      const provider = next.customProviders.find(p => p.id === ref.provider)
+      const known = provider ? provider.models.some(m => m.id === ref.id)
+        : !this.settings.customProviders.some(p => p.id === ref.provider) && this.backend.getModel(ref.provider, ref.id)
+      if (!known) throw new BadRequestError(`Unknown model ${ref.provider}/${ref.id}`)
     }
     for (const id of next.web.nativeOff) if (!NATIVE_SEARCH[id]) throw new BadRequestError(`${id} has no web search ColTex can use`)
     await this.db
       .insert(appSettings)
       .values({ key: SETTINGS_KEY, value: next })
       .onConflictDoUpdate({ target: appSettings.key, set: { value: next, updatedAt: new Date() } })
+    this.applyCustomProviders(this.settings.customProviders, next.customProviders)
     this.settings = next
+    await this.runtime?.configure(next.customProviders)
     return next
   }
 
@@ -305,8 +272,8 @@ export class AiService {
     const stored = new Set((await this.credentials.list()).map(c => c.providerId))
     const custom = new Set(this.settings.customProviders.map(p => p.id))
     const providers = await Promise.all(
-      this.models.getProviders().map(async (p): Promise<AiProviderStatus> => {
-        const check = await this.models.checkAuth(p.id).catch(() => undefined)
+      this.backend.getProviders().map(async (p): Promise<AiProviderStatus> => {
+        const check = await this.backend.checkAuth(p.id).catch(() => undefined)
         return {
           id: p.id,
           name: p.name,
@@ -338,7 +305,8 @@ export class AiService {
   private async webKey(service: WebSearchService): Promise<string | undefined> {
     const stored = await this.credentials.read(webKeyId(service))
     if (stored?.type === 'api_key' && stored.key) return stored.key
-    if (service === 'deepseek') return (await this.models.getAuth('deepseek').catch(() => undefined))?.auth.apiKey
+    if (service === 'deepseek') return this.runtime ? this.runtime.apiKey('deepseek').catch(() => undefined)
+      : (await this.models.getAuth('deepseek').catch(() => undefined))?.auth.apiKey
     return undefined
   }
 
@@ -378,7 +346,7 @@ export class AiService {
 
   /** Models of providers that are configured, for the admin's model picker. */
   async availableModels(): Promise<AiModelInfo[]> {
-    const models = await this.models.getAvailable()
+    const models = await this.backend.getAvailable()
     return models.map(modelInfo)
   }
 
@@ -427,7 +395,7 @@ export class AiService {
   async allowedModels(u: SessionUser): Promise<Model<Api>[]> {
     const policy = await this.policyFor(u)
     if (policy.mode === 'none') return []
-    return (await this.models.getAvailable()).filter(m => policyAllows(policy, m))
+    return (await this.backend.getAvailable()).filter(m => policyAllows(policy, m))
   }
 
   private async savedPreference(userId: string): Promise<AiPreference | undefined> {
@@ -449,7 +417,7 @@ export class AiService {
     const preference = pick ?? (await this.savedPreference(u.id))
     const model = find(preference?.model) ?? find(this.settings.auto.strong) ?? find(this.settings.auto.light) ?? models[0]
     if (!model) return undefined
-    return { model, thinkingLevel: clampThinkingLevel(model, preference?.thinkingLevel ?? DEFAULT_THINKING) }
+    return { model, thinkingLevel: thinkingFor(model, preference?.thinkingLevel ?? DEFAULT_THINKING) }
   }
 
   async setPreference(u: SessionUser, pick: AiPreference): Promise<AiStatus> {
@@ -491,7 +459,7 @@ export class AiService {
     const allowed = await this.allowedModels(u)
     const choice = await this.resolveChoice(u, undefined, allowed)
     if (!choice) {
-      const connected = (await this.models.getAvailable()).length > 0
+      const connected = (await this.backend.getAvailable()).length > 0
       return { ...off, reason: connected ? 'No AI model is available to you' : 'No AI provider is connected yet' }
     }
     const auto = await this.autoModels(u, allowed)
@@ -520,7 +488,7 @@ export class AiService {
     const { judge, light, strong } = this.settings.auto
     const models = allowed ?? (await this.allowedModels(u))
     const find = (ref: AiModelRef | null, list: readonly Model<Api>[]) => (ref ? list.find(m => sameModel(ref, m)) : undefined)
-    const available = await this.models.getAvailable()
+    const available = await this.backend.getAvailable()
     const picked = { judge: find(judge, available), light: find(light, models), strong: find(strong, models) }
     return { ...picked, available: !!(picked.judge && picked.light && picked.strong) }
   }
@@ -528,7 +496,7 @@ export class AiService {
   /** Ask the judge which tier a message needs. Failures and timeouts go to the strong model. */
   private async classify(judge: Model<Api>, input: { text: string; context: string }, previous: Tier | undefined, record: (usage: Usage) => void): Promise<Tier> {
     try {
-      const res = await this.models.completeSimple(
+      const res = await this.backend.completeSimple(
         judge,
         { messages: [{ role: 'user', content: judgePrompt(input.text, input.context, previous), timestamp: Date.now() }] },
         { signal: AbortSignal.timeout(JUDGE_TIMEOUT_MS) },
@@ -574,7 +542,7 @@ export class AiService {
         const model = tier === 'light' ? auto.light! : auto.strong!
         // Light questions get a quick answer; strong ones the person's thinking level, or a high one.
         const level = tier === 'light' ? 'off' : !preference || preference.thinkingLevel === 'off' ? 'high' : preference.thinkingLevel
-        plan = { model, thinkingLevel: clampThinkingLevel(model, level), tier, notices }
+        plan = { model, thinkingLevel: thinkingFor(model, level), tier, notices }
         notices.push(tier === 'light' ? `Auto: ${model.name} for a quick answer` : `Auto: ${model.name} for this task`)
       }
     }
@@ -588,9 +556,9 @@ export class AiService {
       const healthy = allowed.filter(m => m.provider !== failing.provider && !this.health.isOpen(m.provider))
       const fallback = healthy[0]
       if (fallback) {
-        const providerName = this.models.getProvider(failing.provider)?.name ?? failing.provider
+        const providerName = this.backend.getProvider(failing.provider)?.name ?? failing.provider
         notices.push(`${providerName} keeps failing; ${fallback.name} answers this message instead`)
-        plan = { ...plan, model: fallback, thinkingLevel: clampThinkingLevel(fallback, plan.thinkingLevel) }
+        plan = { ...plan, model: fallback, thinkingLevel: thinkingFor(fallback, plan.thinkingLevel) }
       }
     }
     return plan
@@ -709,7 +677,7 @@ export class AiService {
   }
 
   async startLogin(providerId: string, type: AuthType): Promise<AiLoginState> {
-    const provider = this.models.getProvider(providerId)
+    const provider = this.backend.getProvider(providerId)
     if (!provider) throw new NotFoundError(`Unknown provider ${providerId}`)
     if (type === 'oauth' && !provider.auth.oauth) throw new BadRequestError(`${provider.name} has no sign-in`)
     if (type === 'api_key' && !provider.auth.apiKey?.login) throw new BadRequestError(`${provider.name} takes no API key`)
@@ -719,7 +687,7 @@ export class AiService {
     const session = new LoginSession(providerId, type)
     this.logins.set(session.id, session)
     const deviceId = await this.deviceId()
-    void this.models
+    void this.backend
       .login(
         providerId,
         type,
@@ -779,17 +747,17 @@ export class AiService {
   }
 
   async logout(providerId: string): Promise<void> {
-    if (!this.models.getProvider(providerId)) throw new NotFoundError(`Unknown provider ${providerId}`)
-    await this.models.logout(providerId)
+    if (!this.backend.getProvider(providerId)) throw new NotFoundError(`Unknown provider ${providerId}`)
+    await this.backend.logout(providerId)
     this.health.reset(providerId)
   }
 
   /** Send a tiny request to check that a model answers. */
   async testModel(ref: { provider: string; id: string }): Promise<{ ok: boolean; message: string; ms: number }> {
-    const model = this.models.getModel(ref.provider, ref.id)
+    const model = this.backend.getModel(ref.provider, ref.id)
     if (!model) throw new NotFoundError(`Unknown model ${ref.provider}/${ref.id}`)
     const started = Date.now()
-    const res = await this.models.completeSimple(
+    const res = await this.backend.completeSimple(
       model,
       { messages: [{ role: 'user', content: 'Reply with the single word: ready', timestamp: Date.now() }] },
       { signal: AbortSignal.timeout(60_000) },

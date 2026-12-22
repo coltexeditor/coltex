@@ -4,6 +4,8 @@ import {
   AiUserCustom,
   AiPermissionBody,
   AiAdminState,
+  PiRuntimeAction,
+  PiRuntimeStatus,
   AiGroup,
   AiGroupBody,
   AiApplyBody,
@@ -41,7 +43,7 @@ import { streamAiEvents } from './sse.ts'
 const IdParams = z.object({ id: ProjectId })
 const Ok = z.object({ ok: z.literal(true) })
 
-export const aiRoutes: FastifyPluginAsyncZod<Deps> = async (app, { ai, aiSessions, projects }) => {
+export const aiRoutes: FastifyPluginAsyncZod<Deps> = async (app, { ai, pi, aiSessions, projects }) => {
   /**
    * The caller is a member and AI is set up. Every member can ask questions;
    * editors also get the drafting tools, and only they can apply.
@@ -194,6 +196,16 @@ export const aiRoutes: FastifyPluginAsyncZod<Deps> = async (app, { ai, aiSession
   )
 
   // ---- Admin: providers, credentials, model, usage ----------------------------------
+
+  app.get('/admin/ai/runtime', { schema: { response: { 200: PiRuntimeStatus } } }, async req => {
+    requireAdmin(req)
+    return pi.status()
+  })
+
+  app.post('/admin/ai/runtime', { schema: { body: PiRuntimeAction, response: { 200: PiRuntimeStatus } } }, async req => {
+    requireAdmin(req)
+    return pi.run(req.body)
+  })
 
   app.get('/admin/ai', { schema: { response: { 200: AiAdminState } } }, async req => {
     requireAdmin(req)

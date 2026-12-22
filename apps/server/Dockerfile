@@ -67,6 +67,9 @@ COPY --from=tailscale/tailscale:v1.104.2 /usr/local/bin/tailscaled /usr/local/bi
 # The built-in Cloudflare Tunnel (a tunnel only; ColTex's accounts sign people in).
 COPY --from=cloudflare/cloudflared:2026.10.3 /usr/local/bin/cloudflared /usr/local/bin/cloudflared
 RUN mkdir -p /data && chown node:node /data
+# Only the public trust anchor belongs in the image; without it Pi stays bundled.
+ARG PI_RUNTIME_PUBLIC_KEY
+ENV COLTEX_PI_PUBLIC_KEY=${PI_RUNTIME_PUBLIC_KEY}
 USER node
 WORKDIR /app/apps/server
 ENV NODE_ENV=production DATA_DIR=/data WEB_DIST=/app/apps/web/dist PORT=3690

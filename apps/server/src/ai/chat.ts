@@ -1,12 +1,13 @@
 import crypto from 'node:crypto'
 import type { Agent, AgentEvent, AgentMessage, BeforeToolCallResult } from '@earendil-works/pi-agent-core'
-import type { AssistantMessage, Usage } from '@earendil-works/pi-ai'
+import type { AssistantMessage, SimpleStreamOptions, Usage } from '@earendil-works/pi-ai'
 import type { AiItem, AiSessionState, AiStreamEvent } from '@coltex/shared'
 import { contextTokens } from './compact.ts'
 import { SKILLS_SECTION, skillsSection } from './prompt.ts'
 import type { AiService } from './service.ts'
 import type { LoadedSkill } from './skills.ts'
-import { describeToolCall } from './tools.ts'
+import { describeToolCall, withoutPageImages } from './tools.ts'
+import type { Guard } from './runtime/process.ts'
 
 /** Tool calls a model may still try after the limit, refused, before its turn is cut off. */
 const OVER_LIMIT_GRACE = 3
@@ -106,12 +107,28 @@ export abstract class AgentChat {
     this.abort()
   }
 
+  private remote?: { controller: AbortController; done: Promise<void> }
+
+  protected prompt(agent: Agent, text: string, guard: Guard, search?: SimpleStreamOptions): Promise<void> {
+    const runtime = this.ai.runtime
+    if (!runtime) {
+      agent.beforeToolCall = async ({ toolCall }) => guard(toolCall)
+      return agent.prompt(text)
+    }
+    const controller = new AbortController()
+    const done = runtime.prompt(agent, text, withoutPageImages(agent.state.messages), guard, event => this.onAgentEvent(event), controller.signal, search)
+      .finally(() => { this.remote = undefined })
+    this.remote = { controller, done }
+    return done
+  }
+
   abort(): void {
+    this.remote?.controller.abort()
     this.agent?.abort()
   }
 
   async waitForIdle(): Promise<void> {
-    await this.agent?.waitForIdle()
+    await (this.remote?.done ?? this.agent?.waitForIdle())
   }
 
   protected recordUsage(model: { provider: string; id: string }, usage: Usage): void {

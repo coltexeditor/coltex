@@ -1,5 +1,18 @@
 // Turkish messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'Pi runtime': 'Pi çalışma zamanı',
+  'Bundled version only': 'Yalnızca yerleşik sürüm',
+  'Bundled version': 'Yerleşik sürüm',
+  'Latest compatible version': 'En yeni uyumlu sürüm',
+  'Latest upstream version': 'En yeni resmî sürüm',
+  'Pi changelog': 'Pi değişiklik günlüğü',
+  'Check for updates': 'Güncellemeleri denetle',
+  'Switch to Pi {version}?': 'Pi {version} sürümüne geçilsin mi?',
+  'Install {version}': '{version} sürümünü yükle',
+  'Restore {version}': '{version} sürümüne dön',
+  'Automatic Pi updates': 'Otomatik Pi güncellemeleri',
+  'Last checked: {time}': 'Son denetim: {time}',
+
   // Page and switch
   'Loading…': 'Yükleniyor…',
 

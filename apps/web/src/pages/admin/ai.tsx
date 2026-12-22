@@ -28,6 +28,7 @@ import type {
 } from '@coltex/shared'
 import { WEB_SEARCH_SERVICES } from '@coltex/shared'
 import { confirmDialog } from '@/components/confirm'
+import { PiRuntimeCard } from './pi-runtime'
 import { ProviderIcon, ToolIcon } from '@/components/provider-icon'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -280,7 +281,7 @@ export function AdminAiPage() {
                 </Button>
               </CardAction>
             </CardHeader>
-            <CardContent className="grid content-start gap-2">
+            <CardContent className="grid grid-cols-1 content-start gap-2">
               {settings.customProviders.length === 0 ? (
                 <button
                   onClick={() => setAddingEndpoint(true)}
@@ -325,6 +326,7 @@ export function AdminAiPage() {
             </CardContent>
           </Card>
         </div>
+        <PiRuntimeCard onChanged={load} />
       </div>
 
       <ConnectDialog open={connecting} onOpenChange={setConnecting} providers={providers.filter(p => !p.custom)} onConnect={startLogin} />

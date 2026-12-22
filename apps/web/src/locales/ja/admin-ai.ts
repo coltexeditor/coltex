@@ -1,5 +1,18 @@
 // Japanese messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'Pi runtime': 'Pi ランタイム',
+  'Bundled version only': '同梱版のみ使用',
+  'Bundled version': '同梱版',
+  'Latest compatible version': '最新の互換バージョン',
+  'Latest upstream version': '開発元の最新版',
+  'Pi changelog': 'Pi の変更履歴',
+  'Check for updates': '更新を確認',
+  'Switch to Pi {version}?': 'Pi {version} に切り替えますか？',
+  'Install {version}': '{version} をインストール',
+  'Restore {version}': '{version} に戻す',
+  'Automatic Pi updates': 'Pi を自動更新',
+  'Last checked: {time}': '前回の確認：{time}',
+
   // Page and switch
   'Loading…': '読み込み中…',
 

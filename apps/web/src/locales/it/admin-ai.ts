@@ -1,5 +1,18 @@
 // Italian messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'Pi runtime': 'Motore Pi',
+  'Bundled version only': 'Solo versione inclusa',
+  'Bundled version': 'Versione inclusa',
+  'Latest compatible version': 'Ultima versione compatibile',
+  'Latest upstream version': 'Ultima versione ufficiale',
+  'Pi changelog': 'Registro modifiche di Pi',
+  'Check for updates': 'Cerca aggiornamenti',
+  'Switch to Pi {version}?': 'Passare a Pi {version}?',
+  'Install {version}': 'Installa {version}',
+  'Restore {version}': 'Ripristina {version}',
+  'Automatic Pi updates': 'Aggiornamenti automatici di Pi',
+  'Last checked: {time}': 'Ultimo controllo: {time}',
+
   // Page and switch
   'Loading…': 'Caricamento…',
 
