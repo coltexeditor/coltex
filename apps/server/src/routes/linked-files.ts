@@ -1,6 +1,6 @@
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod'
 import { z } from 'zod'
-import { LinkedFile, LinkedFileBody, ProjectId } from '@coltex/shared'
+import { LinkedFile, LinkedFileBody, LinkStatus, ProjectId } from '@coltex/shared'
 import { requireUser } from '../auth/fastify.ts'
 import type { Deps } from '../deps.ts'
 
@@ -12,6 +12,15 @@ export const linkedFileRoutes: FastifyPluginAsyncZod<Deps> = async (app, { proje
     return linkedFiles.list(req.params.id)
   })
 
+  app.get('/projects/:id/linked-files/status', {
+    schema: { params: IdParams, querystring: z.object({ path: z.string().min(1) }), response: { 200: z.object({ status: LinkStatus }) } },
+  }, async (req, reply) => {
+    const userId = requireUser(req).id
+    await projects.requireAccess(req.params.id, userId, 'viewer')
+    reply.header('Cache-Control', 'no-store')
+    return { status: await linkedFiles.status(req.params.id, userId, req.query.path) }
+  })
+
   // Adding and refreshing write files, so they need editors.
   app.post('/projects/:id/linked-files', { schema: { params: IdParams, body: LinkedFileBody, response: { 201: LinkedFile } } }, async (req, reply) => {
     const userId = requireUser(req).id
@@ -19,13 +28,21 @@ export const linkedFileRoutes: FastifyPluginAsyncZod<Deps> = async (app, { proje
     return reply.code(201).send(await linkedFiles.link(req.params.id, userId, req.body.path, req.body.source))
   })
 
+  app.post('/projects/:id/linked-files/sync', {
+    schema: { params: IdParams, body: z.object({ paths: z.array(z.string().min(1)).min(1).max(16) }), response: { 200: z.array(LinkedFile) } },
+  }, async req => {
+    const userId = requireUser(req).id
+    await projects.requireAccess(req.params.id, userId, 'editor')
+    return linkedFiles.sync(req.params.id, userId, req.body.paths)
+  })
+
   app.post(
     '/projects/:id/linked-files/refresh',
-    { schema: { params: IdParams, body: z.object({ path: z.string().min(1) }), response: { 200: LinkedFile } } },
+    { schema: { params: IdParams, body: z.object({ path: z.string().min(1), revision: z.string().length(64).optional() }), response: { 200: LinkedFile } } },
     async req => {
       const userId = requireUser(req).id
       await projects.requireAccess(req.params.id, userId, 'editor')
-      return linkedFiles.refresh(req.params.id, userId, req.body.path)
+      return linkedFiles.refresh(req.params.id, userId, req.body.path, req.body.revision)
     },
   )
 }

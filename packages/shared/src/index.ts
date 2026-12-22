@@ -739,7 +739,13 @@ export type LinkedFileSource = z.infer<typeof LinkedFileSource>
 
 export const LinkedFileBody = z.object({ path: z.string().min(1), source: LinkedFileSource })
 
+export const LinkStatus = z.enum(['current', 'refresh', 'conflict', 'unknown'])
+export type LinkStatus = z.infer<typeof LinkStatus>
+
 export const LinkedFile = z.object({
+  sync: z.enum(['current', 'updated', 'conflict', 'unavailable', 'pending']).optional(),
+  /** Confirms a specific destination revision when replacing local edits. */
+  revision: z.string().optional(),
   path: z.string(),
   kind: z.enum(['url', 'project_file', 'project_output']),
   url: z.string().nullable(),

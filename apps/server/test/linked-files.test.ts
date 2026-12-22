@@ -83,18 +83,56 @@ describe('linked files', () => {
     )
   })
 
+  test('automatic refresh checks source access and requires fresh consent for local edits', async () => {
+    const put = (project: string, text: string) => api('PUT', `/projects/${project}/files/part.tex`, admin, text, 'text/plain')
+    const status = async (cookie = admin) => (await api('GET', `/projects/${id}/linked-files/status?path=part.tex`, cookie)).json().status
+    const sync = async (cookie = admin) => (await api('POST', `/projects/${id}/linked-files/sync`, cookie, { paths: ['part.tex'] })).json()[0]
+    const replace = async (revision: string) => (await api('POST', `/projects/${id}/linked-files/refresh`, admin, { path: 'part.tex', revision })).json()
+    await put(other, 'original')
+    await api('POST', `/projects/${id}/linked-files`, admin, { path: 'part.tex', source: { kind: 'project_file', projectId: other, path: 'part.tex' } })
+    assert.equal((await sync()).sync, 'current')
+    assert.equal(await status(), 'current')
+    assert.equal(await status(bob), 'unknown')
+    await put(other, 'new')
+    assert.equal(await status(), 'refresh')
+    assert.equal((await read('part.tex'))!.toString(), 'original')
+    assert.equal((await sync(bob)).sync, 'unavailable')
+    assert.equal((await sync()).sync, 'updated')
+    assert.equal((await read('part.tex'))!.toString(), 'new')
+    await put(id, 'my edit')
+    assert.equal(await status(), 'conflict')
+    await put(other, 'another')
+    const conflict = await sync()
+    assert.equal(conflict.sync, 'conflict')
+    assert.equal((await read('part.tex'))!.toString(), 'my edit')
+    await put(id, 'more edits')
+    const again = await replace(conflict.revision)
+    assert.equal(again.sync, 'conflict')
+    assert.equal((await replace(again.revision)).sync, 'updated')
+    assert.equal((await read('part.tex'))!.toString(), 'another')
+  })
+
   test("another project's PDF: built, then copied", async () => {
+    let suffix = ''
     // The fake compiler writes a PDF where the worker would.
     t.compiler.result = job => {
       const dir = path.join(t.outputsDir, job.projectId, job.buildId)
       mkdirSync(dir, { recursive: true })
-      writeFileSync(path.join(dir, 'output.pdf'), `%PDF ${job.projectId}`)
+      writeFileSync(path.join(dir, 'output.pdf'), `%PDF ${job.projectId}${suffix}`)
       return { buildId: job.buildId, status: 'success', outputFiles: ['output.pdf'], diagnostics: [], durationMs: 1 }
     }
     const res = await api('POST', `/projects/${id}/linked-files`, admin, { path: 'figures/other.pdf', source: { kind: 'project_output', projectId: other } })
     assert.equal(res.statusCode, 201, res.body)
     assert.equal((await read('figures/other.pdf'))!.toString(), `%PDF ${other}`)
     assert.ok(t.compiled.includes(other))
+
+    suffix = ' second build'
+    assert.equal((await api('POST', `/projects/${other}/compile`, admin, {})).statusCode, 200)
+    const before = t.compiled.length
+    const sync = await api('POST', `/projects/${id}/linked-files/sync`, admin, { paths: ['figures/other.pdf'] })
+    assert.equal(sync.json()[0].sync, 'updated')
+    assert.equal((await read('figures/other.pdf'))!.toString(), `%PDF ${other}${suffix}`)
+    assert.equal(t.compiled.length, before, 'automatic checks never trigger compilation')
 
     t.compiler.result = job => ({ buildId: job.buildId, status: 'failure', outputFiles: ['output.log'], diagnostics: [], durationMs: 1 })
     const failed = await api('POST', `/projects/${id}/linked-files/refresh`, admin, { path: 'figures/other.pdf' })

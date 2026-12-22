@@ -1,6 +1,14 @@
 // Russian messages, keyed by their English text. See lib/i18n.ts.
 // Shell, settings, and words used all over the app.
 const messages: Record<string, string> = {
+  'Saved copy is up to date': 'Сохранённая копия актуальна',
+  'Refresh needed': 'Требуется обновление',
+  'Sync status unknown': 'Состояние синхронизации неизвестно',
+  'Local changes': 'Локальные изменения',
+  'Source unavailable': 'Источник недоступен',
+  'Synced': 'Синхронизировано',
+  'Local edits will be replaced by the linked source.': 'Локальные изменения будут заменены содержимым исходного файла.',
+  'Sync paused. Your edits have been kept.': 'Синхронизация приостановлена. Ваши изменения сохранены.',
   'Font size presets': 'Размеры шрифта',
   'System': 'Системный',
   'Profile photo': 'Фото профиля',

@@ -1,6 +1,14 @@
 // Japanese messages, keyed by their English text. See lib/i18n.ts.
 // Shell, settings, and words used all over the app.
 const messages: Record<string, string> = {
+  'Saved copy is up to date': '保存済みのコピーは最新です',
+  'Refresh needed': '更新が必要です',
+  'Sync status unknown': '同期状態は不明です',
+  'Local changes': 'ローカルの変更',
+  'Source unavailable': '参照元に接続できません',
+  'Synced': '同期済み',
+  'Local edits will be replaced by the linked source.': 'ローカルの編集内容をリンク元のファイルで置き換えます。',
+  'Sync paused. Your edits have been kept.': '同期を一時停止しました。編集内容は保持されています。',
   'Font size presets': 'フォントサイズの候補',
   'System': 'システム',
   'Profile photo': 'プロフィール画像',

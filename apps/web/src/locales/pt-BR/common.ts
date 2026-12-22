@@ -1,6 +1,14 @@
 // Portuguese (Brazil) messages, keyed by their English text. See lib/i18n.ts.
 // Shell, settings, and words used all over the app.
 const messages: Record<string, string> = {
+  'Saved copy is up to date': 'A cópia salva está atualizada',
+  'Refresh needed': 'É preciso atualizar',
+  'Sync status unknown': 'Estado da sincronização desconhecido',
+  'Local changes': 'Alterações locais',
+  'Source unavailable': 'Origem indisponível',
+  'Synced': 'Sincronizado',
+  'Local edits will be replaced by the linked source.': 'O arquivo de origem substituirá as alterações locais.',
+  'Sync paused. Your edits have been kept.': 'Sincronização pausada. Suas alterações foram mantidas.',
   'Font size presets': 'Tamanhos de fonte predefinidos',
   'System': 'Sistema',
   'Profile photo': 'Foto de perfil',

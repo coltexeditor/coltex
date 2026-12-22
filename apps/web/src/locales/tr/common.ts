@@ -1,6 +1,14 @@
 // Turkish messages, keyed by their English text. See lib/i18n.ts.
 // Shell, settings, and words used all over the app.
 const messages: Record<string, string> = {
+  'Saved copy is up to date': 'Kaydedilen kopya güncel',
+  'Refresh needed': 'Yenileme gerekiyor',
+  'Sync status unknown': 'Eşitleme durumu bilinmiyor',
+  'Local changes': 'Yerel değişiklikler',
+  'Source unavailable': 'Kaynak kullanılamıyor',
+  'Synced': 'Eşitlendi',
+  'Local edits will be replaced by the linked source.': 'Bağlı kaynak yerel değişikliklerin üzerine yazılacak.',
+  'Sync paused. Your edits have been kept.': 'Eşitleme duraklatıldı. Değişiklikleriniz korundu.',
   'Font size presets': 'Hazır yazı tipi boyutları',
   'System': 'Sistem',
   'Profile photo': 'Profil fotoğrafı',

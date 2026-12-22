@@ -1,6 +1,14 @@
 // French messages, keyed by their English text. See lib/i18n.ts.
 // Shell, settings, and words used all over the app.
 const messages: Record<string, string> = {
+  'Saved copy is up to date': 'La copie enregistrée est à jour',
+  'Refresh needed': 'Actualisation nécessaire',
+  'Sync status unknown': 'État de synchronisation inconnu',
+  'Local changes': 'Modifications locales',
+  'Source unavailable': 'Source indisponible',
+  'Synced': 'Synchronisé',
+  'Local edits will be replaced by the linked source.': 'Le fichier source remplacera les modifications locales.',
+  'Sync paused. Your edits have been kept.': 'Synchronisation suspendue. Vos modifications sont conservées.',
   'Font size presets': 'Tailles de police prédéfinies',
   'System': 'Système',
   'Profile photo': 'Photo de profil',

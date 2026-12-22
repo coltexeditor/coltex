@@ -127,6 +127,12 @@ export class S3ProjectStore implements ProjectStore {
     return { files: files.sort((a, b) => a.path.localeCompare(b.path)), folders: [...found.folders].sort() }
   }
 
+  async fileVersion(id: string, p: string): Promise<string | null> {
+    const object = await this.s3.head(this.key(id, p))
+    if (!object) throw new NotFoundError(`File ${p} not found`)
+    return object.etag || null
+  }
+
   async readFile(id: string, p: string): Promise<Buffer> {
     const content = await this.s3.get(this.key(id, p))
     if (content) return content

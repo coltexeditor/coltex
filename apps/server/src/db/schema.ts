@@ -822,6 +822,9 @@ export const linkedFiles = pgTable(
     sourceProjectId: text('source_project_id').references(() => projects.id, { onDelete: 'set null' }),
     /** Kept for display after the source project is gone. */
     sourceProjectName: text('source_project_name'),
+    /** Hash of the last imported bytes, never the user's later edits. */
+    syncedHash: text('synced_hash'),
+    sourceVersion: text('source_version'),
     sourcePath: text('source_path'),
     userId: text('user_id').references(() => user.id, { onDelete: 'set null' }),
     ...timestamps,

@@ -7,6 +7,7 @@ import { checkSuggestionUpdate } from '@coltex/review'
 import type { ProjectRole } from '@coltex/shared'
 import type { Auth } from '../auth/auth.ts'
 import type { ProjectService } from '../projects/service.ts'
+import { ConflictError } from '../errors.ts'
 import { isTextPath } from '../storage/paths.ts'
 import type { ProjectStore } from '../storage/types.ts'
 import type { DocService } from './docs.ts'
@@ -50,7 +51,7 @@ export interface CollabHooks {
    */
   mutate<T>(projectId: string, fn: () => Promise<T>): Promise<T>
   /** A text file was written through the API: push the new content into the live doc, if any. */
-  afterWrite(projectId: string, path: string, text: string): Promise<void>
+  afterWrite(projectId: string, path: string, text: string, expected?: string): Promise<void>
   afterMove(projectId: string, from: string, to: string): Promise<void>
   afterDelete(projectId: string, path: string): Promise<void>
   /** The file tree changed: tell connected clients to refresh. */
@@ -255,10 +256,15 @@ export class CollabServer implements CollabHooks {
     })
   }
 
-  async afterWrite(projectId: string, path: string, text: string): Promise<void> {
+  async afterWrite(projectId: string, path: string, text: string, expected?: string): Promise<void> {
     if (!isTextPath(path)) return
     const id = await this.opts.docs.findId(projectId, path)
     const document = id && this.hocuspocus.documents.get(`${projectId}/${id}`)
+    // A collaborator can type while a linked-file write awaits storage.
+    if (document && expected !== undefined && document.getText(TEXT_KEY).toString() !== expected) {
+      await this.opts.store.writeFile(projectId, path, document.getText(TEXT_KEY).toString())
+      throw new ConflictError('Local changes')
+    }
     if (document) document.transact(() => applyTextDiff(document.getText(TEXT_KEY), text), SERVER_ORIGIN)
   }
 

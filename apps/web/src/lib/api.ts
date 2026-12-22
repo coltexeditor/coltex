@@ -37,6 +37,7 @@ import type {
   TailscaleState,
   ProjectTemplateState,
   LinkedFile,
+  LinkStatus,
   LinkedFileSource,
   TemplateInfo,
   ImportedTemplate,
@@ -195,10 +196,15 @@ export const api = {
     request<ProjectMeta>('/api/projects', json('POST', { name, ...opts })),
 
   // ---- Linked files ----
+  linkedStatus: (id: string, path: string, signal: AbortSignal) =>
+    request<{ status: LinkStatus }>(`/api/projects/${id}/linked-files/status?path=${encodeURIComponent(path)}`, { signal }),
   listLinkedFiles: (id: string) => request<LinkedFile[]>(`/api/projects/${id}/linked-files`),
   addLinkedFile: (id: string, path: string, source: LinkedFileSource) =>
     request<LinkedFile>(`/api/projects/${id}/linked-files`, json('POST', { path, source })),
-  refreshLinkedFile: (id: string, path: string) => request<LinkedFile>(`/api/projects/${id}/linked-files/refresh`, json('POST', { path })),
+  refreshLinkedFile: (id: string, path: string, revision?: string) =>
+    request<LinkedFile>(`/api/projects/${id}/linked-files/refresh`, json('POST', { path, revision })),
+  syncLinkedFiles: (id: string, paths: string[], signal: AbortSignal) =>
+    request<LinkedFile[]>(`/api/projects/${id}/linked-files/sync`, { ...json('POST', { paths }), signal }),
 
   // ---- Templates ----
   listTemplates: () => request<TemplateInfo[]>('/api/templates'),

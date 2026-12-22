@@ -12,6 +12,8 @@ export interface ProjectStore {
 
   /** All files plus all folders (including empty ones). */
   listTree(id: string): Promise<ProjectTree>
+  /** Cheap change check, without fetching the object's bytes. */
+  fileVersion?(id: string, filePath: string): Promise<string | null>
   readFile(id: string, filePath: string): Promise<Buffer>
   /** With `createOnly`, fails with ConflictError if the path already exists. */
   writeFile(id: string, filePath: string, content: Buffer | string, opts?: { createOnly?: boolean }): Promise<void>

@@ -77,6 +77,11 @@ export class LocalProjectStore implements ProjectStore {
     return { files: files.sort((a, b) => a.path.localeCompare(b.path)), folders: folders.sort() }
   }
 
+  async fileVersion(id: string, p: string): Promise<string> {
+    const stat = await fs.stat(this.resolve(id, p), { bigint: true })
+    return `${stat.ino}:${stat.mtimeNs}:${stat.size}`
+  }
+
   async readFile(id: string, p: string): Promise<Buffer> {
     try {
       return await fs.readFile(this.resolve(id, p))

@@ -1,6 +1,14 @@
 // Vietnamese messages, keyed by their English text. See lib/i18n.ts.
 // Shell, settings, and words used all over the app.
 const messages: Record<string, string> = {
+  'Saved copy is up to date': 'Bản đã lưu khớp với nguồn',
+  'Refresh needed': 'Cần làm mới',
+  'Sync status unknown': 'Chưa rõ trạng thái đồng bộ',
+  'Local changes': 'Thay đổi cục bộ',
+  'Source unavailable': 'Nguồn không khả dụng',
+  'Synced': 'Đã đồng bộ',
+  'Local edits will be replaced by the linked source.': 'Tệp nguồn sẽ thay thế các thay đổi cục bộ.',
+  'Sync paused. Your edits have been kept.': 'Đã tạm dừng đồng bộ và giữ lại các thay đổi của bạn.',
   'Font size presets': 'Cỡ chữ đặt sẵn',
   'System': 'Hệ thống',
   'Profile photo': 'Ảnh hồ sơ',

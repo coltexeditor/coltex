@@ -1,6 +1,14 @@
 // Indonesian messages, keyed by their English text. See lib/i18n.ts.
 // Shell, settings, and words used all over the app.
 const messages: Record<string, string> = {
+  'Saved copy is up to date': 'Salinan tersimpan sudah terkini',
+  'Refresh needed': 'Perlu diperbarui',
+  'Sync status unknown': 'Status sinkronisasi tidak diketahui',
+  'Local changes': 'Perubahan lokal',
+  'Source unavailable': 'Sumber tidak tersedia',
+  'Synced': 'Disinkronkan',
+  'Local edits will be replaced by the linked source.': 'Sumber tertaut akan menimpa perubahan lokal.',
+  'Sync paused. Your edits have been kept.': 'Sinkronisasi dijeda. Perubahan Anda tetap disimpan.',
   'Font size presets': 'Pilihan ukuran font',
   'System': 'Sistem',
   'Profile photo': 'Foto profil',

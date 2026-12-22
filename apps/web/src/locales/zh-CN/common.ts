@@ -1,6 +1,14 @@
 // Chinese (Simplified) messages, keyed by their English text. See lib/i18n.ts.
 // Shell, settings, and words used all over the app.
 const messages: Record<string, string> = {
+  'Saved copy is up to date': '已保存的副本与来源一致',
+  'Refresh needed': '需要刷新',
+  'Sync status unknown': '同步状态未知',
+  'Local changes': '本地有修改',
+  'Source unavailable': '来源不可用',
+  'Synced': '已同步',
+  'Local edits will be replaced by the linked source.': '将用来源文件替换本地修改。',
+  'Sync paused. Your edits have been kept.': '同步已暂停，本地修改已保留。',
   'Font size presets': '预设字号',
   'System': '系统字体',
   'Profile photo': '个人头像',

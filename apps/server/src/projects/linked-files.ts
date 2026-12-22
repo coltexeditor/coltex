@@ -1,17 +1,20 @@
+import { createHash } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { and, eq } from 'drizzle-orm'
-import { OUTPUT, type CompileResult, type LinkedFile, type LinkedFileSource } from '@coltex/shared'
+import { and, eq, inArray } from 'drizzle-orm'
+import { OUTPUT, type CompileResult, type LinkedFile, type LinkedFileSource, type LinkStatus } from '@coltex/shared'
 import type { CollabHooks } from '../collab/server.ts'
 import type { Db } from '../db/client.ts'
 import { linkedFiles, user } from '../db/schema.ts'
-import { BadRequestError, NotFoundError } from '../errors.ts'
+import { BadRequestError, ConflictError, NotFoundError } from '../errors.ts'
 import type { HistoryService } from '../history/service.ts'
-import { cleanPath } from '../storage/paths.ts'
+import { cleanPath, isTextPath } from '../storage/paths.ts'
 import type { ProjectStore } from '../storage/types.ts'
 import type { ProjectService } from './service.ts'
 import { fetchPublicUrl, MAX_LINKED_BYTES, type FetchedFile } from './url-fetch.ts'
 
+const digest = (data: Buffer | string) => createHash('sha256').update(data).digest('hex')
+const urlInterval = 10 * 60_000
 type Row = typeof linkedFiles.$inferSelect
 
 /**
@@ -21,6 +24,14 @@ type Row = typeof linkedFiles.$inferSelect
  * again and overwrites the file (a normal write: collab, history).
  */
 export class LinkedFileService {
+  // Only remember recent normal builds. Background sync must never launch TeX.
+  private readonly pdfs = new Map<string, { root: string; build: string }>()
+  notePdf(projectId: string, root: string, build: string) {
+    this.pdfs.delete(projectId)
+    this.pdfs.set(projectId, { root, build })
+    if (this.pdfs.size > 256) this.pdfs.delete(this.pdfs.keys().next().value!)
+  }
+
   private readonly db: Db
   private readonly store: ProjectStore
   private readonly collab: CollabHooks
@@ -60,12 +71,32 @@ export class LinkedFileService {
     return rows.map(({ link, name }) => toLinkedFile(link, name)).sort((a, b) => a.path.localeCompare(b.path))
   }
 
+  /** Compare saved project files on demand without syncing, compiling or contacting a URL. */
+  async status(projectId: string, userId: string, rawPath: string): Promise<LinkStatus> {
+    const target = cleanPath(rawPath)
+    const [row] = await this.db.select().from(linkedFiles)
+      .where(and(eq(linkedFiles.projectId, projectId), eq(linkedFiles.path, target)))
+    if (row?.kind !== 'project_file' || !row.sourceProjectId || !row.sourcePath) return 'unknown'
+    try {
+      await this.projects.requireAccess(row.sourceProjectId, userId, 'viewer')
+      const local = digest(await this.store.readFile(projectId, target))
+      const version = await this.store.fileVersion?.(row.sourceProjectId, row.sourcePath)
+      const source = version && version === row.sourceVersion && row.syncedHash
+        ? row.syncedHash : digest(await this.store.readFile(row.sourceProjectId, row.sourcePath))
+      if (local === source) return 'current'
+      if (!row.syncedHash) return 'unknown'
+      return local === row.syncedHash ? 'refresh' : 'conflict'
+    } catch {
+      return 'unknown'
+    }
+  }
+
   /** Add a file (or replace one) from a source, and remember where it came from. */
   async link(projectId: string, userId: string, rawPath: string, source: LinkedFileSource): Promise<LinkedFile> {
     const target = cleanPath(rawPath)
     if (source.kind !== 'url' && source.projectId === projectId) throw new BadRequestError('Choose a file from a different project')
-    const { data, sourceProjectName } = await this.fetchSource(userId, source)
-    await this.write(projectId, userId, target, data)
+    const { data, sourceProjectName, version } = await this.fetchSource(userId, source)
+    const syncedHash = digest(data)
     const values = {
       projectId,
       path: target,
@@ -73,36 +104,107 @@ export class LinkedFileService {
       url: source.kind === 'url' ? source.url : null,
       sourceProjectId: source.kind === 'url' ? null : source.projectId,
       sourceProjectName,
+      syncedHash,
+      sourceVersion: version,
       sourcePath: source.kind === 'project_file' ? cleanPath(source.path) : null,
       userId,
       updatedAt: new Date(),
     }
-    const [row] = await this.db
-      .insert(linkedFiles)
-      .values(values)
-      .onConflictDoUpdate({ target: [linkedFiles.projectId, linkedFiles.path], set: values })
-      .returning()
-    return toLinkedFile(row!, await this.userName(userId))
+    const row = await this.collab.mutate(projectId, async () => {
+      await this.store.writeFile(projectId, target, data)
+      if (isTextPath(target)) await this.collab.afterWrite(projectId, target, data.toString())
+      const [created] = await this.db.insert(linkedFiles).values(values)
+        .onConflictDoUpdate({ target: [linkedFiles.projectId, linkedFiles.path], set: values }).returning()
+      return created!
+    })
+    await this.notify(projectId, userId)
+    return toLinkedFile(row, await this.userName(userId))
   }
 
-  async refresh(projectId: string, userId: string, rawPath: string): Promise<LinkedFile> {
+  async refresh(projectId: string, userId: string, rawPath: string, revision?: string): Promise<LinkedFile> {
     const target = cleanPath(rawPath)
     const [row] = await this.db.select().from(linkedFiles).where(and(eq(linkedFiles.projectId, projectId), eq(linkedFiles.path, target)))
     if (!row) throw new NotFoundError(`${target} is not a linked file`)
+    return this.update(row, userId, false, revision)
+  }
+
+  /** One bounded batch from a visible editor. Never use a link creator's credentials. */
+  async sync(projectId: string, userId: string, paths: string[]): Promise<LinkedFile[]> {
+    const rows = await this.db.select().from(linkedFiles)
+      .where(and(eq(linkedFiles.projectId, projectId), inArray(linkedFiles.path, paths)))
+    const results: LinkedFile[] = []
+    for (const row of rows) {
+      try {
+        results.push(await this.update(row, userId, true))
+      } catch {
+        results.push({ ...toLinkedFile(row, null), sync: 'unavailable' })
+      }
+    }
+    return results
+  }
+
+  private async update(row: Row, userId: string, automatic: boolean, revision?: string): Promise<LinkedFile> {
+    const { projectId, path: target } = row
+    const link = toLinkedFile(row, automatic || !row.userId ? null : await this.userName(row.userId))
     let source: LinkedFileSource
     if (row.kind === 'url') source = { kind: 'url', url: row.url! }
     else if (!row.sourceProjectId) throw new BadRequestError(`The project ${target} came from no longer exists`)
     else if (row.kind === 'project_file') source = { kind: 'project_file', projectId: row.sourceProjectId, path: row.sourcePath! }
     else source = { kind: 'project_output', projectId: row.sourceProjectId }
-    const { data, sourceProjectName } = await this.fetchSource(userId, source)
-    await this.write(projectId, userId, target, data)
-    const [updated] = await this.db
-      .update(linkedFiles)
-      .set({ updatedAt: new Date(), sourceProjectName: sourceProjectName ?? row.sourceProjectName })
-      .where(and(eq(linkedFiles.projectId, projectId), eq(linkedFiles.path, target)))
-      .returning()
-    const [owner] = row.userId ? await this.db.select({ name: user.name }).from(user).where(eq(user.id, row.userId)) : []
-    return toLinkedFile(updated!, owner?.name ?? null)
+
+    if (automatic && source.kind === 'url') {
+      // Do not silently start contacting URLs imported before automatic sync existed.
+      if (!row.syncedHash) return { ...link, sync: 'pending' }
+      if (Date.now() - Number(row.sourceVersion) < urlInterval) return { ...link, sync: 'current' }
+    }
+    let buildId: string | undefined
+    if (automatic && source.kind !== 'url') {
+      const { project } = await this.projects.requireAccess(source.projectId, userId, 'viewer')
+      if (source.kind === 'project_output') {
+        const pdf = this.pdfs.get(project.id)
+        if (!pdf || pdf.root !== project.rootFile) return { ...link, sync: 'pending' }
+        buildId = pdf.build
+        if (row.sourceVersion === buildId) return { ...link, sync: 'current' }
+      } else if (row.syncedHash && row.sourceVersion && this.store.fileVersion &&
+        await this.store.fileVersion(project.id, source.path) === row.sourceVersion) {
+        return { ...link, sync: 'current' }
+      }
+    }
+    const { data, sourceProjectName, version } = await this.fetchSource(userId, source, buildId)
+    const hash = digest(data)
+    const where = and(eq(linkedFiles.projectId, projectId), eq(linkedFiles.path, target))
+    const result = await this.collab.mutate(projectId, async (): Promise<LinkedFile> => {
+      // The link could have moved, been replaced or been synced during the fetch.
+      const [current] = await this.db.select().from(linkedFiles).where(where)
+      if (!current || current.updatedAt.getTime() !== row.updatedAt.getTime() || current.syncedHash !== row.syncedHash ||
+        current.sourceVersion !== row.sourceVersion) return { ...link, sync: 'pending' }
+      const local = await this.store.readFile(projectId, target)
+      const localHash = digest(local)
+      const changed = localHash !== hash
+      const token = digest(JSON.stringify([projectId, target, row.updatedAt, localHash, hash]))
+      if (changed && localHash !== row.syncedHash && token !== revision) {
+        return { ...link, sync: 'conflict', revision: token }
+      }
+      if (changed) {
+        await this.projects.requireAccess(projectId, userId, 'editor')
+        await this.store.writeFile(projectId, target, data)
+        if (isTextPath(target)) {
+          try {
+            await this.collab.afterWrite(projectId, target, data.toString(), local.toString())
+          } catch (error) {
+            if (error instanceof ConflictError) return { ...link, sync: 'conflict' }
+            throw error
+          }
+        }
+      }
+      const [updated] = await this.db.update(linkedFiles).set({
+        updatedAt: changed ? new Date() : row.updatedAt, syncedHash: hash,
+        sourceVersion: version, sourceProjectName: sourceProjectName ?? row.sourceProjectName,
+      }).where(where).returning()
+      return { ...toLinkedFile(updated!, link.linkedBy), sync: changed ? 'updated' : 'current' }
+    })
+    if (result.sync === 'updated') await this.notify(projectId, userId)
+    return result
   }
 
   /** A file or folder was renamed or moved: links inside follow. Call inside `collab.mutate`. */
@@ -129,29 +231,29 @@ export class LinkedFileService {
     }
   }
 
-  private async fetchSource(userId: string, source: LinkedFileSource): Promise<{ data: Buffer; sourceProjectName: string | null }> {
-    if (source.kind === 'url') return { data: (await this.fetchUrl(source.url)).data, sourceProjectName: null }
+  private async fetchSource(userId: string, source: LinkedFileSource, buildId?: string): Promise<{ data: Buffer; sourceProjectName: string | null; version: string | null }> {
+    if (source.kind === 'url') return { data: (await this.fetchUrl(source.url)).data, sourceProjectName: null, version: String(Date.now()) }
     // The person needs to be able to read the source project (non-members get 404).
     const { project } = await this.projects.requireAccess(source.projectId, userId, 'viewer')
     if (source.kind === 'project_file') {
       const from = cleanPath(source.path)
       await this.collab.flushProject(project.id)
+      const version = await this.store.fileVersion?.(project.id, from).catch(() => null) ?? null
       const data = await this.store.readFile(project.id, from)
       if (data.length > MAX_LINKED_BYTES) throw new BadRequestError('The file is larger than 50 MB')
-      return { data, sourceProjectName: project.name }
+      return { data, sourceProjectName: project.name, version }
     }
-    const build = await this.compile(project.id, userId)
-    if (!build.outputFiles.includes(OUTPUT.pdf)) throw new BadRequestError(`“${project.name}” did not produce a PDF`)
-    const data = await fs.readFile(path.join(this.outputsDir, project.id, build.buildId, OUTPUT.pdf))
-    return { data, sourceProjectName: project.name }
+    if (!buildId) {
+      const build = await this.compile(project.id, userId)
+      if (!build.outputFiles.includes(OUTPUT.pdf)) throw new BadRequestError(`“${project.name}” did not produce a PDF`)
+      buildId = build.buildId
+      if (build.status === 'success') this.notePdf(project.id, project.rootFile, buildId)
+    }
+    const data = await fs.readFile(path.join(this.outputsDir, project.id, buildId, OUTPUT.pdf))
+    return { data, sourceProjectName: project.name, version: buildId }
   }
 
-  private async write(projectId: string, userId: string, target: string, data: Buffer): Promise<void> {
-    await this.collab.mutate(projectId, async () => {
-      await this.store.writeFile(projectId, target, data)
-      // Someone may have this file open: carry the new content into the live document.
-      await this.collab.afterWrite(projectId, target, data.toString())
-    })
+  private async notify(projectId: string, userId: string): Promise<void> {
     await this.projects.touch(projectId)
     await this.collab.treeChanged(projectId)
     this.history.noteChange(projectId, userId)

@@ -18,13 +18,17 @@ import {
   FolderOpen,
   FolderPlus,
   Link2,
+  Link2Off,
+  TriangleAlert,
+  CircleCheck,
   Pencil,
   RefreshCw,
   Trash2,
   Upload,
   type LucideIcon,
 } from 'lucide-react'
-import type { FileEntry, LinkedFile } from '@coltex/shared'
+import { api } from '../lib/api.ts'
+import type { FileEntry, LinkedFile, LinkStatus } from '@coltex/shared'
 import type { Peer } from '../lib/collab.ts'
 import { t, tk } from '../lib/i18n.ts'
 import { Button } from './ui/button.tsx'
@@ -75,6 +79,54 @@ function linkedFrom(link: LinkedFile): string {
   return link.kind === 'project_output'
     ? t('Linked from the PDF of {project}', { project })
     : t('Linked from {source}', { source: `${project}: ${link.sourcePath ?? ''}` })
+}
+function LinkedStatus({ projectId, link }: { projectId: string; link: LinkedFile }) {
+  const [open, setOpen] = useState(false)
+  const [check, setCheck] = useState<LinkStatus>()
+  useEffect(() => {
+    if (!open || link.kind !== 'project_file') return
+    const controller = new AbortController()
+    setCheck(undefined)
+    void api.linkedStatus(projectId, link.path, controller.signal).then(
+      ({ status }) => { if (!controller.signal.aborted) setCheck(status) },
+      () => { if (!controller.signal.aborted) setCheck('unknown') },
+    )
+    return () => controller.abort()
+  }, [open, projectId, link.path, link.kind, link.updatedAt])
+  const status = open && link.kind === 'project_file' ? check : undefined
+  const conflict = status === 'conflict' || (!status && link.sync === 'conflict')
+  const unavailable = link.sync === 'unavailable' && (!status || status === 'unknown')
+  // Keep the hit target stationary while the hover check resolves.
+  const persistentIssue = link.sync === 'conflict' || link.sync === 'unavailable'
+  const issue = conflict || unavailable || status === 'refresh'
+  const Icon = unavailable ? Link2Off : issue ? TriangleAlert : status === 'current' ? CircleCheck : Link2
+  const state = conflict ? t('Local changes') : unavailable ? t('Source unavailable')
+    : status === 'current' ? t('Saved copy is up to date') : status === 'refresh' ? t('Refresh needed')
+    : !status && open && link.kind === 'project_file' ? t('Loading…') : t('Sync status unknown')
+  return (
+    <>
+      <Tooltip disableHoverableContent open={open} onOpenChange={value => {
+        if (!value) setCheck(undefined)
+        setOpen(value)
+      }} delayDuration={200}>
+        <TooltipTrigger asChild>
+          <span tabIndex={0} role="img" title="" aria-label={linkedFrom(link)}
+            className="inline-flex size-6 items-center justify-center text-muted-foreground [&_svg]:pointer-events-none">
+            <Icon className={issue ? 'size-4 text-amber-600 dark:text-amber-400'
+              : status === 'current' ? 'size-4 text-emerald-600 dark:text-emerald-400' : 'size-4'} />
+          </span>
+        </TooltipTrigger>
+        <TooltipContent side="right" sideOffset={4} className="grid gap-1 wrap-anywhere">
+          <strong>{state}</strong>
+          <span>{linkedFrom(link)}</span>
+          <span>{t('Updated {time}', { time: new Date(link.updatedAt).toLocaleString() })}</span>
+        </TooltipContent>
+      </Tooltip>
+      {persistentIssue && <span className="max-w-24 text-xs leading-tight wrap-anywhere text-amber-600 dark:text-amber-400">
+        {link.sync === 'conflict' ? t('Local changes') : t('Source unavailable')}
+      </span>}
+    </>
+  )
 }
 const INDENT_PX = 14
 
@@ -368,11 +420,11 @@ export const FileTree = memo(function FileTree(props: FileTreeProps) {
           {isRenaming ? (
             <NameInput initial={node.name} onDone={v => void commitEdit(v)} />
           ) : (
-            <span className="truncate">{node.name}</span>
+            <span className="min-w-0 leading-5 wrap-anywhere">{node.name}</span>
           )}
           <span className="ml-auto flex shrink-0 items-center gap-1">
             {props.linked?.has(node.path) && (
-              <Link2 className="size-3.5 text-muted-foreground" aria-label={linkedFrom(props.linked.get(node.path)!)} />
+              <LinkedStatus projectId={props.projectId} link={props.linked.get(node.path)!} />
             )}
             {(viewers.get(node.path) ?? []).map(u => (
               <span key={u.id} title={t('{name} has this open', { name: u.name })} className="size-2 rounded-full" style={{ background: u.color }} />
@@ -405,8 +457,7 @@ export const FileTree = memo(function FileTree(props: FileTreeProps) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {/* No title: the rail already says this is Files. */}
-      <div className="flex h-11 shrink-0 items-center justify-evenly gap-0.5 border-b bg-card px-1 text-muted-foreground">
+      <div className="flex h-panel-bar shrink-0 items-center justify-evenly gap-0.5 border-b bg-card px-2 text-muted-foreground">
         {canEdit &&
           (
             [

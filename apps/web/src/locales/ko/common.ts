@@ -1,6 +1,14 @@
 // Korean messages, keyed by their English text. See lib/i18n.ts.
 // Shell, settings, and words used all over the app.
 const messages: Record<string, string> = {
+  'Saved copy is up to date': '저장된 사본이 최신 상태입니다',
+  'Refresh needed': '새로 고침 필요',
+  'Sync status unknown': '동기화 상태 알 수 없음',
+  'Local changes': '로컬 변경 사항',
+  'Source unavailable': '원본을 사용할 수 없음',
+  'Synced': '동기화됨',
+  'Local edits will be replaced by the linked source.': '로컬 변경 사항을 연결된 원본으로 덮어씁니다.',
+  'Sync paused. Your edits have been kept.': '동기화가 일시 중지되었습니다. 변경 사항은 유지됩니다.',
   'Font size presets': '글자 크기 목록',
   'System': '시스템',
   'Profile photo': '프로필 사진',

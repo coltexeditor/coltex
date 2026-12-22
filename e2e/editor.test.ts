@@ -390,3 +390,22 @@ test('service status excludes expired and MCP-only tokens and shows a connected 
   await page.getByText('Connected as Author.').waitFor()
   await button(page, 'Disconnect').waitFor()
 })
+
+test('linked file tooltip uses read-only checks and never assumes the status', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  const link = { path: 'chapter.tex', kind: 'project_file', sourceProjectName: 'Paper', sourcePath: 'part.tex', updatedAt: new Date().toISOString() }
+  await page.route('**/linked-files', route => route.fulfill({ json: [link] }))
+  await page.route('**/linked-files/sync', route => route.fulfill({ json: [{ ...link, sync: 'current' }] }))
+  let status = 'current'
+  await page.route('**/linked-files/status?*', route => route.fulfill({ json: { status } }))
+  await page.goto(url)
+  const icon = page.getByRole('img', { name: /Linked from Paper/ })
+  for (const [next, label] of [['current', 'Saved copy is up to date'], ['refresh', 'Refresh needed'], ['unknown', 'Sync status unknown']] as const) {
+    status = next
+    await icon.hover()
+    await page.getByRole('tooltip').filter({ hasText: label }).waitFor()
+    await page.mouse.move(175, 300, { steps: 8 })
+    await page.getByRole('tooltip').waitFor({ state: 'hidden' })
+  }
+})
