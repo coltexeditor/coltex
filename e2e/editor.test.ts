@@ -46,10 +46,11 @@ before(async () => {
     const out = path.join(host.outputsDir, job.projectId, job.buildId)
     await fs.mkdir(out, { recursive: true })
     await fs.writeFile(path.join(out, 'output.pdf'), pdf)
+    await fs.writeFile(path.join(out, 'output.log'), 'Raw diagnostic text\n')
     await fs.writeFile(path.join(out, 'output.toc'), 'Entry\n'.repeat(99) + 'Final entry\n')
   }
   host.compiler.result = job => ({
-    buildId: job.buildId, status: 'success', durationMs: 20, outputFiles: ['output.pdf', 'output.toc'],
+    buildId: job.buildId, status: 'success', durationMs: 20, outputFiles: ['output.pdf', 'output.toc', 'output.log'],
     diagnostics: [
       { level: 'warning', source: 'latex', raw: 'test', message: 'Test warning', file: 'chapter.tex', line: 2 },
       { level: 'typesetting', source: 'latex', raw: 'toc', message: 'Overflow', file: 'output.toc', line: 100 },
@@ -85,6 +86,39 @@ async function detach(page: Page) {
   return pdf
 }
 
+test('the log stays in the editor and typing during a build leaves the preview stale', async () => {
+  const page = await editor()
+  await button(page, 'Raw log').click()
+  const raw = page.getByRole('region', { name: 'Raw log' })
+  await raw.getByText('Raw diagnostic text').waitFor()
+  assert.ok(await raw.getByRole('button', { name: 'Copy', exact: true }).isEnabled())
+  await button(page, 'Raw log').click()
+  await raw.waitFor({ state: 'hidden' })
+  const release = Promise.withResolvers<void>()
+  const started = Promise.withResolvers<void>()
+  const run = host.compiler.wait
+  host.compiler.wait = async job => { started.resolve(); await release.promise; await run(job) }
+  try {
+    const finished = page.waitForResponse(r => r.url().endsWith('/compile'))
+    await button(page, 'Recompile').click()
+    await started.promise
+    const source = page.locator('.cm-content[contenteditable=true]').first()
+    await source.focus()
+    await page.keyboard.type('% draft')
+    await button(page, 'Preview out of date').waitFor()
+    release.resolve()
+    await finished
+    await button(page, 'Recompile').waitFor()
+    await button(page, 'Preview out of date').waitFor()
+    await button(page, 'Recompile').click()
+    await button(page, 'Compiled').waitFor()
+  } finally {
+    host.compiler.wait = run
+    release.resolve()
+    await page.close()
+  }
+})
+
 test('each PDF controls only the editor that opened it, including across reloads and close', async () => {
   const a = await editor()
   const b = await editor()
@@ -95,11 +129,11 @@ test('each PDF controls only the editor that opened it, including across reloads
   const compiled = a.waitForResponse(res => res.url().endsWith('/compile'))
   await button(first, 'Recompile').click()
   assert.ok((await compiled).ok())
-  await button(first, 'Logs').click()
+  await button(first, 'Compiled').click()
   assert.ok(await button(first, 'missing.tex:8').isDisabled())
   await button(first, 'output.toc:100').click()
   await first.getByText('Final entry', { exact: true }).waitFor()
-  await button(first, 'Logs').click()
+  await button(first, 'Compiled').click()
   await button(first, 'chapter.tex:2').click()
   await active(a, 'chapter.tex').waitFor()
   assert.ok(await active(b, 'main.tex').isVisible())
@@ -340,6 +374,111 @@ test('project search invalidates edits immediately and never replaces a truncate
   await page.close()
 })
 
+test('the build status opens diagnostics and distinguishes success, warnings and failure', async t => {
+  const page = await editor()
+  const original = host.compiler.result
+  t.after(async () => { host.compiler.result = original; await page.close() })
+  const compiled = button(page, 'Compiled')
+  assert.equal(await button(page, 'Logs').count(), 0)
+  assert.equal(await compiled.getAttribute('aria-description'), 'Errors 0 · Warnings 2')
+  assert.ok((await compiled.boundingBox())!.y > page.viewportSize()!.height - 50)
+  await compiled.click()
+  const summary = page.getByRole('region', { name: 'Logs' })
+  await summary.getByText('Test warning').waitFor()
+  await compiled.click()
+  await summary.waitFor({ state: 'hidden' })
+  host.compiler.result = job => {
+    const result = original(job)
+    return { ...result, status: 'failure', diagnostics: [
+      ...result.diagnostics, { level: 'error', source: 'latex', message: 'Test error', raw: 'Test' },
+    ] }
+  }
+  await button(page, 'Recompile').click()
+  const failed = button(page, 'Build failed')
+  await summary.getByText('Test error').waitFor()
+  assert.equal(await failed.getAttribute('aria-description'), 'Errors 1 · Warnings 2')
+  await failed.click()
+  await summary.waitFor({ state: 'hidden' })
+  await failed.click()
+  await summary.waitFor()
+})
+
+test('left tools keep the PDF in place after resizing and all three history headers line up', async t => {
+  const page = await editor()
+  t.after(() => page.close())
+  const rail = page.getByRole('navigation', { name: 'Panels' })
+  const files = page.locator('[data-tool="files"]')
+  const original = (await files.boundingBox())!
+  const edge = original.x + original.width
+  await page.mouse.move(edge, 300)
+  await page.mouse.down()
+  await page.mouse.move(edge + 60, 300, { steps: 5 })
+  await page.mouse.up()
+  const width = (await files.boundingBox())!.width
+  assert.ok(width > original.width + 45)
+  const preview = page.locator('#preview')
+  const pdf = await preview.boundingBox()
+  const toolbar = page.getByRole('toolbar', { name: 'Editor toolbar' })
+  for (const name of ['Review', 'Chat', 'Files', 'Search', 'References']) {
+    const entry = rail.getByRole('button', { name, exact: true })
+    assert.ok((await entry.innerText()).startsWith(name))
+    await entry.click()
+    const panel = page.locator(`[data-tool="${name.toLowerCase()}"]`)
+    const bounds = (await panel.boundingBox())!
+    assert.equal(bounds.x, original.x)
+    assert.equal(await page.locator('[data-tool]').count(), 1)
+    if (name === 'Chat') assert.equal(await panel.locator('header').count(), 0)
+    else assert.equal((await panel.locator('.h-panel-bar').first().boundingBox())!.height, (await toolbar.boundingBox())!.height)
+    if (name === 'Review') {
+      const track = (await button(page, 'Track changes').boundingBox())!
+      assert.ok(Math.abs(track.x + track.width / 2 - bounds.x - width / 2) < 1)
+    }
+    if (name === 'Files') {
+      const icons = await panel.locator('.h-panel-bar :is(button,a)').evaluateAll(els => els.map(el => el.getBoundingClientRect().x))
+      assert.equal(icons.length, 5)
+      assert.ok(icons.every((x, i) => Math.abs(x - icons[0]! - i * (icons[1]! - icons[0]!)) < 1))
+    }
+    if (['Review', 'Chat', 'Files'].includes(name)) {
+      assert.equal(bounds.width, width)
+      assert.deepEqual(await preview.boundingBox(), pdf)
+    }
+  }
+  await button(page, 'History').click()
+  await button(page, 'Back to editor').waitFor()
+  await page.getByText('Current', { exact: true }).first().waitFor()
+  for (const width of [1500, 1040]) {
+    await page.setViewportSize({ width, height: 750 })
+    const bottoms = await page.locator('aside > .min-h-panel-bar, section > .min-h-panel-bar').evaluateAll(
+      els => els.map(el => el.getBoundingClientRect().bottom))
+    assert.equal(bottoms.length, 3)
+    assert.equal(new Set(bottoms).size, 1)
+  }
+})
+
+test('a comment in the left panel reselects its source after switching tools', async t => {
+  const page = await editor()
+  t.after(() => page.close())
+  const source = page.locator('.cm-content[contenteditable=true]').first()
+  await source.getByText('ColTex!', { exact: false }).first().dblclick()
+  await page.keyboard.press('ControlOrMeta+Alt+m')
+  const review = page.locator('[data-tool="review"]')
+  const field = review.getByPlaceholder('Add a comment…')
+  await field.fill('Check wording')
+  await button(page, 'Chat').click()
+  const chat = page.getByPlaceholder('Message everyone in the project…')
+  await chat.fill('Unsent text')
+  await button(page, 'Review').click()
+  assert.equal(await field.inputValue(), 'Check wording')
+  await field.press('Enter')
+  await review.getByText('Check wording').waitFor()
+  await button(page, 'Chat').click()
+  assert.equal(await chat.inputValue(), 'Unsent text')
+  await source.click()
+  await button(page, 'Review').click()
+  await review.getByText('Check wording').click()
+  assert.ok(await source.evaluate(el => el.ownerDocument.getSelection()?.toString().trim()))
+})
+
 test('settings separate sync services from account and retain activity links', async t => {
   const page = await context.newPage()
   t.after(() => page.close())
@@ -369,6 +508,37 @@ test('settings separate sync services from account and retain activity links', a
     await page.locator('[data-setting="activity"][data-located]').waitFor()
     await page.locator('a[href="#/settings"][aria-current="page"]').waitFor()
   }
+})
+
+test('Agent puts the two prompts above the composer and keeps the header actions centered', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  await page.route('**/api/ai/status', route => route.fulfill({ json: {
+    available: true, model: null, models: [], thinkingLevel: 'off', auto: { on: false }, web: false,
+  } }))
+  await page.route('**/ai/session/events', route => route.fulfill({
+    contentType: 'text/event-stream',
+    body: 'data: ' + JSON.stringify({ type: 'snapshot', state: { running: false, items: [], changes: { files: [] } } }) + '\n\n',
+  }))
+  await page.goto(url)
+  await button(page, 'Agent').click()
+  const labels = await page.locator('.editor-rail button').evaluateAll(els => els.slice(0, 6).map(el => el.getAttribute('aria-label')))
+  assert.deepEqual(labels, ['Files', 'Search', 'References', 'Review', 'Chat', 'Agent'])
+  const panel = page.locator('[data-tool="ai"]')
+  const heading = panel.getByText('What are we working on?')
+  await heading.waitFor()
+  const explore = button(page, 'Explore this project')
+  const check = button(page, 'Check cross-references')
+  const composer = panel.getByRole('textbox', { name: 'Agent' })
+  const bounds = (await panel.boundingBox())!
+  const left = (await button(page, 'New chat').boundingBox())!
+  const right = (await button(page, 'Chats').boundingBox())!
+  assert.ok(Math.abs(left.x + right.x + right.width - (2 * bounds.x + bounds.width)) < 2)
+  assert.equal(await panel.getByText('Agent', { exact: true }).count(), 0)
+  const positions = await Promise.all([heading, explore, check, composer].map(async el => (await el.boundingBox())!.y))
+  assert.deepEqual(positions, positions.toSorted((a, b) => a - b))
+  await check.click()
+  assert.match(await composer.inputValue(), /missing labels/)
 })
 
 test('Overview plots MB on one scale and identifies the separate live memory bases', async t => {
@@ -441,4 +611,121 @@ test('linked file tooltip uses read-only checks and never assumes the status', a
     await page.mouse.move(175, 300, { steps: 8 })
     await page.getByRole('tooltip').waitFor({ state: 'hidden' })
   }
+})
+
+test('message actions sit to the left, with a gap and independent click targets', async t => {
+  const page = await editor()
+  t.after(() => page.close())
+  await button(page, 'Chat').click()
+  const field = page.getByPlaceholder('Message everyone in the project…')
+  await field.fill('Check actions')
+  await field.press('Enter')
+  const message = page.locator('[data-tool=chat] .group').getByText('Check actions', { exact: true })
+  await message.waitFor()
+  await message.hover()
+  const edit = button(page, 'Edit message')
+  const del = button(page, 'Delete message')
+  await page.waitForFunction((el) => el.ownerDocument.defaultView!.getComputedStyle(el.parentElement!).opacity === '1',
+    await edit.elementHandle())
+  const a = (await edit.boundingBox())!
+  const b = (await del.boundingBox())!
+  assert.ok(a.width >= 28 && a.height >= 28 && b.width >= 28 && b.height >= 28)
+  assert.ok(b.x - a.x - a.width >= 4 && b.x + b.width < (await message.boundingBox())!.x)
+  await edit.click()
+  await button(page, 'Cancel').click()
+  await message.hover()
+  await del.click()
+  await page.getByText('Delete this message?').waitFor()
+  await button(page, 'Cancel').click()
+  await message.waitFor()
+})
+
+test('fold markers align with the first line and keep their distance from the line numbers', async t => {
+  const page = await editor()
+  t.after(() => page.close())
+  const marker = page.locator('.cm-foldGutter [data-open]').first()
+  await marker.waitFor()
+  const box = (await marker.boundingBox())!
+  const rows = await page.locator('.cm-lineNumbers .cm-gutterElement').evaluateAll(els => els.map(row => {
+    const style = row.ownerDocument.defaultView!.getComputedStyle(row)
+    const rect = row.getBoundingClientRect()
+    return { top: rect.top, right: rect.right, height: parseFloat(style.lineHeight), visible: style.visibility !== 'hidden' }
+  }))
+  const number = rows.find(row => row.visible && Math.abs(row.top - box.y) < 1)!
+  assert.ok(box.x - number.right >= 4 && Math.abs(box.y + box.height / 2 - number.top - number.height / 2) < 1)
+  await marker.click()
+  await page.locator('.cm-foldGutter span[title="Unfold line"]:visible').first().click()
+})
+
+test('Main document filters fragments, resolves shared chapters and persists a fixed selection', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  const base = new URL(url).origin
+  const created = await context.request.post(base + '/api/projects', { data: { name: 'Root selection' } })
+  const id = (await created.json()).id
+  const api = base + '/api/projects/' + id
+  const source = '\\documentclass{article}\n\\begin{document}\n\\input{section}\n\\end{document}'
+  for (const [name, text] of Object.entries({ 'main.tex': source, 'submission.tex': source, 'section.tex': 'Shared text', 'note.tex': '% \\documentclass{ignored}' })) {
+    const response = await context.request.put(api + '/files/' + name, { data: text, headers: { 'content-type': 'text/plain' } })
+    assert.equal(response.status(), 204)
+  }
+  await page.goto(base + '/#/project/' + id)
+  await button(page, 'Find in PDF').waitFor()
+  assert.equal(await button(page, 'Compile target').count(), 0)
+  const open = async (name: string) => {
+    await page.getByRole('treeitem').filter({ hasText: name }).click()
+    await active(page, name).waitFor()
+  }
+  const build = async (file: string) => {
+    const response = page.waitForResponse(r => r.url() === api + '/compile')
+    await button(page, 'Recompile').click()
+    assert.equal((await (await response).json()).rootFile, file)
+  }
+  await open('submission.tex')
+  await build('submission.tex')
+  await open('section.tex')
+  await build('main.tex')
+  const dialog = page.getByRole('dialog', { name: 'Project settings' })
+  const main = dialog.getByRole('combobox', { name: 'Main document' })
+  const below = async (label: string) => {
+    const trigger = page.locator(`[data-slot="dialog-content"] button[aria-label="${label}"]`)
+    await trigger.click()
+    const list = page.locator('[data-slot="select-content"][data-state=open], [data-slot="popover-content"][data-state=open]').last()
+    await list.waitFor()
+    await list.evaluate(el => Promise.all(el.getAnimations().map((a: { finished: Promise<unknown> }) => a.finished)))
+    const a = (await trigger.boundingBox())!
+    const b = (await list.boundingBox())!
+    assert.ok(b.y >= a.y + a.height - 1 && b.y + b.height <= page.viewportSize()!.height + 1, JSON.stringify({ label, a, b }))
+    assert.equal(await trigger.locator('.lucide-chevron-down').count(), 1)
+  }
+  await button(page, 'Settings').click()
+  await dialog.waitFor()
+  assert.equal(await dialog.getByText('Root selection').count(), 0)
+  assert.equal(await dialog.locator('[data-slot=dialog-header]').evaluate(el => el.offsetHeight), 44)
+  assert.equal(await main.innerText(), 'Automatic')
+  assert.equal(await dialog.locator('output').innerText(), 'main.tex')
+  await below('Main document')
+  assert.deepEqual(await page.getByRole('option').allTextContents(), ['Automatic', 'main.tex', 'submission.tex'])
+  const changed = page.waitForResponse(r => r.url() === api + '/compile')
+  await page.getByRole('option', { name: 'submission.tex' }).click()
+  assert.equal((await (await changed).json()).rootFile, 'submission.tex')
+  await page.reload()
+  await button(page, 'Find in PDF').waitFor()
+  await open('main.tex')
+  await build('submission.tex')
+  await button(page, 'Settings').click()
+  await main.waitFor()
+  assert.equal(await main.innerText(), 'submission.tex')
+  await below('Main document')
+  const reset = page.waitForResponse(r => r.url() === api + '/compile')
+  await page.getByRole('option', { name: 'Automatic' }).click()
+  assert.equal((await (await reset).json()).rootFile, 'main.tex')
+  await below('Spell check')
+  await page.keyboard.press('Escape')
+  await below('TeX engine')
+  await page.keyboard.press('Escape')
+  await page.setViewportSize({ width: 390, height: 670 })
+  await below('Spell check')
+  await page.keyboard.press('Escape')
+  await below('Main document')
 })

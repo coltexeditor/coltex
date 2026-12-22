@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import { EditorSelection, EditorState, type TransactionSpec } from '@codemirror/state'
-import { ensureSyntaxTree, syntaxTree } from '@codemirror/language'
+import { ensureSyntaxTree } from '@codemirror/language'
 import type { EditorView } from '@codemirror/view'
 import {
   deleteFigure,
@@ -20,21 +20,23 @@ function fakeView(doc: string, cursor = doc.length) {
     state: EditorState.create({ doc, selection: EditorSelection.cursor(cursor), extensions: [latex()] }),
     dispatch(spec: TransactionSpec) {
       view.state = view.state.update(spec).state
-      ensureSyntaxTree(view.state, view.state.doc.length, 5000)
     },
   }
-  ensureSyntaxTree(view.state, view.state.doc.length, 5000)
   return view
 }
 
 function figureIn(state: EditorState) {
-  let node = null as ReturnType<typeof syntaxTree>['topNode'] | null
-  syntaxTree(state).iterate({
+  // The fake view has no background parser to publish a completed tree.
+  const tree = ensureSyntaxTree(state, state.doc.length, 5000)
+  if (!tree) throw new Error('Figure fixture did not finish parsing')
+  let node = null as typeof tree.topNode | null
+  tree.iterate({
     enter(n) {
       if (!node && n.type.is('FigureEnvironment')) node = n.node
     },
   })
-  return parseFigureData(node!, state)!
+  if (!node) throw new Error('Figure fixture has no figure environment')
+  return parseFigureData(node, state)!
 }
 
 const FIGURE = String.raw`Text before.

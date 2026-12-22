@@ -54,7 +54,7 @@ import {
 import type { SpellCheckLanguage } from '@coltex/shared'
 import { withoutOwnSessions, type CollabDoc } from '../lib/collab.ts'
 import { editorThemeVariables } from '../lib/editor-themes.ts'
-import { LINE_HEIGHTS, getEditorSettings, useEditorSettings, type EditorSettings } from '../lib/editor-settings.ts'
+import { FONT_FAMILIES, LINE_HEIGHTS, getEditorSettings, useEditorSettings, type EditorSettings } from '../lib/editor-settings.ts'
 import { t } from '../lib/i18n.ts'
 import { draftPreview, showDraft, type DraftPreview } from '../lib/ai-preview.ts'
 import { reviewEffects, reviewExtension, type ReviewConfig } from '../lib/review-extension.ts'
@@ -136,7 +136,10 @@ const LANGUAGES: Record<ReturnType<typeof languageFor>, () => Extension> = {
 // The --editor-* variables are set by a colour theme (lib/editor-themes.ts).
 const coltexTheme = EditorView.theme({
   '&': { backgroundColor: 'var(--editor-bg, var(--card))' },
-  '.cm-line': { padding: '0 0.65em' },
+  '.cm-line': { padding: '0 0.5em' },
+  '.cm-lineNumbers .cm-gutterElement': {
+    minWidth: '2ch', padding: '0 2px', fontSize: '0.88em', lineHeight: 'var(--source-row)', fontVariantNumeric: 'tabular-nums',
+  },
   '.cm-gutters': {
     backgroundColor: 'var(--editor-bg, var(--card))',
     color: 'var(--editor-gutter, var(--muted-foreground))',
@@ -162,7 +165,16 @@ const coltexTheme = EditorView.theme({
     backgroundColor: 'var(--primary)',
     color: 'var(--primary-foreground)',
   },
-  '.cm-foldGutter span': { color: 'var(--muted-foreground)' },
+  '.cm-foldGutter .cm-gutterElement': { padding: '0 2px 0 5px' },
+  '.cm-foldGutter span': {
+    display: 'grid', placeItems: 'center', width: '0.8em', height: 'var(--source-row)',
+    padding: '0', color: 'var(--muted-foreground)',
+  },
+  '.cm-foldGutter span::before': {
+    content: '""', width: '0.42em', height: '0.42em', borderRight: '1.5px solid', borderBottom: '1.5px solid',
+    transform: 'translate(-12%, 0) rotate(-45deg)',
+  },
+  '.cm-foldGutter span[data-open]::before': { transform: 'translate(0, -12%) rotate(45deg)' },
 })
 
 /** Token colours come from CSS variables (`--syntax-*` in index.css), so they follow the light/dark theme. */
@@ -251,7 +263,12 @@ const setup: Extension = [
   lineNumbers(),
   highlightActiveLineGutter(),
   highlightSpecialChars(),
-  foldGutter(),
+  foldGutter({ markerDOM(open) {
+    const marker = document.createElement('span')
+    marker.toggleAttribute('data-open', open)
+    marker.title = open ? t('Fold line') : t('Unfold line')
+    return marker
+  } }),
   drawSelection(),
   dropCursor(),
   EditorState.allowMultipleSelections.of(true),
@@ -288,8 +305,9 @@ function appearance(s: EditorSettings, visual: boolean): Extension {
       fontSize: `${s.fontSize}px`,
       // The visual editor's text is 1.15 × --font-size; at the default 15 px this is the 14 px it was designed for.
       '--font-size': `${Math.round(((s.fontSize * 14) / 15) * 100) / 100}px`,
-      '--source-font-family': s.fontFamily === 'sans' ? 'var(--font-sans)' : 'var(--font-mono)',
+      '--source-font-family': FONT_FAMILIES[s.fontFamily],
       '--line-height': String(LINE_HEIGHTS[s.lineHeight]),
+      '--source-row': `${s.fontSize * LINE_HEIGHTS[s.lineHeight]}px`,
     },
     '.cm-scroller': { fontFamily: 'var(--source-font-family)' },
     '.cm-content, .cm-gutter': { lineHeight: 'var(--line-height)' },
@@ -357,8 +375,8 @@ const diagnosticsTheme = EditorView.theme({
   '.cm-diagnostic-warning': { borderLeftColor: 'oklch(0.77 0.16 70)' },
   '.cm-diagnostic-info': { borderLeftColor: 'var(--muted-foreground)' },
   '.cm-tooltip-lint': { padding: '0' },
-  '.cm-gutter-lint': { width: '1.1em' },
-  '.cm-gutter-lint .cm-gutterElement': { padding: '0 2px' },
+  '.cm-gutter-lint': { width: '0.9em' },
+  '.cm-gutter-lint .cm-gutterElement': { padding: '0 1px' },
 })
 
 export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEditor(
@@ -420,6 +438,8 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
           isTracking: () => !readOnly && r().isTracking(),
           colorOf: id => r().colorOf(id),
           isHidden: id => r().isHidden(id),
+          onOpenReview: focus => r().onOpenReview(focus),
+          get onDecide() { return r().onDecide },
           onAddComment: (from, to) => r().onAddComment(from, to),
           get onAskAi() { return r().onAskAi },
           onFocus: focus => r().onFocus(focus),

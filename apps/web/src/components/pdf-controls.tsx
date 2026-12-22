@@ -79,8 +79,8 @@ export function PdfControls({ viewer, documentId }: { viewer: PDFViewer; documen
   const icon = 'size-7 shrink-0'
   const fit = viewer.currentScaleValue === 'page-fit' ? t('Fit page') : viewer.currentScaleValue === 'page-width' ? t('Fit width') : undefined
   return (
-    <div className="@container/pdfbar shrink-0 border-b bg-card text-xs text-muted-foreground">
-      <div className="flex h-8 items-center gap-0.5 px-1">
+    <div className="@container/pdfbar shrink-0 bg-card text-xs text-muted-foreground">
+      <div className="flex h-panel-tabs items-center border-b gap-0.5 px-1">
         <Button size="icon-sm" className={`${icon} hidden @[23rem]/pdfbar:flex`} variant="ghost" aria-label={t('Previous page')} title={t('Previous page')} disabled={first <= 1} onClick={() => go(first - step)}><ChevronUp /></Button>
         <Button size="icon-sm" className={`${icon} hidden @[23rem]/pdfbar:flex`} variant="ghost" aria-label={t('Next page')} title={t('Next page')} disabled={first + step > viewer.pagesCount} onClick={() => go(first + step)}><ChevronDown /></Button>
         <input className="h-6 w-10 rounded border bg-background text-center text-foreground tabular-nums" inputMode="numeric" aria-label={t('Page number')}
@@ -119,7 +119,7 @@ export function PdfControls({ viewer, documentId }: { viewer: PDFViewer; documen
           onClick={() => setSearch(v => !v)}><Search /></Button>
       </div>
       {search && (
-        <div className="flex h-9 items-center gap-1 border-t px-1.5" onKeyDown={e => { if (e.key === 'Escape') closeSearch() }}>
+        <div className="flex h-9 items-center gap-1 border-b px-1.5" onKeyDown={e => { if (e.key === 'Escape') closeSearch() }}>
           <input ref={input} autoFocus type="text" className="min-w-0 flex-1 rounded border bg-background px-2 py-1 text-foreground" aria-label={t('Find in PDF')}
             placeholder={t('Find in PDF')} value={query} onChange={e => setQuery(e.target.value)} onKeyDown={e => {
               if (e.key === 'Enter' && query && !e.nativeEvent.isComposing) find(true, e.shiftKey)

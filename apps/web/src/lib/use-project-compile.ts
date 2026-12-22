@@ -11,6 +11,9 @@ const AUTO_COMPILE_MAX_WAIT_MS = 8000
 export function useProjectCompile(
   projectId: string, setError: (message?: string) => void, setBuildPanel: (panel: 'logs') => void,
 ) {
+  const [stale, setStale] = useState(false)
+  const revision = useRef(0)
+  const resolveTarget = useRef<() => string | undefined>(() => undefined)
   const [compiling, setCompiling] = useState(false)
   const [result, setResult] = useState<CompileResult>()
   /** The latest build that produced a PDF: a failed build (e.g. stopped at the first error) keeps the last PDF on screen. */
@@ -19,14 +22,19 @@ export function useProjectCompile(
   const compileSettingsRef = useRef(compileSettings)
   compileSettingsRef.current = compileSettings
 
-  const showBuild = (r: CompileResult) => {
+  const showBuild = (r: CompileResult, at = revision.current) => {
     setResult(r)
-    if (r.outputFiles.includes(OUTPUT.pdf)) setPdfBuild(r)
+    if (r.outputFiles.includes(OUTPUT.pdf)) {
+      setPdfBuild(r)
+      setStale(at !== revision.current)
+    } else setStale(true)
   }
 
   const compilingRef = useRef(false)
   /** Auto compile asked for a build while one was running: build again when it ends. */
   const autoPending = useRef(false)
+  // A settings change must take effect even during a build with auto compile off.
+  const pendingRoot = useRef<string>(undefined)
   const autoTimer = useRef<number>(undefined)
   const autoSince = useRef(0)
 
@@ -45,6 +53,12 @@ export function useProjectCompile(
       void compileRef.current({ auto: true })
     }, delay)
   }, [])
+  const sourceChanged = useCallback(() => {
+    revision.current++
+    setStale(true)
+    scheduleAutoCompile()
+  }, [scheduleAutoCompile])
+
   const cancelScheduled = useCallback(() => {
     window.clearTimeout(autoTimer.current)
     autoSince.current = 0
@@ -57,11 +71,18 @@ export function useProjectCompile(
 
   /** `auto` builds (auto compile, opening the project) don't pull the logs over the PDF. */
   const compile = useCallback(
-    async ({ clean = false, auto = false }: { clean?: boolean; auto?: boolean } = {}): Promise<CompileResult | undefined> => {
+    async ({ clean = false, auto = false, rootFile }: { clean?: boolean; auto?: boolean; rootFile?: string } = {}): Promise<CompileResult | undefined> => {
       if (compilingRef.current) {
-        if (auto) autoPending.current = true
+        if (rootFile) pendingRoot.current = rootFile
+        else if (auto) autoPending.current = true
         return
       }
+      const target = rootFile ?? resolveTarget.current()
+      if (!target) {
+        if (!auto) setError('No main document found.')
+        return
+      }
+      const at = revision.current
       // A manual compile already includes the edit waiting for its debounce.
       cancelScheduled()
       compilingRef.current = true
@@ -69,8 +90,8 @@ export function useProjectCompile(
       if (!auto) setError(undefined)
       try {
         const { draft, stopOnFirstError } = compileSettingsRef.current
-        const r = await api.compile(projectId, { clean, draft, stopOnFirstError })
-        showBuild(r)
+        const r = await api.compile(projectId, { clean, draft, stopOnFirstError, rootFile: target })
+        showBuild(r, at)
         if (r.status !== 'success' && !auto) setBuildPanel('logs')
         return r
       } catch (e) {
@@ -78,7 +99,11 @@ export function useProjectCompile(
       } finally {
         compilingRef.current = false
         setCompiling(false)
-        if (autoPending.current) {
+        if (pendingRoot.current) {
+          const next = pendingRoot.current
+          pendingRoot.current = undefined
+          void compileRef.current({ rootFile: next, auto: true })
+        } else if (autoPending.current) {
           autoPending.current = false
           scheduleAutoCompile()
         }
@@ -89,5 +114,5 @@ export function useProjectCompile(
   const compileRef = useRef(compile)
   compileRef.current = compile
 
-  return { compiling, result, pdfBuild, compileSettings, setCompileSettings, showBuild, compile, scheduleAutoCompile }
+  return { stale, resolveTarget, sourceChanged, compiling, result, pdfBuild, compileSettings, setCompileSettings, showBuild, compile, scheduleAutoCompile }
 }

@@ -14,7 +14,7 @@ import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from './ui/empty.tsx'
 import { Mention, MentionTextarea } from './mentions.tsx'
 import { Spinner } from './ui/spinner.tsx'
 import { UserAvatar } from './user-avatar.tsx'
-import { useComposerHeight } from './composer-height.tsx'
+import { useComposerDraft, useComposerHeight } from './composer-height.tsx'
 
 /** Messages from one person within this long of each other share a header. */
 const GROUP_GAP_MS = 5 * 60 * 1000
@@ -72,6 +72,7 @@ function dayLabel(iso: string): string {
 const time = (iso: string) => new Date(iso).toLocaleTimeString(intlLocale(), { hour: '2-digit', minute: '2-digit' })
 
 export function ChatPanel({
+  inputDraft,
   projectId,
   userId,
   messages,
@@ -80,8 +81,8 @@ export function ChatPanel({
   members,
   onLoadOlder,
   onChanged,
-  onClose,
 }: {
+  inputDraft: { current: string }
   projectId: string
   userId: string
   /** The project's members, for mentions. */
@@ -91,9 +92,8 @@ export function ChatPanel({
   error?: string
   onLoadOlder: () => Promise<void>
   onChanged: () => void
-  onClose: () => void
 }) {
-  const [draft, setDraft] = useState('')
+  const [draft, setDraft] = useComposerDraft(inputDraft)
   const box = useComposerHeight('chat', draft)
   const [sending, setSending] = useState(false)
   const [editing, setEditing] = useState<{ id: string; text: string }>()
@@ -186,11 +186,10 @@ export function ChatPanel({
   }
 
   return (
-    <div className="flex h-full flex-col">
-
+    <div role="region" aria-label={t('Chat')} className="flex h-full flex-col">
       <div
         ref={scroller}
-        className="min-h-0 flex-1 overflow-y-auto px-3 py-3"
+        className="min-h-0 flex-1 overflow-y-auto p-3 [overflow-wrap:anywhere]"
         onScroll={e => {
           const el = e.currentTarget
           atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40
@@ -238,7 +237,7 @@ export function ChatPanel({
                     transition={{ duration: 0.18 }}
                   >
                     {newDay && (
-                      <div className="my-3 flex items-center gap-2 text-[13px] text-muted-foreground">
+                      <div className="my-3 flex items-center gap-2 text-[13px] first:mt-0 text-muted-foreground">
                         <span className="h-px flex-1 bg-border" />
                         {dayLabel(m.createdAt)}
                         <span className="h-px flex-1 bg-border" />
@@ -246,7 +245,7 @@ export function ChatPanel({
                     )}
                     <div className={cn('group flex gap-2', mine && 'flex-row-reverse', grouped ? 'mt-0.5' : 'mt-3')}>
                       <div className="w-7 shrink-0">{!grouped && <UserAvatar id={m.userId ?? m.id} name={name} className="size-7 text-[11px]" />}</div>
-                      <div className={cn('flex min-w-0 max-w-[85%] flex-col', mine && 'items-end')}>
+                      <div className={cn('flex min-w-0 max-w-[92%] flex-col', mine && 'items-end')}>
                         {!grouped && (
                           <div className={cn('mb-0.5 flex items-baseline gap-1.5 text-sm', mine && 'flex-row-reverse')}>
                             <span className="font-medium">{mine ? t('You') : name}</span>
@@ -279,11 +278,11 @@ export function ChatPanel({
                             </div>
                           </div>
                         ) : (
-                          <div className={cn('flex items-center gap-1', mine && 'flex-row-reverse')}>
+                          <div className={cn('flex max-w-full items-center gap-1', mine && 'flex-row-reverse')}>
                             <div
                               title={new Date(m.createdAt).toLocaleString(intlLocale())}
                               className={cn(
-                                'rounded-2xl px-3 py-1.5 text-sm',
+                                'min-w-0 rounded-2xl px-3 py-2 text-sm leading-relaxed',
                                 mine ? 'rounded-tr-md bg-primary text-primary-foreground [&_a]:text-primary-foreground' : 'rounded-tl-md bg-muted',
                                 grouped && (mine ? 'rounded-tr-2xl' : 'rounded-tl-2xl'),
                               )}
@@ -292,11 +291,11 @@ export function ChatPanel({
                               {m.editedAt && <span className="ml-1.5 text-[11px] opacity-70">{t('(edited)')}</span>}
                             </div>
                             {mine && (
-                              <div className="flex opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-                                <Button variant="ghost" size="icon-xs" onClick={() => setEditing({ id: m.id, text: mentionsToText(m.content, names) })} aria-label={t('Edit message')}>
+                              <div className="flex shrink-0 gap-1 transition-opacity opacity-0 group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100">
+                                <Button variant="ghost" size="icon-sm" title={t('Edit message')} onClick={() => setEditing({ id: m.id, text: mentionsToText(m.content, names) })} aria-label={t('Edit message')}>
                                   <Pencil />
                                 </Button>
-                                <Button variant="ghost" size="icon-xs" onClick={() => void remove(m)} aria-label={t('Delete message')}>
+                                <Button variant="ghost" size="icon-sm" className="hover:text-destructive" title={t('Delete message')} onClick={() => void remove(m)} aria-label={t('Delete message')}>
                                   <Trash2 />
                                 </Button>
                               </div>
@@ -313,7 +312,7 @@ export function ChatPanel({
         )}
       </div>
 
-      <div className="shrink-0 border-t p-2">
+      <div className="shrink-0 border-t p-3">
         <div className="relative flex items-end gap-2 rounded-xl border bg-background p-1.5 focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/30">
           {box.handle}
           <MentionTextarea

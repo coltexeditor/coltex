@@ -1,18 +1,14 @@
+import { PanelHeader } from './panel-header.tsx'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   AlertTriangle,
   ArrowUp,
-  BookOpen,
   Brain,
   Check,
   ChevronDown,
   ChevronRight,
-  CircleHelp,
   FolderTree,
-  Languages,
-  PenLine,
   Search,
-  Wrench,
   FileDiff,
   History,
   Loader2,
@@ -28,7 +24,7 @@ import {
   Square,
   Undo2,
   Wand2,
-  } from 'lucide-react'
+} from 'lucide-react'
 import { motion } from 'motion/react'
 import type { AiAllowance, AiItem, AiPdfSelection, AiSelection, AiPermission, AiModelInfo, AiPreference, AiSessionState, AiSkillBody, AiSkillSummary, AiStatus, SkillSource, ThinkingLevel } from '@coltex/shared'
 import { aiPick, type AiSessionHandle } from '../lib/ai.ts'
@@ -50,7 +46,7 @@ import { Button } from './ui/button.tsx'
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from './ui/command.tsx'
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover.tsx'
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip.tsx'
-import { useComposerHeight } from './composer-height.tsx'
+import { useComposerDraft, useComposerHeight } from './composer-height.tsx'
 
 export type AiContextInfo = {
   /** Errors in the latest compile, offered as context. */
@@ -61,6 +57,7 @@ export type AiContextInfo = {
 
 type Props = {
   session: AiSessionHandle
+  inputDraft: { current: string }
   /** The models this person may use and their current pick. */
   status: AiStatus
   onChoose: (pick: AiPreference) => void
@@ -92,7 +89,7 @@ export function AiPanel(props: Props) {
     setReviewing(true)
   }
   const { state, error, busy } = session
-  const [text, setText] = useState('')
+  const [text, setText] = useComposerDraft(props.inputDraft)
   const box = useComposerHeight('ai', text)
   const [withErrors, setWithErrors] = useState(true)
   const [withSelection, setWithSelection] = useState(true)
@@ -196,16 +193,17 @@ export function AiPanel(props: Props) {
     )
   }
 
+  const starting = state?.items.length === 0 && !running && !changed && !error
   return (
-    <div className="flex h-full flex-col">
-      <div className="flex h-11 shrink-0 items-center justify-center gap-1 border-b border-border px-2 text-sm">
-        <Button variant="ghost" size="sm" onClick={() => void newChat()} disabled={busy || !state?.items.length}>
-          <SquarePen /> {t('New chat')}
+    <div className="flex h-full min-h-0 flex-col bg-card">
+      <PanelHeader onClose={props.onClose}>
+        <Button variant="ghost" size="sm" className="min-w-0 shrink px-2" title={t('New chat')} onClick={() => void newChat()} disabled={busy || !state?.items.length}>
+          <SquarePen /><span className="truncate">{t('New chat')}</span>
         </Button>
-        <Button variant="ghost" size="sm" onClick={() => setChatsOpen(true)} disabled={busy}>
-          <History /> {t('Chats')}
+        <Button variant="ghost" size="sm" className="min-w-0 shrink px-2" title={t('Chats')} onClick={() => setChatsOpen(true)} disabled={busy}>
+          <History /><span className="truncate">{t('Chats')}</span>
         </Button>
-      </div>
+      </PanelHeader>
       <ChatsDialog
         open={chatsOpen}
         onOpenChange={setChatsOpen}
@@ -221,142 +219,150 @@ export function AiPanel(props: Props) {
         }}
       />
 
-      <div ref={scroller} className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-3 text-sm">
-        {state && state.items.length === 0 && (
-          <EmptyState
-            errors={context.errors}
-            hasSelection={!!selection && 'path' in selection}
-            canEdit={props.canEdit}
-            onPick={prompt => submit(prompt)}
-          />
-        )}
-        {state &&
-          groupItems(state.items).map(entry =>
-            entry.kind === 'tools' ? (
-              <ToolGroup key={entry.id} items={entry.items} onOpenFile={props.onOpenFile} />
-            ) : (
-              <Item
-                key={entry.item.id}
-                item={entry.item}
-                onSaveSkill={(body, replace) => session.saveSkill(entry.item.id, { ...body, replace }).then(() => undefined)}
-                onOpenFile={props.onOpenFile}
-                reference={reference}
-                // Only the latest card can show its diff: the draft has moved on since older turns.
-                onReviewTurn={entry.item.id === latestTurnCard && changed && state.changes.turn ? () => review('turn') : undefined}
-              />
-            ),
-          )}
-        {running && (
-          <div className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Loader2 className="size-3.5 animate-spin" /> {t('Working…')}
+      <div className="flex min-h-0 flex-1 flex-col">
+        {starting && (
+          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+            <div className="mx-auto my-auto w-full max-w-md px-4 py-5">
+              <h2 className="mb-3 text-center text-lg font-semibold tracking-tight text-balance">
+                {t('What are we working on?')}
+              </h2>
+              <Suggestions onPick={prompt => {
+                setText(prompt)
+                box.ref.current?.focus()
+              }} />
+            </div>
           </div>
         )}
-      </div>
-
-      {error && <div className="border-t border-destructive/20 bg-destructive/10 px-3 py-1.5 text-sm break-words text-destructive">{error}</div>}
-
-      {state?.lastApplied && !changed && (
-        <div className="flex items-center gap-2 border-t border-border bg-accent px-3 py-1.5 text-sm text-emerald-800 dark:text-emerald-300">
-          <Check className="size-3.5" />
-          <span className="flex-1 truncate">{t('Applied to {files}', { files: state.lastApplied.files.join(', ') })}</span>
-          <Button variant="ghost" size="xs" disabled={busy || running} onClick={async () => props.onUndone(await session.undo())}>
-            <Undo2 /> {t('Undo')}
-          </Button>
-        </div>
-      )}
-
-      {changes && changed > 0 && (
-        <DraftCard state={state!} running={running} busy={busy} onReview={() => review('all')} onDiscard={() => void session.discard()} />
-      )}
-
-      <div className="shrink-0 border-t border-border p-2">
-        {(context.errors > 0 || selection) && (
-          <div className="mb-1.5 flex flex-wrap gap-1.5">
-            {context.errors > 0 && (
-              <Chip active={withErrors} icon={CircleAlert} onClick={() => setWithErrors(v => !v)}>
-                {plural(context.errors, '{n} compile error', '{n} compile errors')}
-              </Chip>
+        <div ref={scroller} hidden={starting} className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 text-sm leading-relaxed [overflow-wrap:anywhere]">
+          {state &&
+            groupItems(state.items).map(entry =>
+              entry.kind === 'tools' ? (
+                <ToolGroup key={entry.id} items={entry.items} onOpenFile={props.onOpenFile} />
+              ) : (
+                <Item
+                  key={entry.item.id}
+                  item={entry.item}
+                  onSaveSkill={(body, replace) => session.saveSkill(entry.item.id, { ...body, replace }).then(() => undefined)}
+                  onOpenFile={props.onOpenFile}
+                  reference={reference}
+                  // Only the latest card can show its diff: the draft has moved on since older turns.
+                  onReviewTurn={entry.item.id === latestTurnCard && changed && state.changes.turn ? () => review('turn') : undefined}
+                />
+              ),
             )}
-            {selection && (
-              <Chip active={withSelection} icon={TextSelect} onClick={() => setWithSelection(v => !v)}>
-                <span className="truncate" title={quote?.text.slice(0, 300)}>
-                  {'path' in selection
-                    ? `${selection.path} L${selection.fromLine}${selection.toLine !== selection.fromLine ? `–${selection.toLine}` : ''}`
-                    : `PDF · ${selection.fromPage}${selection.toPage !== selection.fromPage ? `–${selection.toPage}` : ''}`}
-                </span>
-              </Chip>
-            )}
-          </div>
-        )}
-        <div className="relative rounded-lg border border-border bg-background transition-shadow focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/20">
-          {box.handle}
-          {matches.length > 0 && (
-            <div role="listbox" aria-label={t('Commands')} className="absolute inset-x-0 bottom-full z-10 mb-1.5 max-h-72 overflow-y-auto rounded-lg border bg-popover p-1 text-popover-foreground shadow-md">
-              {matches.map((c, i) => (
-                <button
-                  key={c.name}
-                  type="button"
-                  role="option"
-                  aria-selected={i === command}
-                  onMouseDown={e => e.preventDefault()}
-                  onMouseEnter={() => setCommand(i)}
-                  onClick={c.run}
-                  className={cn('flex w-full items-baseline gap-2 rounded-md px-2 py-1.5 text-left text-sm', i === command && 'bg-accent text-accent-foreground')}
-                >
-                  <span className="shrink-0 font-mono">/{c.name}</span>
-                  <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{c.label}</span>
-                  {c.source === 'builtin' && <span className="shrink-0 text-xs text-muted-foreground">{t('Built-in')}</span>}
-                </button>
-              ))}
+          {running && (
+            <div className="flex items-center gap-2 text-sm text-muted-foreground">
+              <Loader2 className="size-3.5 animate-spin" /> {t('Working…')}
             </div>
           )}
-          <textarea
-            value={text}
-            onChange={e => setText(e.target.value)}
-            onKeyDown={e => {
-              if (matches.length > 0 && !e.nativeEvent.isComposing) {
-                if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-                  e.preventDefault()
-                  setCommand(i => (i + (e.key === 'ArrowDown' ? 1 : matches.length - 1)) % matches.length)
-                  return
-                }
-                if (e.key === 'Enter' || e.key === 'Tab') {
-                  e.preventDefault()
-                  matches[command]?.run()
-                  return
-                }
-                if (e.key === 'Escape') {
-                  e.preventDefault()
-                  setText('')
-                  return
-                }
-              }
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault()
-                submit()
-              }
-            }}
-            rows={2}
-            ref={box.ref}
-            style={box.style}
-            placeholder={t('Ask about LaTeX, your project, or your writing…')}
-            className="block min-h-0 w-full bg-transparent px-2.5 pt-2 text-sm outline-none"
-          />
-          <div className="flex items-center gap-1 px-1.5 pb-1.5">
-            <ModelPicker status={status} onChoose={props.onChoose} permission={permissionChoice} />
-            <span className="flex-1" />
-            {running ? (
-              <Button variant="secondary" size="icon-sm" onClick={() => void session.abort()} aria-label={t('Stop')}>
-                <Square className="fill-current" />
-              </Button>
-            ) : (
-              <Button size="icon-sm" onClick={() => submit()} disabled={!text.trim() || busy || limited} aria-label={t('Send')}>
-                <ArrowUp />
-              </Button>
-            )}
-          </div>
         </div>
-        <SessionStatus status={status} state={state} allowance={allowance} permission={permissionChoice?.value} />
+
+        {error && <div className="border-t border-destructive/20 bg-destructive/10 px-3 py-1.5 text-sm break-words text-destructive">{error}</div>}
+
+        {state?.lastApplied && !changed && (
+          <div className="flex items-center gap-2 border-t border-border bg-accent px-3 py-1.5 text-sm text-emerald-800 dark:text-emerald-300">
+            <Check className="size-3.5" />
+            <span className="flex-1 wrap-anywhere">{t('Applied to {files}', { files: state.lastApplied.files.join(', ') })}</span>
+            <Button variant="ghost" size="xs" disabled={busy || running} onClick={async () => props.onUndone(await session.undo())}>
+              <Undo2 /> {t('Undo')}
+            </Button>
+          </div>
+        )}
+
+        {changes && changed > 0 && (
+          <DraftCard state={state!} running={running} busy={busy} onReview={() => review('all')} onDiscard={() => void session.discard()} />
+        )}
+
+        <div className="mx-auto w-full max-w-md shrink-0 p-3">
+          {(context.errors > 0 || selection) && (
+            <div className="mb-1.5 flex flex-wrap gap-1.5">
+              {context.errors > 0 && (
+                <Chip active={withErrors} icon={CircleAlert} onClick={() => setWithErrors(v => !v)}>
+                  {plural(context.errors, '{n} compile error', '{n} compile errors')}
+                </Chip>
+              )}
+              {selection && (
+                <Chip active={withSelection} icon={TextSelect} onClick={() => setWithSelection(v => !v)}>
+                  <span className="truncate" title={quote?.text.slice(0, 300)}>
+                    {'path' in selection
+                      ? `${selection.path} L${selection.fromLine}${selection.toLine !== selection.fromLine ? `–${selection.toLine}` : ''}`
+                      : `PDF · ${selection.fromPage}${selection.toPage !== selection.fromPage ? `–${selection.toPage}` : ''}`}
+                  </span>
+                </Chip>
+              )}
+            </div>
+          )}
+          <div className="relative rounded-2xl border border-foreground/20 bg-card shadow-sm transition-shadow focus-within:border-primary/70 focus-within:ring-3 focus-within:ring-primary/10">
+            {box.handle}
+            {matches.length > 0 && (
+              <div role="listbox" aria-label={t('Commands')} className="absolute inset-x-0 bottom-full z-10 mb-1.5 max-h-72 overflow-y-auto rounded-lg border bg-popover p-1 text-popover-foreground shadow-md">
+                {matches.map((c, i) => (
+                  <button
+                    key={c.name}
+                    type="button"
+                    role="option"
+                    aria-selected={i === command}
+                    onMouseDown={e => e.preventDefault()}
+                    onMouseEnter={() => setCommand(i)}
+                    onClick={c.run}
+                    className={cn('flex w-full items-baseline gap-2 rounded-md px-2 py-1.5 text-left text-sm', i === command && 'bg-accent text-accent-foreground')}
+                  >
+                    <span className="shrink-0 font-mono">/{c.name}</span>
+                    <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{c.label}</span>
+                    {c.source === 'builtin' && <span className="shrink-0 text-xs text-muted-foreground">{t('Built-in')}</span>}
+                  </button>
+                ))}
+              </div>
+            )}
+            <textarea
+              value={text}
+              onChange={e => setText(e.target.value)}
+              onKeyDown={e => {
+                if (matches.length > 0 && !e.nativeEvent.isComposing) {
+                  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                    e.preventDefault()
+                    setCommand(i => (i + (e.key === 'ArrowDown' ? 1 : matches.length - 1)) % matches.length)
+                    return
+                  }
+                  if (e.key === 'Enter' || e.key === 'Tab') {
+                    e.preventDefault()
+                    matches[command]?.run()
+                    return
+                  }
+                  if (e.key === 'Escape') {
+                    e.preventDefault()
+                    setText('')
+                    return
+                  }
+                }
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault()
+                  submit()
+                }
+              }}
+              rows={2}
+              ref={box.ref}
+              style={box.style}
+              aria-label={t('Agent')}
+              placeholder={t('Describe a task, debug an error or ask a question…')}
+              className="block min-h-16 w-full bg-transparent p-3 text-sm leading-relaxed outline-none placeholder:text-muted-foreground/85"
+            />
+            <div className="flex items-center gap-2 px-2 pb-2">
+              <ModelPicker status={status} onChoose={props.onChoose} permission={permissionChoice} />
+              <span className="flex-1" />
+              {running ? (
+                <Button variant="secondary" size="icon-sm" onClick={() => void session.abort()} aria-label={t('Stop')}>
+                  <Square className="fill-current" />
+                </Button>
+              ) : (
+                <Button size="icon" className="rounded-full" onClick={() => submit()} disabled={!text.trim() || busy || limited} aria-label={t('Send')}>
+                  <ArrowUp />
+                </Button>
+              )}
+            </div>
+          </div>
+          <SessionStatus className="pt-2" status={status} state={state} allowance={allowance} permission={permissionChoice?.value} />
+        </div>
       </div>
     </div>
   )
@@ -410,7 +416,7 @@ export function SessionStatus({
       {thinking && (
         <span className="flex items-center gap-1">
           <Brain className="size-3" />
-          {t('Thinking: {level}', { level: t(THINKING_LABEL[status.thinkingLevel]) })}
+          {t('Thinking: {level}', { level: thinkingLabel(status.thinkingLevel, model?.thinkingLevels) })}
         </span>
       )}
       {permission && PermissionIcon && (
@@ -421,7 +427,7 @@ export function SessionStatus({
       )}
       <span className="flex-1" />
       {allowance && <AllowanceMeter allowance={allowance} />}
-      <ContextMeter used={used} window={window} />
+      {(window || !!used) && <ContextMeter used={used} window={window} />}
     </div>
   )
 }
@@ -453,72 +459,21 @@ function AllowanceMeter({ allowance: a }: { allowance: AiAllowance }) {
   )
 }
 
-type Suggestion = { text: string; icon: typeof Sparkles }
-
-function EmptyState({
-  errors,
-  hasSelection,
-  canEdit,
-  onPick,
-}: {
-  errors: number
-  hasSelection: boolean
-  canEdit: boolean
-  onPick: (prompt: string) => void
-}) {
-  const contextual: Suggestion[] = [
-    ...(errors > 0
-      ? [
-          ...(canEdit ? [{ text: t('Fix the compile errors.'), icon: Wrench }] : []),
-          { text: t('Explain what these errors mean.'), icon: CircleHelp },
-        ]
-      : []),
-    ...(hasSelection
-      ? [
-          { text: t('Explain the selected LaTeX.'), icon: CircleHelp },
-          { text: t('How could the wording of the selection be clearer?'), icon: PenLine },
-          { text: t('Translate the selection into English.'), icon: Languages },
-        ]
-      : []),
+/** Suggestions populate the composer for editing before sending. */
+function Suggestions({ onPick }: { onPick: (prompt: string) => void }) {
+  const actions = [
+    { title: t('Explore this project'), prompt: t('Give me an overview of this project: files, packages and structure.'), icon: FolderTree },
+    { title: t('Check cross-references'), prompt: t('Are there labels that are never referenced, or references to missing labels?'), icon: Search },
   ]
-  const general: Suggestion[] = [
-    { text: t('Give me an overview of this project: files, packages and structure.'), icon: FolderTree },
-    { text: t('How do I make a figure or table span both columns?'), icon: BookOpen },
-    { text: t('Are there labels that are never referenced, or references to missing labels?'), icon: Search },
-    { text: t('What options does the document class support?'), icon: BookOpen },
-  ]
-  const pick = (list: Suggestion[], offset: number) =>
-    list.map((s, i) => (
-      <motion.button
-        key={s.text}
-        initial={{ opacity: 0, y: 6 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: (offset + i) * 0.04 }}
-        onClick={() => onPick(s.text)}
-        className="group flex w-full items-center gap-2.5 rounded-lg border bg-card px-3 py-2 text-left text-sm text-foreground/85 shadow-xs transition-colors hover:border-primary/40 hover:bg-accent"
-      >
-        <s.icon className="size-3.5 shrink-0 text-primary/80" />
-        <span className="flex-1">{s.text}</span>
-      </motion.button>
-    ))
   return (
-    <div className="space-y-4 pt-4">
-      <div className="text-center">
-        <span className="mx-auto mb-2 flex size-10 items-center justify-center rounded-xl bg-muted text-muted-foreground">
-          <Sparkles className="size-5" />
-        </span>
-        <p className="font-semibold">{t('Ask anything')}</p>
-      </div>
-      {contextual.length > 0 && (
-        <div className="space-y-1.5">
-          <p className="px-1 text-[13px] font-medium text-muted-foreground">{t('For what you’re looking at')}</p>
-          {pick(contextual, 0)}
-        </div>
-      )}
-      <div className="space-y-1.5">
-        <p className="px-1 text-[13px] font-medium text-muted-foreground">{t('Try asking')}</p>
-        {pick(general, contextual.length)}
-      </div>
+    <div className="mx-auto grid w-fit max-w-full gap-1">
+      {actions.map(action => (
+        <button key={action.title} type="button" onClick={() => onPick(action.prompt)}
+          className="flex items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-muted-foreground hover:bg-muted hover:text-foreground">
+          <action.icon className="size-4 shrink-0" />
+          {action.title}
+        </button>
+      ))}
     </div>
   )
 }
@@ -559,7 +514,7 @@ function DraftCard(props: { state: AiSessionState; running: boolean; busy: boole
               </span>
             )}
           </div>
-          <div className="truncate text-accent-foreground">{files.map(f => f.path).join(', ')}</div>
+          <div className="wrap-anywhere text-accent-foreground">{files.map(f => f.path).join(', ')}</div>
         </div>
         <div className="flex shrink-0 gap-1.5">
           <Button variant="ghost" size="sm" onClick={props.onDiscard} disabled={props.running || props.busy}>
@@ -600,9 +555,9 @@ function TurnCard({ item, onOpenFile, onReview }: { item: Extract<AiItem, { kind
         {item.files.map(f => (
           <li key={`${f.kind}:${f.path}`} className="flex items-center gap-2 px-3 py-1.5">
             {f.kind === 'deleted' ? (
-              <span className="min-w-0 flex-1 truncate font-mono text-[13px] text-muted-foreground line-through">{f.path}</span>
+              <span className="min-w-0 flex-1 wrap-anywhere font-mono text-[13px] text-muted-foreground line-through">{f.path}</span>
             ) : (
-              <button type="button" className="min-w-0 flex-1 truncate text-left font-mono text-[13px] hover:underline" onClick={() => onOpenFile(f.to ?? f.path)}>
+              <button type="button" className="min-w-0 flex-1 wrap-anywhere text-left font-mono text-[13px] hover:underline" onClick={() => onOpenFile(f.to ?? f.path)}>
                 {f.kind === 'moved' ? `${f.path} → ${f.to}` : f.path}
               </button>
             )}
@@ -845,6 +800,10 @@ export function ToolGroup({ items, onOpenFile }: { items: ToolItem[]; onOpenFile
   )
 }
 
+function thinkingLabel(level: ThinkingLevel, levels?: ThinkingLevel[]) {
+  return level === 'medium' && levels?.length === 2 && levels.includes('off') ? t('On') : t(THINKING_LABEL[level])
+}
+
 const THINKING_LABEL: Record<ThinkingLevel, string> = {
   off: tk('Off'),
   minimal: tk('Minimal'),
@@ -959,7 +918,7 @@ export function ModelPicker({ status, onChoose, permission }: { status: AiStatus
                       value={`${m.provider} ${m.id} ${m.name}`}
                       onSelect={() => {
                         // Keep the thinking level; it is clamped to what the new model supports.
-                        onChoose({ model: keep(m), thinkingLevel: status.thinkingLevel === 'off' ? 'medium' : status.thinkingLevel, auto: false })
+                        onChoose({ model: keep(m), thinkingLevel: m.defaultThinking ?? (status.thinkingLevel === 'off' ? 'medium' : status.thinkingLevel), auto: false })
                       }}
                     >
                       <span className="min-w-0 flex-1 truncate">{m.name}</span>
@@ -990,7 +949,7 @@ export function ModelPicker({ status, onChoose, permission }: { status: AiStatus
                     status.thinkingLevel === level ? 'border-primary bg-primary text-primary-foreground' : 'hover:bg-muted',
                   )}
                 >
-                  {t(THINKING_LABEL[level])}
+                  {thinkingLabel(level, levels)}
                 </button>
               ))}
             </div>

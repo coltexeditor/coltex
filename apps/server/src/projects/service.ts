@@ -20,6 +20,7 @@ function toMeta(row: ProjectRow): ProjectMeta {
     id: row.id,
     name: row.name,
     rootFile: row.rootFile,
+    autoRoot: row.autoRoot,
     engine: row.engine,
     spellCheckLanguage: row.spellCheckLanguage as ProjectMeta['spellCheckLanguage'],
     ownerId: row.ownerId,
@@ -135,7 +136,7 @@ export class ProjectService {
     return { project: toMeta(row.project), role: row.role }
   }
 
-  async update(projectId: string, patch: Partial<Pick<ProjectMeta, 'name' | 'rootFile' | 'engine' | 'spellCheckLanguage'>>): Promise<ProjectMeta> {
+  async update(projectId: string, patch: Partial<Pick<ProjectMeta, 'name' | 'rootFile' | 'autoRoot' | 'engine' | 'spellCheckLanguage'>>): Promise<ProjectMeta> {
     const [row] = await this.db.update(projects).set(patch).where(eq(projects.id, projectId)).returning()
     if (!row) throw new NotFoundError('Project not found')
     return toMeta(row)

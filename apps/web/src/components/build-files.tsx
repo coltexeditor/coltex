@@ -87,7 +87,7 @@ function formatProgress(offset: number, size?: number) {
   return loaded === total ? `${Math.floor(100 * offset / size)}% · ${total}` : `${loaded} / ${total}`
 }
 
-function Preview({ name, url, line }: { name: string; url: string; line?: number }) {
+export function Preview({ name, url, line }: { name: string; url: string; line?: number }) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
   const reader = useRef<BuildText | null>(null)

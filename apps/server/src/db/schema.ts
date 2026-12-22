@@ -153,6 +153,7 @@ export const projects = pgTable(
       .notNull()
       .references(() => user.id, { onDelete: 'cascade' }),
     rootFile: text('root_file').notNull().default('main.tex'),
+    autoRoot: boolean('auto_root').notNull().default(true),
     engine: text('engine', { enum: ['auto', 'pdflatex', 'xelatex', 'lualatex'] }).notNull().default('auto'),
     /** A SPELL_CHECK_LANGUAGES code, or '' for no spell checking. */
     spellCheckLanguage: text('spell_check_language').notNull().default('en_US'),

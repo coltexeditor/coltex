@@ -147,7 +147,7 @@ export function EditorContextMenu({ editor, children, canType, canComment, onAsk
         )}
         {hasSelection && onAskAi && (
           <ContextMenuItem onSelect={onAskAi}>
-            <Sparkles /> {t('AI agent')}
+            <Sparkles /> {t('Agent')}
           </ContextMenuItem>
         )}
         {canComment && (

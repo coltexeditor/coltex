@@ -67,7 +67,7 @@ export function FileTabs({ tabs, active, files, visible, onOpen, onClose, onMove
     action()
   }
   return (
-    <div className="flex h-8 shrink-0 items-stretch border-b bg-sidebar text-xs">
+    <div className="flex h-panel-tabs shrink-0 items-stretch border-b bg-sidebar text-xs">
       <div className="flex min-w-0 flex-1 overflow-x-auto [scrollbar-width:none]" onWheel={e => {
         if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) e.currentTarget.scrollLeft += e.deltaY
       }}>
@@ -85,7 +85,7 @@ export function FileTabs({ tabs, active, files, visible, onOpen, onClose, onMove
             onMove(e.dataTransfer.getData(tabType), path)
             setDrop(undefined)
           }} onAuxClick={e => { if (e.button === 1) onClose(path) }}
-            className={cn('group flex max-w-52 shrink-0 items-center gap-1 border-r border-border/60 px-2 text-muted-foreground hover:bg-accent',
+            className={cn('group flex max-w-[min(22rem,100%)] shrink-0 items-center gap-1 border-r border-border/60 px-2 text-muted-foreground hover:bg-accent',
               path === active && 'bg-card font-semibold text-accent-foreground shadow-[inset_0_-2px_var(--primary)]', drop === path && 'bg-accent ring-1 ring-inset ring-primary')}>
             <button type="button" ref={path === active ? selected : undefined} className="h-full truncate px-1" title={path} aria-pressed={path === active}
               onClick={() => onOpen(path, !docId)}>{duplicates.has(basename(path)) ? path : basename(path)}</button>

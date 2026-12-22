@@ -1,0 +1,1 @@
+ALTER TABLE "projects" ADD COLUMN "auto_root" boolean DEFAULT true NOT NULL;

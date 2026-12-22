@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { Crosshair, Download, PanelRightClose, Play, ScrollText } from 'lucide-react'
+import { Crosshair, Download, PanelRightClose, Play } from 'lucide-react'
 import { OUTPUT, type CompileResult } from '@coltex/shared'
 import { api } from '../lib/api.ts'
 import { t } from '../lib/i18n.ts'
 import { PING_MS, listenForPdfMessages, sendPdfMessage, type EditorMessage, type PdfWindowMessage } from '../lib/pdf-window.ts'
 import { LogPanel, type BuildPanel } from './LogPanel.tsx'
 import { PdfViewer, type PdfViewerHandle } from './PdfViewer.tsx'
-import { Badge } from './ui/badge.tsx'
 import { Button } from './ui/button.tsx'
 import { Spinner } from './ui/spinner.tsx'
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip.tsx'
@@ -22,7 +21,6 @@ export function PdfWindowPage({ projectId }: { projectId: string }) {
   const [state, setState] = useState<State>()
   const [connected, setConnected] = useState(false)
   const [buildPanel, setBuildPanel] = useState<BuildPanel>(null)
-  const showLogs = buildPanel === 'logs'
   const pdf = useRef<PdfViewerHandle>(null)
   const send = (message: PdfWindowMessage) => sendPdfMessage(window.opener, projectId, message)
 
@@ -73,7 +71,6 @@ export function PdfWindowPage({ projectId }: { projectId: string }) {
 
   const result: CompileResult | undefined = state?.result
   const pdfUrl = state?.pdfBuild ? api.buildUrl(projectId, state.pdfBuild.buildId, OUTPUT.pdf) : undefined
-  const errorCount = result?.diagnostics.filter(d => d.level === 'error').length ?? 0
   const compiling = !!state?.compiling
   const canAsk = connected && state?.ai
 
@@ -90,27 +87,12 @@ export function PdfWindowPage({ projectId }: { projectId: string }) {
 
   return (
     <section className="@container/preview flex h-full min-w-0 flex-col bg-muted/40">
-      <div className="flex h-11 shrink-0 items-center gap-1 border-b bg-card px-2">
+      <div className="flex h-panel-bar shrink-0 items-center gap-1 border-b bg-card px-2">
         <Button size="sm" aria-label={t('Recompile')} onClick={() => send({ type: 'compile' })} disabled={compiling || !connected}>
           {compiling ? <Spinner /> : <Play className="fill-current" />}
           <span className="hidden @[25rem]/preview:inline">{compiling ? t('Compiling…') : t('Recompile')}</span>
         </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          disabled={!result}
-          onClick={() => setBuildPanel(showLogs ? null : 'logs')}
-          aria-label={t('Logs')}
-          aria-pressed={showLogs && !!result}
-          className={showLogs && result ? 'bg-accent text-accent-foreground hover:bg-accent' : ''}
-        >
-          <ScrollText /> <span className="hidden @[30rem]/preview:inline">{t('Logs')}</span>
-          {errorCount > 0 && (
-            <Badge variant={errorCount ? 'destructive' : 'secondary'} className="h-4 min-w-4 px-1 text-[11px] tabular-nums">
-              {errorCount}
-            </Badge>
-          )}
-        </Button>
+        {state?.target && <span title={state.target} className="max-w-36 truncate px-1 text-sm">{state.target}</span>}
         <Tooltip>
           <TooltipTrigger asChild>
             <Button variant="ghost" size="icon-sm" onClick={() => send({ type: 'sync-to-pdf' })} disabled={!pdfUrl || !connected} aria-label={t('Go to PDF')}>
@@ -151,7 +133,7 @@ export function PdfWindowPage({ projectId }: { projectId: string }) {
             window.opener?.focus()
           } : undefined} />
       </div>
-      {result && <LogPanel diagnosticSources={state?.diagnosticSources} panel={buildPanel} onChange={setBuildPanel} result={result} projectId={projectId}
+      {result && <LogPanel compiling={compiling} stale={!!state?.stale} diagnosticSources={state?.diagnosticSources} panel={buildPanel} onChange={setBuildPanel} result={result} projectId={projectId}
         onJump={(file, line) => { if (connected) send({ type: 'open', file, line }) }} canFix={state?.canFix}
         onAskAi={canAsk ? d => {
           send({ type: 'ask-log', buildId: result.buildId, index: d && result.diagnostics.indexOf(d) })

@@ -208,7 +208,7 @@ export function EditorToolbar({
   )
 
   return (
-    <div ref={ref} className="@container/tools flex h-11 shrink-0 items-center gap-0.5 overflow-hidden border-b bg-card px-2 [&_svg]:size-[18px]" role="toolbar" aria-label={t('Editor toolbar')}>
+    <div ref={ref} className="@container/tools flex h-panel-bar shrink-0 items-center gap-0.5 overflow-hidden border-b bg-card px-2 [&_svg]:size-[18px]" role="toolbar" aria-label={t('Editor toolbar')}>
       <div ref={fixedRef} className="flex shrink-0 items-center gap-0.5">
         {latex && <ModeSwitch visual={visual} onChange={onVisualChange} />}
       </div>
@@ -448,8 +448,8 @@ function ModeSwitch({ visual, onChange }: { visual: boolean; onChange: (visual: 
             visual === v && 'bg-background text-foreground shadow-sm',
           )}
         >
-          <span className="@max-[19rem]/tools:sr-only">{v ? t('Visual') : t('Code')}</span>
-          {v ? <TextCursorInput className="@[19rem]/tools:hidden" /> : <Code2 className="@[19rem]/tools:hidden" />}
+          <span className="@max-[24rem]/tools:sr-only">{v ? t('Visual') : t('Code')}</span>
+          {v ? <TextCursorInput className="@[24rem]/tools:hidden" /> : <Code2 className="@[24rem]/tools:hidden" />}
         </button>
       ))}
     </div>

@@ -71,7 +71,7 @@ export const projectRoutes: FastifyPluginAsyncZod<Deps> = async (app, { projects
         folders: tree.folders,
         rootFile: project.rootFile,
       })
-      const result = await projects.update(copy.id, { spellCheckLanguage: project.spellCheckLanguage })
+      const result = await projects.update(copy.id, { autoRoot: project.autoRoot, spellCheckLanguage: project.spellCheckLanguage })
       await history.record(copy.id, 'copy', [user.id])
       return reply.code(201).send(result)
     },
@@ -79,7 +79,9 @@ export const projectRoutes: FastifyPluginAsyncZod<Deps> = async (app, { projects
 
   app.patch('/projects/:id', { schema: { params: IdParams, body: UpdateProjectBody, response: { 200: ProjectMeta } } }, async req => {
     await projects.requireAccess(req.params.id, requireUser(req).id, 'editor')
-    const project = await projects.update(req.params.id, req.body)
+    // Older clients set a fixed main document by sending just the path.
+    const patch = req.body.rootFile && req.body.autoRoot === undefined ? { ...req.body, autoRoot: false } : req.body
+    const project = await projects.update(req.params.id, patch)
     // Open editors refetch the project, so everyone gets the new main file, engine or spell-check language.
     await collab.treeChanged(project.id)
     return project

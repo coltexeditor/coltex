@@ -1,8 +1,8 @@
 import { useMemo, useRef, useState } from 'react'
-import { ChevronDown, ChevronUp, CircleCheck, CircleX, ExternalLink, FileWarning, Info, Lightbulb, Maximize2, Minimize2, Sparkles, TriangleAlert, X } from 'lucide-react'
+import { ChevronDown, ChevronUp, CircleCheck, CircleX, Clock3, FileOutput, ScrollText, FileWarning, Info, Lightbulb, Sparkles, TriangleAlert } from 'lucide-react'
 import { OUTPUT, TEXT_OUTPUT, type CompileResult, type Diagnostic } from '@coltex/shared'
 import { api } from '../lib/api.ts'
-import { BuildFiles } from './build-files.tsx'
+import { BuildFiles, Preview } from './build-files.tsx'
 import { t, tk, translateServerMessage } from '../lib/i18n.ts'
 import { Button } from './ui/button.tsx'
 import { Input } from './ui/input.tsx'
@@ -28,49 +28,84 @@ type Props = {
 }
 
 type OutputLocation = { buildId: string; name: string; line: number }
-export type BuildPanel = 'logs' | 'files' | OutputLocation | null
+export type BuildPanel = 'raw' | 'logs' | 'files' | OutputLocation | null
 const textNames = new Set<string>(Object.values(TEXT_OUTPUT))
 
-export function LogPanel({ panel, onChange, ...props }: Props & { panel: BuildPanel; onChange: (panel: BuildPanel) => void }) {
+type BuildState = { compiling: boolean; stale: boolean }
+
+function diagnosticCounts(diagnostics: Diagnostic[]) {
+  const counts = { error: 0, warning: 0, typesetting: 0 }
+  for (const d of diagnostics) counts[d.level]++
+  return counts
+}
+
+/** A build may fail without a parsed error, or succeed with warnings. */
+function CompileStatus({ result, stale, compiling, expanded, onClick }: BuildState & {
+  result: CompileResult; expanded: boolean; onClick: () => void
+}) {
+  const counts = useMemo(() => diagnosticCounts(result.diagnostics), [result.diagnostics])
+  const ok = result.status === 'success'
+  const failed = !ok && !compiling
+  const status = failed ? result.status === 'timeout' ? t('Timed out') : t('Build failed')
+    : stale ? t('Preview out of date') : compiling ? t('Compiling…') : t('Compiled')
+  const time = t('{seconds} s', { seconds: (result.durationMs / 1000).toFixed(1) })
+  const detail = failed && stale ? t('Preview out of date') : stale || compiling ? '' : time
+  const summary = `${t('Errors')} ${counts.error} · ${t('Warnings')} ${counts.warning}`
+  const Icon = failed ? FileWarning : stale || compiling ? Clock3 : CircleCheck
+  return (
+    <button type="button" onClick={onClick} aria-label={status} aria-expanded={expanded}
+      title={[status, detail, summary].filter(Boolean).join(' · ')} aria-description={summary}
+      className="ml-auto flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-xs tabular-nums hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-accent">
+      <Icon className={`size-4 shrink-0 ${failed ? 'text-destructive' : stale || compiling ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}`} />
+      <span aria-live="polite" className="truncate font-medium">
+        {status}
+        {detail && <span className="hidden font-normal text-muted-foreground @[32rem]/footer:inline"> · {detail}</span>}
+      </span>
+      {(['error', 'warning'] as const).map(level => {
+        const L = LEVEL[level]
+        return <span key={level} className="flex shrink-0 items-center gap-1 text-muted-foreground" title={t(L.label)}>
+          <L.icon className={`size-3.5 ${counts[level] ? L.iconColor : ''}`} />{counts[level]}
+        </span>
+      })}
+      {expanded ? <ChevronDown className="size-3.5 shrink-0" /> : <ChevronUp className="size-3.5 shrink-0" />}
+    </button>
+  )
+}
+
+export function LogPanel({ panel, onChange, stale, compiling, ...props }: Props & BuildState & {
+  panel: BuildPanel; onChange: (panel: BuildPanel) => void
+}) {
   const { result, projectId } = props
-  const [expanded, setExpanded] = useState(false)
+  const hasLog = result.outputFiles.includes(OUTPUT.log)
+  const raw = panel === 'raw' && hasLog
   const hasFiles = Object.values(TEXT_OUTPUT).some(name => result.outputFiles.includes(name))
   const target = panel && typeof panel === 'object' && panel.buildId === result.buildId ? panel : undefined
-  const files = !!panel && panel !== 'logs' && hasFiles
-  const ok = result.status === 'success'
-  const status = ok ? t('Compiled') : result.status === 'timeout' ? t('Timed out') : t('Build failed')
+  const files = !!panel && panel !== 'logs' && panel !== 'raw' && hasFiles
+  const logs = !!panel && !files && !raw
   return (
     <>
       {panel && (
-        <section aria-label={files ? t('Build files') : t('Logs')} className={`flex min-h-0 shrink-0 flex-col border-t bg-card ${expanded ? 'h-[78%]' : 'h-[43%]'}`}
+        <section aria-label={raw ? t('Raw log') : files ? t('Build files') : t('Logs')} className="flex h-[49%] min-h-0 shrink-0 flex-col border-t bg-card"
           onKeyDown={e => { if (e.key === 'Escape' && !e.nativeEvent.isComposing) onChange(null) }}>
-          {files ? <BuildFiles projectId={projectId} result={result} target={target} />
+          {raw ? <Preview key={result.buildId} name={OUTPUT.log} url={api.buildUrl(projectId, result.buildId, OUTPUT.log)} />
+            : files ? <BuildFiles projectId={projectId} result={result} target={target} />
             : <Diagnostics {...props} onOutput={onChange} />}
         </section>
       )}
-      <div className="@container/footer flex h-9 shrink-0 items-center gap-1 border-t bg-card px-1 text-xs">
-        <button className="flex min-w-0 items-center gap-1.5 rounded px-1.5 py-1 hover:bg-accent" title={status} aria-label={status}
-          onClick={() => onChange(panel === 'logs' ? null : 'logs')}>
-          {ok ? <CircleCheck className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" /> : <FileWarning className="size-4 shrink-0 text-destructive" />}
-          <span className="truncate">{status}</span>
-        </button>
-        <span className="hidden shrink-0 text-muted-foreground @[31rem]/footer:block">{t('{seconds} s', { seconds: (result.durationMs / 1000).toFixed(1) })}</span>
-        <div className="flex-1" />
-        {hasFiles && <Button variant={files ? 'secondary' : 'ghost'} size="sm" aria-pressed={files} className="h-7 min-w-0 px-2 text-xs"
-          onClick={() => onChange(files ? null : 'files')}><span className="truncate">{t('Build files')}</span></Button>}
-        {result.outputFiles.includes(OUTPUT.log) && (
-          <Button variant="ghost" size="sm" className="h-7 px-1.5 text-xs" asChild>
-            <a href={api.buildUrl(projectId, result.buildId, OUTPUT.log)} aria-label={t('Raw log')} title={t('Raw log')} target="_blank" rel="noreferrer">
-              <span className="hidden @[29rem]/footer:inline">{t('Raw log')}</span><ExternalLink />
-            </a>
+      <div className="@container/footer flex h-9 shrink-0 items-center gap-0.5 border-t bg-card px-1">
+        {hasFiles && (
+          <Button variant={files ? 'secondary' : 'ghost'} size="sm" aria-expanded={files} className="px-1.5 text-xs"
+            aria-label={t('Build files')} title={t('Build files')} onClick={() => onChange(files ? null : 'files')}>
+            <FileOutput /><span className="hidden max-w-28 truncate @[27rem]/footer:inline">{t('Build files')}</span>
           </Button>
         )}
-        {panel && <>
-          <Button size="icon-sm" variant="ghost" aria-label={expanded ? t('Collapse') : t('Expand')} onClick={() => setExpanded(v => !v)}>
-            {expanded ? <Minimize2 /> : <Maximize2 />}
+        {hasLog && (
+          <Button variant={raw ? 'secondary' : 'ghost'} size="sm" aria-expanded={raw} className="px-1.5 text-xs"
+            aria-label={t('Raw log')} title={t('Raw log')} onClick={() => onChange(raw ? null : 'raw')}>
+            <ScrollText /><span className="hidden max-w-24 truncate @[27rem]/footer:inline">{t('Raw log')}</span>
           </Button>
-          <Button size="icon-sm" variant="ghost" aria-label={t('Close')} onClick={() => onChange(null)}><X /></Button>
-        </>}
+        )}
+        <CompileStatus result={result} compiling={compiling} stale={stale} expanded={logs} onClick={() => onChange(logs ? null : 'logs')} />
       </div>
     </>
   )
@@ -87,9 +122,7 @@ function Diagnostics({ result, diagnosticSources, onJump, onOutput, onAskAi, can
   const list = useRef<HTMLDivElement>(null)
   const { items, counts } = useMemo(() => {
     const items = [...result.diagnostics].sort((a, b) => order[a.level] - order[b.level])
-    const counts = { error: 0, warning: 0, typesetting: 0 }
-    for (const d of items) counts[d.level]++
-    return { items, counts }
+    return { items, counts: diagnosticCounts(items) }
   }, [result.diagnostics])
   // A successful recompile can clear the selected severity but leave other findings.
   const level = filter !== 'all' && counts[filter] ? filter : 'all'

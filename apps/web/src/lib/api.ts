@@ -235,7 +235,7 @@ export const api = {
       `/api/projects/${id}`,
     ),
 
-  updateProject: (id: string, patch: Partial<Pick<ProjectMeta, 'name' | 'rootFile' | 'engine' | 'spellCheckLanguage'>>) =>
+  updateProject: (id: string, patch: Partial<Pick<ProjectMeta, 'name' | 'rootFile' | 'autoRoot' | 'engine' | 'spellCheckLanguage'>>) =>
     request<ProjectMeta>(`/api/projects/${id}`, json('PATCH', patch)),
 
   listMembers: (id: string) => request<ProjectMember[]>(`/api/projects/${id}/members`),

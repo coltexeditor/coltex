@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { eachLimit, METADATA_BATCH_BYTES, METADATA_BATCH_FILES, METADATA_SOURCE, type FileEntry } from '@coltex/shared'
 import { METADATA_OUTDATED_EVENT, MetadataCache, buildProjectMetadata, loadPackageCommands, type Metadata, type PackageCommands } from '@coltex/latex-language'
+import { CompileTargets } from './compile-target.ts'
 import { api } from './api.ts'
 
 const REBUILD_DELAY_MS = 300
@@ -27,6 +28,10 @@ function groupSources(files: Source[]) {
  * \label, \usepackage, … (signalled by the editor's metadata extension).
  */
 export function useProjectMetadata(projectId: string, files: FileEntry[]) {
+  const [targets] = useState(() => new CompileTargets())
+  const [targetRevision, setTargetRevision] = useState(0)
+  const [indexed, setIndexed] = useState<FileEntry[]>()
+  const targetTimer = useRef<number>(undefined)
   const contents = useRef(new Map<string, string>())
   const [metadata, setMetadata] = useState<Metadata>()
   const [cache] = useState(() => new MetadataCache())
@@ -62,6 +67,7 @@ export function useProjectMetadata(projectId: string, files: FileEntry[]) {
     for (const path of contents.current.keys()) {
       if (!wanted.has(path)) {
         contents.current.delete(path)
+        targets.remove(path)
         signatures.current.delete(path)
       }
     }
@@ -86,15 +92,24 @@ export function useProjectMetadata(projectId: string, files: FileEntry[]) {
         try {
           const text = received.get(path) ?? await api.readText(projectId, path, signal)
           if (signal.aborted) return
-          if (contents.current.get(path) === before) contents.current.set(path, text)
+          if (contents.current.get(path) === before) {
+            contents.current.set(path, text)
+            targets.update(path, text)
+          }
           signatures.current.set(path, sig)
         } catch {
           // Unreadable files are retried on the next tree update.
         }
       }
-    }).then(() => { if (!signal.aborted) rebuild() })
+    }).then(() => {
+      if (!signal.aborted) {
+        rebuild()
+        setIndexed(files)
+        setTargetRevision(n => n + 1)
+      }
+    })
     return () => controller.abort()
-  }, [projectId, files, rebuild])
+  }, [projectId, files, rebuild, targets])
 
   useEffect(() => {
     let cancelled = false
@@ -117,6 +132,7 @@ export function useProjectMetadata(projectId: string, files: FileEntry[]) {
     window.addEventListener(METADATA_OUTDATED_EVENT, rebuild)
     return () => {
       window.clearTimeout(timer.current)
+      window.clearTimeout(targetTimer.current)
       window.removeEventListener(METADATA_OUTDATED_EVENT, rebuild)
     }
   }, [rebuild])
@@ -125,9 +141,14 @@ export function useProjectMetadata(projectId: string, files: FileEntry[]) {
   const updateContent = useCallback((path: string, text: string) => {
     if (!METADATA_SOURCE.test(path) || text === contents.current.get(path)) return
     contents.current.set(path, text)
+    if (/\.(tex|ltx)$/i.test(path)) {
+      targets.update(path, text)
+      window.clearTimeout(targetTimer.current)
+      targetTimer.current = window.setTimeout(() => setTargetRevision(n => n + 1), REBUILD_DELAY_MS)
+    }
     // The LaTeX metadata extension doesn't run in a BibTeX editor.
     if (/\.bib$/i.test(path)) rebuild()
-  }, [rebuild])
+  }, [rebuild, targets])
 
   /** The file and 1-based line of \label{label}, from the contents read for completions. */
   const findLabel = useCallback((label: string): { path: string; line: number } | undefined => {
@@ -141,5 +162,5 @@ export function useProjectMetadata(projectId: string, files: FileEntry[]) {
     return undefined
   }, [])
 
-  return { metadata, updateContent, findLabel, bibSources }
+  return { targets, targetRevision, targetsReady: indexed === files, metadata, updateContent, findLabel, bibSources }
 }

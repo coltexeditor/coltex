@@ -1,3 +1,7 @@
+import { changeEntries, type ChangeEntry } from '../lib/review-changes.ts'
+import { decideChanges } from '../lib/review-decision.ts'
+import { useComposerDraft } from './composer-height.tsx'
+import { PanelHeader } from './panel-header.tsx'
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import {
@@ -15,7 +19,7 @@ import {
   Undo2,
 } from 'lucide-react'
 import { toast } from 'sonner'
-import type { ResolvedChange, ResolvedReview } from '@coltex/review'
+import type { ResolvedReview } from '@coltex/review'
 import type { CommentThread, ProjectMember, ReviewState, TrackChangesState } from '@coltex/shared'
 import { api } from '../lib/api.ts'
 import { plural, t } from '../lib/i18n.ts'
@@ -36,7 +40,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip.tsx'
 import { UserAvatar } from './user-avatar.tsx'
 
 /** A comment being written: the range, its anchors (taken when the composer opened) and the quoted text. */
-export type CommentDraft = { docId: string; from: number; to: number; start: object; end: object; quote: string }
+export type CommentDraft = { docId: string; from: number; to: number; start: object; end: object; quote: string; input: { current: string } }
 
 /** Names for showing mentions, and who can be mentioned, for every card in the panel. */
 const MentionContext = createContext<{ names: ReadonlyMap<string, string>; people: readonly Mentionable[]; selfId: string }>({
@@ -74,63 +78,11 @@ type Props = {
   onClose: () => void
 }
 
-type ChangeEntry = {
-  kind: 'change'
-  key: string
-  from: number
-  to: number
-  ids: string[]
-  userId: string
-  ts: number
-  deleted?: string
-  inserted?: string
-}
 type ThreadEntry = { kind: 'thread'; key: string; from: number; to: number; thread: CommentThread }
 type Entry = ChangeEntry | ThreadEntry
 
-const clip = (s: string, n = 220) => (s.length > n ? `${s.slice(0, n)}…` : s)
 /** Changed text for a card: line breaks stay visible as ↵ instead of blank lines. */
-const shown = (s: string, n?: number) => clip(s, n).replace(/\n/g, '↵ ')
-
-/** A deletion and an insertion by the same person at the same spot read as one replacement. */
-function changeEntries(changes: readonly ResolvedChange[]): ChangeEntry[] {
-  const used = new Set<string>()
-  const out: ChangeEntry[] = []
-  for (const c of changes) {
-    if (used.has(c.id)) continue
-    used.add(c.id)
-    if (c.type === 'delete') {
-      const ins = changes.find(i => i.type === 'insert' && !used.has(i.id) && i.userId === c.userId && i.from === c.from)
-      if (ins) used.add(ins.id)
-      out.push({
-        kind: 'change',
-        key: c.id,
-        from: c.from,
-        to: ins?.to ?? c.to,
-        ids: ins ? [c.id, ins.id] : [c.id],
-        userId: c.userId,
-        ts: Math.max(c.ts, ins?.ts ?? 0),
-        deleted: c.text,
-        inserted: ins?.text,
-      })
-    } else {
-      const del = changes.find(d => d.type === 'delete' && !used.has(d.id) && d.userId === c.userId && d.from === c.from)
-      if (del) used.add(del.id)
-      out.push({
-        kind: 'change',
-        key: c.id,
-        from: c.from,
-        to: c.to,
-        ids: del ? [del.id, c.id] : [c.id],
-        userId: c.userId,
-        ts: Math.max(c.ts, del?.ts ?? 0),
-        deleted: del?.text,
-        inserted: c.text,
-      })
-    }
-  }
-  return out
-}
+const shown = (s: string) => s.replace(/\n/g, '↵ ')
 
 export function ReviewPanel(props: Props) {
   const { projectId, state, doc, live, focus, draft, canEdit } = props
@@ -204,10 +156,9 @@ export function ReviewPanel(props: Props) {
 
   /** `scope` names what a bulk decision covers, for its confirmation. */
   const decide = async (decision: 'accept' | 'reject', target: { docId?: string; ids?: string[] }, scope?: 'file' | 'project') => {
-    if (!target.ids || target.ids.length > 1) {
+    if (!target.ids) {
       const accept = decision === 'accept'
       if (
-        !target.ids &&
         !(await confirmDialog({
           title:
             scope === 'file'
@@ -227,40 +178,15 @@ export function ReviewPanel(props: Props) {
         return
       }
     }
-    try {
-      const { count, undoId } = await api.decideChanges(projectId, decision, target)
-      // Every decision can be taken back for a while: a misclick shouldn't need the history.
-      toast.success(
-        decision === 'accept'
-          ? plural(count, 'Accepted {n} change', 'Accepted {n} changes')
-          : plural(count, 'Rejected {n} change', 'Rejected {n} changes'),
-        undoId
-          ? {
-              action: {
-                label: t('Undo'),
-                onClick: async () => {
-                  try {
-                    await api.undoDecision(projectId, undoId)
-                    await props.reload()
-                  } catch (e) {
-                    toast.error((e as Error).message)
-                  }
-                },
-              },
-            }
-          : undefined,
-      )
-      await props.reload()
-    } catch (e) {
-      toast.error((e as Error).message)
-    }
+    await decideChanges(projectId, decision, target, props.reload)
   }
 
   return (
     <MentionContext.Provider value={mentions}>
       <div className="flex h-full flex-col">
-        <header className="flex min-h-11 shrink-0 flex-wrap items-center justify-center gap-2 border-b px-2 py-1">
-          {tab === 'file' && <ReviewNavigator index={activeIndex < 0 ? fileEntries.findIndex(isFocused) : activeIndex} count={fileEntries.length} onMove={jump} />}
+        <PanelHeader onClose={props.onClose} leading={
+          tab === 'file' && <ReviewNavigator compact index={activeIndex < 0 ? fileEntries.findIndex(isFocused) : activeIndex} count={fileEntries.length} onMove={jump} />
+        }>
           <TrackChangesMenu
             projectId={projectId}
             canEdit={canEdit}
@@ -270,17 +196,17 @@ export function ReviewPanel(props: Props) {
             reviewer={props.reviewer}
             onChanged={props.reload}
           />
-        </header>
+        </PanelHeader>
 
-        <div className="flex shrink-0 items-center gap-2 border-b px-3 py-2">
+        <div className="@container/review-tabs flex h-panel-tabs shrink-0 items-center gap-1 border-b px-1">
           <Tabs value={tab} onValueChange={v => setTab(v as 'file' | 'all')} className="min-w-0 flex-1">
-            <TabsList className="h-8 w-full">
-              <TabsTrigger value="file" className="gap-1.5 text-sm">
-                {t('This file')}
+            <TabsList className="w-full group-data-horizontal/tabs:h-7">
+              <TabsTrigger value="file" className="min-w-0 gap-1 px-1 text-xs">
+                <span className="truncate" title={t('This file')}>{t('This file')}</span>
                 <span className="tabular-nums text-muted-foreground">{fileEntries.length}</span>
               </TabsTrigger>
-              <TabsTrigger value="all" className="gap-1.5 text-sm">
-                {t('All files')}
+              <TabsTrigger value="all" className="min-w-0 gap-1 px-1 text-xs">
+                <span className="truncate" title={t('All files')}>{t('All files')}</span>
                 <span className="tabular-nums text-muted-foreground">{totalOpen}</span>
               </TabsTrigger>
             </TabsList>
@@ -288,8 +214,8 @@ export function ReviewPanel(props: Props) {
           {canEdit && (tab === 'file' ? fileChangeIds.length > 0 : allChanges.length > 0) && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="outline" size="sm" className="h-8">
-                  <CheckCheck /> {t('All')}
+                <Button variant="ghost" size="sm" aria-label={t('All')} title={t('All')} className="px-1.5">
+                  <CheckCheck /><span className="hidden @[20rem]/review-tabs:block">{t('All')}</span>
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-56">
@@ -309,7 +235,7 @@ export function ReviewPanel(props: Props) {
           )}
         </div>
 
-        <div ref={listRef} className="min-h-0 flex-1 space-y-2 overflow-y-auto bg-muted/30 p-3" onMouseLeave={() => props.onHover(null)}>
+        <div ref={listRef} className="min-h-0 flex-1 space-y-2 overflow-y-auto bg-muted/35 p-2.5 [overflow-wrap:anywhere]" onMouseLeave={() => props.onHover(null)}>
           <AnimatePresence initial={false}>
             {draft && tab === 'file' && (
               <motion.div key="draft" initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, height: 0 }}>
@@ -437,8 +363,8 @@ function Who({ id, name, at, extra }: { id: string | null; name: string; at: str
     <div className="flex min-w-0 items-center gap-2">
       <UserAvatar id={id ?? name} name={name} className="size-6" />
       <div className="min-w-0 leading-tight">
-        <div className="truncate text-sm font-medium">{name}</div>
-        <div className="truncate text-[13px] text-muted-foreground">
+        <div className="wrap-anywhere text-sm font-semibold">{name}</div>
+        <div className="wrap-anywhere text-xs text-muted-foreground">
           {timeAgo(new Date(at))}
           {extra}
         </div>
@@ -513,7 +439,7 @@ function ChangeCard({
           </div>
         )}
       </div>
-      <div className="mt-2 text-sm leading-relaxed">
+      <div className="mt-2 max-h-60 overflow-y-auto text-sm leading-relaxed">
         <span className="mr-1 font-medium text-muted-foreground">{verb}</span>
         {entry.deleted !== undefined && (
           <del className="rounded bg-red-500/10 px-0.5 whitespace-pre-wrap break-words text-red-700 decoration-red-500/70 dark:text-red-400">{shown(entry.deleted)}</del>
@@ -536,7 +462,7 @@ function onEnterSend(e: KeyboardEvent<HTMLTextAreaElement>, send: () => void) {
 }
 
 function NewComment({ projectId, draft, onDone, reload }: { projectId: string; draft: CommentDraft; onDone: () => void; reload: () => Promise<void> }) {
-  const [text, setText] = useState('')
+  const [text, setText] = useComposerDraft(draft.input)
   const [busy, setBusy] = useState(false)
   const { people } = useContext(MentionContext)
   const send = async () => {
@@ -565,7 +491,7 @@ function NewComment({ projectId, draft, onDone, reload }: { projectId: string; d
           else onEnterSend(e, () => void send())
         }}
         placeholder={t('Add a comment…')}
-        className="mt-2 min-h-16 resize-none text-sm"
+        className="mt-2 min-h-24 resize-y text-sm leading-relaxed"
       />
       <div className="mt-2 flex justify-end gap-1.5">
         <Button variant="ghost" size="sm" onClick={onDone}>
@@ -581,7 +507,7 @@ function NewComment({ projectId, draft, onDone, reload }: { projectId: string; d
 
 function Quote({ text }: { text: string }) {
   return text ? (
-    <div className="line-clamp-2 border-l-2 border-amber-400 pl-2 font-mono text-[13px] leading-snug text-muted-foreground">{text}</div>
+    <div className="max-h-36 overflow-y-auto wrap-anywhere border-l-2 border-amber-400 pl-2 font-mono text-[13px] leading-snug text-muted-foreground">{text}</div>
   ) : (
     <div className="border-l-2 border-muted-foreground/30 pl-2 text-[13px] italic text-muted-foreground">{t('The commented text was deleted')}</div>
   )
@@ -676,7 +602,7 @@ function Message({
           </div>
         </div>
       ) : (
-        <p className="mt-1 pl-8 text-sm whitespace-pre-wrap break-words">
+        <p className="mt-1.5 pl-8 text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere">
           <MentionText content={m.content} names={names} selfId={selfId} />
         </p>
       )}
@@ -787,7 +713,7 @@ function ThreadCard({
           onKeyDown={e => onEnterSend(e, send)}
           placeholder={t('Reply…')}
           rows={1}
-          className="min-h-8 resize-none py-1.5 text-sm"
+          className="min-h-10 resize-y py-2 text-sm"
         />
         <Button size="icon-sm" variant={reply.trim() ? 'default' : 'ghost'} disabled={!reply.trim() || busy} onClick={send} aria-label={t('Send reply')}>
           <Send />
@@ -827,14 +753,14 @@ function ResolvedCard({
     <div className="rounded-lg border border-dashed bg-card/70 p-2.5 text-sm opacity-90">
       <button type="button" onClick={onOpen} className="flex w-full items-center gap-1.5 text-left text-[13px] text-muted-foreground hover:text-foreground">
         <FileText className="size-3" />
-        <span className="truncate font-mono">{thread.path}</span>
+        <span className="wrap-anywhere font-mono">{thread.path}</span>
         {thread.line !== null && <span className="tabular-nums">:{thread.line}</span>}
       </button>
       <div className="mt-1.5">
         <Quote text={thread.quote} />
       </div>
       {first && (
-        <p className="mt-1.5 line-clamp-2 text-sm">
+        <p className="mt-1.5 max-h-40 overflow-y-auto text-sm leading-relaxed">
           <span className="font-medium">{first.name}:</span> {mentionPreview(first.content, names)}
           {thread.messages.length > 1 && <span className="text-muted-foreground"> (+{thread.messages.length - 1})</span>}
         </p>
@@ -895,12 +821,12 @@ function Overview({
         node: (
           <>
             <span className={cn('size-1.5 shrink-0 rounded-full', c.type === 'insert' ? 'bg-emerald-500' : 'bg-red-500')} />
-            <span className="truncate">
+            <span className="min-w-0 wrap-anywhere">
               <span className="text-muted-foreground">{c.name} </span>
               {c.type === 'insert' ? (
-                <ins className="text-emerald-800 no-underline dark:text-emerald-300">{shown(c.text, 80)}</ins>
+                <ins className="text-emerald-800 no-underline dark:text-emerald-300">{shown(c.text)}</ins>
               ) : (
-                <del className="text-red-700 dark:text-red-400">{shown(c.text, 80)}</del>
+                <del className="text-red-700 dark:text-red-400">{shown(c.text)}</del>
               )}
             </span>
           </>
@@ -915,7 +841,7 @@ function Overview({
         node: (
           <>
             <MessageSquare className="size-3.5 shrink-0 text-amber-500" />
-            <span className="truncate">
+            <span className="min-w-0 wrap-anywhere">
               <span className="text-muted-foreground">{first?.name} </span>
               {first && mentionPreview(first.content, names)}
               {th.messages.length > 1 && (
@@ -943,7 +869,7 @@ function Overview({
         >
           <div className="flex items-center gap-1.5 border-b bg-muted/40 px-2.5 py-1.5">
             <FileText className="size-3.5 text-primary" />
-            <span className="min-w-0 flex-1 truncate font-mono text-sm font-medium">{g.path}</span>
+            <span className="min-w-0 flex-1 wrap-anywhere font-mono text-sm font-medium">{g.path}</span>
             {canEdit && (state.changes.some(c => c.docId === g.docId)) && (
               <>
                 <Button variant="ghost" size="icon-xs" className="text-emerald-600 dark:text-emerald-400" aria-label={t('Accept all in this file')} onClick={() => onDecide('accept', g.docId)}>
@@ -1009,9 +935,10 @@ function TrackChangesMenu({
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button variant="ghost" size="sm" className={cn('h-7 gap-1.5 text-sm', tracking && 'text-emerald-700 hover:text-emerald-800 dark:text-emerald-400 dark:hover:text-emerald-300')}>
+        <Button variant="ghost" size="sm" aria-label={t('Track changes')} title={t('Track changes')}
+          className={cn('min-w-0 max-w-[calc(100cqw-7rem)] shrink gap-1.5 px-1.5', tracking && 'text-emerald-700 hover:text-emerald-800 dark:text-emerald-400 dark:hover:text-emerald-300')}>
           <span className={cn('size-2 rounded-full', tracking ? 'bg-emerald-500 shadow-[0_0_0_3px] shadow-emerald-500/20' : 'bg-muted-foreground/40')} />
-          {t('Track changes')}
+          <span className="truncate">{t('Track changes')}</span>
         </Button>
       </PopoverTrigger>
       <PopoverContent align="end" className="w-72 p-0">

@@ -1,9 +1,9 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { Check, ChevronsUpDown, Copy, Download, FileText, FileType, LayoutTemplate, RotateCcw, Share2, WholeWord } from 'lucide-react'
+import { Check, ChevronDown, Copy, Download, FileType, LayoutTemplate, RotateCcw, Share2, WholeWord } from 'lucide-react'
 import type { EngineSetting, ProjectMeta, SpellCheckLanguage } from '@coltex/shared'
 import { copyText } from '../lib/clipboard.ts'
 import { EDITOR_THEMES } from '../lib/editor-themes.ts'
-import { FONT_SIZES, updateEditorSettings, useEditorSettings, type EditorSettings } from '../lib/editor-settings.ts'
+import { FONT_SIZES, validFontSize, updateEditorSettings, useEditorSettings, type EditorSettings } from '../lib/editor-settings.ts'
 import { t, tk, tr } from '../lib/i18n.ts'
 import { formatKeys, isMac, keyParts } from '../lib/platform.ts'
 import { SHORTCUT_COMMANDS, bindingFromEvent, bindingsFor, commandWithKey, type ShortcutCommand } from '../lib/shortcuts.ts'
@@ -18,7 +18,7 @@ import { Popover, PopoverContent, PopoverTrigger } from './ui/popover.tsx'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select.tsx'
 import { Kbd, KbdGroup } from './ui/kbd.tsx'
 import { Switch } from './ui/switch.tsx'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog.tsx'
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from './ui/dialog.tsx'
 import { DictionaryManager } from './dictionary-manager.tsx'
 import { LinkList } from './link-list.tsx'
 
@@ -28,9 +28,10 @@ type Props = {
   project: ProjectMeta | undefined
   canEdit: boolean
   isOwner: boolean
-  texFiles: string[]
+  mainDocuments: readonly string[]
+  target?: string
   spellOptions: { code: string; name: string }[]
-  onUpdate: (patch: Partial<Pick<ProjectMeta, 'engine' | 'rootFile' | 'spellCheckLanguage'>>) => void
+  onUpdate: (patch: Partial<Pick<ProjectMeta, 'engine' | 'rootFile' | 'autoRoot' | 'spellCheckLanguage'>>) => void
   onWordCount: () => void
   onCopy: () => void
   onConvert: () => void
@@ -53,6 +54,11 @@ function GitClone({ projectId }: { projectId: string }) {
     </div>
   )
 }
+
+// Anchor menus below their trigger, even when a later option is selected.
+// Each list scrolls within the space left below the trigger.
+const menuPosition = { side: 'bottom', align: 'end', avoidCollisions: false } as const
+const selectPosition = { position: 'popper', ...menuPosition } as const
 
 const itemClass =
   'flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-sm transition-colors hover:bg-accent hover:text-accent-foreground disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-4 [&_svg]:text-muted-foreground'
@@ -83,7 +89,7 @@ function EditorChoice<K extends 'fontFamily' | 'lineHeight' | 'keybindings' | 'e
         <SelectTrigger className="w-48" aria-label={label}>
           <SelectValue />
         </SelectTrigger>
-        <SelectContent>
+        <SelectContent {...selectPosition}>
           {options.map(o => (
             <SelectItem key={o.value} value={o.value}>
               {o.label}
@@ -104,24 +110,48 @@ function EditorSwitch({ label, setting }: { label: string; setting: 'codeCheck' 
   )
 }
 
+const COURIER = 'Courier New'
+const TIMES = 'Times New Roman'
+
 /** How the editor looks: the person's, in this browser, for every project (as Overleaf's settings menu). */
+function FontSizePicker() {
+  const { fontSize } = useEditorSettings()
+  const [value, setValue] = useState(String(fontSize))
+  const [open, setOpen] = useState(false)
+  useEffect(() => setValue(String(fontSize)), [fontSize])
+  const save = (size: number) => {
+    if (validFontSize(size)) updateEditorSettings({ fontSize: size })
+    setValue(String(validFontSize(size) ? size : fontSize))
+  }
+  return (
+    <div className="flex h-9 w-48 items-center rounded-lg border bg-background focus-within:ring-2 focus-within:ring-ring">
+      <input type="number" min="10" max="48" step="1" value={value} aria-label={t('Font size')} title="10–48 px"
+        className="w-0 flex-1 bg-transparent px-3 text-sm outline-none" onChange={e => setValue(e.target.value)}
+        onBlur={() => save(Number(value))} onKeyDown={e => {
+          if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur() }
+          if (e.key === 'Escape') { e.stopPropagation(); setValue(String(fontSize)) }
+        }} />
+      <span className="text-sm text-muted-foreground">px</span>
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>
+          <Button variant="ghost" size="icon-sm" className="mx-1" aria-label={t('Font size presets')}><ChevronDown /></Button>
+        </PopoverTrigger>
+        <PopoverContent {...menuPosition} className="grid max-h-(--radix-popover-content-available-height) w-48 overflow-y-auto grid-cols-3 gap-1 p-1.5">
+          {FONT_SIZES.map(size => (
+            <Button key={size} size="sm" variant={fontSize === size ? 'secondary' : 'ghost'} aria-pressed={fontSize === size}
+              onClick={() => { save(size); setOpen(false) }}>{size}</Button>
+          ))}
+        </PopoverContent>
+      </Popover>
+    </div>
+  )
+}
+
 function AppearanceSettings() {
-  const settings = useEditorSettings()
   return (
     <>
       <Setting label={t('Font size')}>
-        <Select value={String(settings.fontSize)} onValueChange={v => updateEditorSettings({ fontSize: Number(v) })}>
-          <SelectTrigger className="w-48" aria-label={t('Font size')}>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {FONT_SIZES.map(size => (
-              <SelectItem key={size} value={String(size)}>
-                {size} px
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <FontSizePicker />
       </Setting>
       <EditorChoice
         label={t('Font')}
@@ -129,6 +159,10 @@ function AppearanceSettings() {
         options={[
           { value: 'monospace', label: t('Monospace') },
           { value: 'sans', label: t('Sans-serif') },
+          { value: 'system', label: t('System') },
+          { value: 'courier', label: COURIER },
+          { value: 'georgia', label: 'Georgia' },
+          { value: 'times', label: TIMES },
         ]}
       />
       <EditorChoice
@@ -302,15 +336,15 @@ function SpellLanguagePicker({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button variant="outline" className="w-48 justify-between font-normal" disabled={disabled} aria-label={t('Spell check')}>
+        <Button variant="outline" className="w-48 justify-between gap-1.5 border-input bg-transparent pr-2 pl-2.5 font-normal" disabled={disabled} aria-label={t('Spell check')}>
           <span className="truncate">{value ? spellLanguageName(value) : t('Off')}</span>
-          <ChevronsUpDown className="opacity-50" />
+          <ChevronDown className="size-4 text-muted-foreground" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-60 p-0">
+      <PopoverContent {...menuPosition} className="w-60 max-w-[calc(100vw-2rem)] p-0">
         <Command>
           <CommandInput placeholder={t('Search languages…')} />
-          <CommandList className="max-h-72">
+          <CommandList className="max-h-[min(18rem,calc(var(--radix-popover-content-available-height)-3rem))]">
             <CommandEmpty>{t('No languages found.')}</CommandEmpty>
             <CommandGroup>
               <CommandItem value="off" onSelect={() => pick('')}>
@@ -361,13 +395,12 @@ export function ProjectSettingsDialog(props: Props) {
   const current = SECTIONS.find(s => s.id === section) ?? SECTIONS[0]
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
-      <DialogContent className="flex h-[min(640px,calc(100dvh-2rem))] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl">
-        <DialogHeader className="border-b p-5">
+      <DialogContent aria-describedby={undefined} className="flex h-[min(550px,calc(100dvh-2rem))] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl">
+        <DialogHeader className="h-11 shrink-0 justify-center border-b pr-12 pl-5">
           <DialogTitle>{t('Project settings')}</DialogTitle>
-          <DialogDescription className="truncate">{project?.name}</DialogDescription>
         </DialogHeader>
         <div className="flex min-h-0 flex-1 max-sm:flex-col">
-          <nav className="grid shrink-0 content-start gap-0.5 border-r bg-muted/30 p-2 sm:w-48 max-sm:flex max-sm:overflow-x-auto max-sm:border-r-0 max-sm:border-b">
+          <nav className="grid shrink-0 content-start gap-0.5 border-r bg-muted/30 p-2 sm:w-52 max-sm:flex max-sm:overflow-x-auto max-sm:border-r-0 max-sm:border-b">
             {SECTIONS.map(s => (
               <button
                 key={s.id}
@@ -375,7 +408,7 @@ export function ProjectSettingsDialog(props: Props) {
                 onClick={() => setSection(s.id)}
                 aria-current={current.id === s.id ? 'page' : undefined}
                 className={cn(
-                  'rounded-md px-3 py-1.5 text-left text-sm whitespace-nowrap transition-colors hover:bg-accent hover:text-accent-foreground',
+                  'rounded-md px-3 py-1.5 text-left text-sm max-sm:whitespace-nowrap transition-colors hover:bg-accent hover:text-accent-foreground',
                   current.id === s.id ? 'bg-accent font-medium text-accent-foreground' : 'text-muted-foreground',
                 )}
               >
@@ -384,7 +417,7 @@ export function ProjectSettingsDialog(props: Props) {
             ))}
           </nav>
           {/* The dictionary scrolls its own list (letter headings stick, the index stays beside it). */}
-          <div className={cn('min-w-0 flex-1 p-5', current.id === 'dictionary' ? 'flex flex-col overflow-hidden' : 'overflow-y-auto')}>
+          <div className={cn('min-w-0 flex-1 p-3 sm:p-5', current.id === 'dictionary' ? 'flex flex-col overflow-hidden' : 'overflow-y-auto')}>
             <h3 className="mb-3 shrink-0 px-2 text-base font-semibold">{t(current.label)}</h3>
             {current.id === 'project' && (
               <div className="grid gap-1">
@@ -393,7 +426,7 @@ export function ProjectSettingsDialog(props: Props) {
                     <SelectTrigger className="w-48" aria-label={t('TeX engine')}>
                       <SelectValue />
                     </SelectTrigger>
-                    <SelectContent>
+                    <SelectContent {...selectPosition}>
                       <SelectItem value="auto">{t('Automatic')}</SelectItem>
                       <SelectItem value="pdflatex">pdfLaTeX</SelectItem>
                       <SelectItem value="xelatex">XeLaTeX</SelectItem>
@@ -402,19 +435,31 @@ export function ProjectSettingsDialog(props: Props) {
                   </Select>
                 </Setting>
                 <Setting label={t('Main document')}>
-                  <Select value={project?.rootFile ?? ''} onValueChange={rootFile => props.onUpdate({ rootFile })} disabled={!canEdit}>
-                    <SelectTrigger className="w-48" aria-label={t('Main document')}>
+                  <Select value={project?.autoRoot === false && props.mainDocuments.includes(project.rootFile) ? project.rootFile : 'auto'}
+                    onValueChange={value => {
+                      if (value === 'auto') {
+                        props.onUpdate({ autoRoot: true, rootFile: props.mainDocuments[0] ?? project?.rootFile })
+                      } else {
+                        props.onUpdate({ autoRoot: false, rootFile: value })
+                      }
+                    }} disabled={!canEdit}>
+                    <SelectTrigger className="w-48 min-w-0" aria-label={t('Main document')}>
                       <SelectValue />
                     </SelectTrigger>
-                    <SelectContent>
-                      {props.texFiles.map(path => (
-                        <SelectItem key={path} value={path}>
+                    <SelectContent {...selectPosition} className="max-w-[min(24rem,calc(100vw-3rem))]">
+                      <SelectItem value="auto">{t('Automatic')}</SelectItem>
+                      {props.mainDocuments.map(path => (
+                        <SelectItem key={path} value={path} className="break-all">
                           {path}
                         </SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
                 </Setting>
+                <div className="-mt-1 flex flex-wrap items-baseline justify-end gap-x-2 px-2 pb-1 text-xs text-muted-foreground">
+                  <span>{t('Compile target')}</span>
+                  <output className="min-w-0 font-mono break-all text-foreground">{props.target ?? t('No main document found.')}</output>
+                </div>
                 <Setting label={t('Spell check')}>
                   <SpellLanguagePicker
                     value={project?.spellCheckLanguage}

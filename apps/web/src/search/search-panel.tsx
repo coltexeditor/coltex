@@ -148,27 +148,27 @@ export function SearchPanel({
   return (
     <div className="flex h-full min-h-0 flex-col">
 
-      <div className="grid shrink-0 gap-2 border-b p-3">
-        <div className="flex items-center gap-1">
-          <Input
-            ref={input}
-            value={query}
-            placeholder={t('Search in project')}
-            onChange={e => setQuery(e.target.value)}
-            onKeyDown={e => {
-              if (e.nativeEvent.isComposing) return
-              if (e.key === 'Enter' && !busy) void run()
-              if (e.key === 'Escape') onClose()
-            }}
-            className="h-8"
-          />
-          {toggle(t('Match case'), caseSensitive, setCaseSensitive, 'Aa')}
-          {toggle(t('Whole word'), wholeWord, setWholeWord, 'ab')}
-          {toggle(t('Regular expression'), regex, setRegex, '.*')}
-          <Button variant="ghost" size="icon-sm" onClick={() => void run()} aria-label={t('Search again')} disabled={!query || busy}>
-            <RefreshCw className={cn(busy && 'animate-spin')} />
-          </Button>
-        </div>
+      <div className="flex h-panel-bar shrink-0 items-center gap-1 border-b px-2">
+        <Input
+          ref={input}
+          value={query}
+          placeholder={t('Search in project')}
+          onChange={e => setQuery(e.target.value)}
+          onKeyDown={e => {
+            if (e.nativeEvent.isComposing) return
+            if (e.key === 'Enter' && !busy) void run()
+            if (e.key === 'Escape') onClose()
+          }}
+          className="h-8"
+        />
+        {toggle(t('Match case'), caseSensitive, setCaseSensitive, 'Aa')}
+        {toggle(t('Whole word'), wholeWord, setWholeWord, 'ab')}
+        {toggle(t('Regular expression'), regex, setRegex, '.*')}
+        <Button variant="ghost" size="icon-sm" onClick={() => void run()} aria-label={t('Search again')} disabled={!query || busy}>
+          <RefreshCw className={cn(busy && 'animate-spin')} />
+        </Button>
+      </div>
+      <div className="grid shrink-0 gap-1.5 px-2 pt-2">
         {canReplace && (
           <div className="flex items-center gap-1">
             <Input value={replacement} placeholder={t('Replace with')} onChange={e => setReplacement(e.target.value)} className="h-8" />
@@ -216,7 +216,7 @@ export function SearchPanel({
                 }
               >
                 {open ? <ChevronDown className="size-3.5 shrink-0" /> : <ChevronRight className="size-3.5 shrink-0" />}
-                <span className="min-w-0 truncate">{path}</span>
+                <span className="min-w-0 wrap-anywhere">{path}</span>
                 <span className="ml-auto shrink-0 rounded bg-muted px-1.5 text-xs text-muted-foreground">{total}</span>
               </button>
               {open &&
@@ -233,7 +233,7 @@ export function SearchPanel({
                         }}
                       >
                         <span className="w-7 shrink-0 text-right font-mono text-muted-foreground">{m.line}</span>
-                        <span className="min-w-0 truncate font-mono">
+                        <span className="min-w-0 wrap-anywhere font-mono">
                           {m.before}
                           <mark className="rounded-sm bg-amber-200 px-px text-foreground dark:bg-amber-500/40">{m.text}</mark>
                           {m.after}

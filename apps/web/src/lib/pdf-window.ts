@@ -2,7 +2,7 @@ import type { AiPdfSelection, CompileResult, PdfPosition } from '@coltex/shared'
 
 /** Editor → PDF window. */
 export type EditorMessage =
-  | { type: 'state'; name: string; diagnosticSources: Set<string>; result?: CompileResult; pdfBuild?: CompileResult; compiling: boolean; error?: string; ai: boolean; canFix: boolean }
+  | { type: 'state'; name: string; diagnosticSources: Set<string>; result?: CompileResult; pdfBuild?: CompileResult; compiling: boolean; stale: boolean; target?: string; error?: string; ai: boolean; canFix: boolean }
   | { type: 'positions'; positions: PdfPosition[] }
   | { type: 'pong' }
   /** The editor window is going away. */

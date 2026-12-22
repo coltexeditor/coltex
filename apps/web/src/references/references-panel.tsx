@@ -3,6 +3,7 @@ import { Check, Plus, RefreshCw, Search, X } from 'lucide-react'
 import { toast } from 'sonner'
 import type { EditorView } from '@codemirror/view'
 import type { LiteratureHit, LiteratureSearchResult, ReferenceLink, ZoteroCollection, ZoteroLibrary, ZoteroStatus } from '@coltex/shared'
+import { ZoteroLogo } from '@/components/service-icons'
 import { confirmDialog } from '@/components/confirm'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -88,7 +89,7 @@ export function ReferencesPanel({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="shrink-0 border-b p-2">
+      <div className="grid h-panel-bar shrink-0 items-center border-b px-2">
         <Tabs value={tab} onValueChange={v => setTab(v as Tab)}>
           <TabsList className="w-full">
             <TabsTrigger value="cite">{t('Cite')}</TabsTrigger>
@@ -167,13 +168,13 @@ function CiteTab({
               onClick={() => pick(e)}
               title={e.path}
             >
-              <span className="line-clamp-2 text-sm">{e.title || e.key}</span>
-              <span className="truncate text-xs text-muted-foreground">
+              <span className="wrap-anywhere text-sm font-medium">{e.title || e.key}</span>
+              <span className="wrap-anywhere text-xs text-muted-foreground">
                 {[e.authors, e.year, e.venue].filter(Boolean).join(' · ')}
               </span>
-              <span className="truncate font-mono text-[11px] text-muted-foreground">{e.key}{e.doi && ` · ${e.doi}`}</span>
+              <span className="wrap-anywhere font-mono text-xs text-muted-foreground">{e.key}{e.doi && ` · ${e.doi}`}</span>
             </button>
-            <button className="mx-3 block max-w-[calc(100%-1.5rem)] truncate text-left font-mono text-[11px] text-primary hover:underline"
+            <button className="mx-3 block max-w-[calc(100%-1.5rem)] wrap-anywhere text-left font-mono text-xs text-primary hover:underline"
               title={`${e.path}:${e.line}`} onClick={() => onJump(e.path, e.line)}>{e.path}:{e.line}</button>
           </li>
         ))}
@@ -319,7 +320,7 @@ function AddTab({ projectId, bibPaths }: { projectId: string; bibPaths: string[]
                       <span className="line-clamp-2 text-xs text-muted-foreground">
                         {[authorList(hit.authors), hit.year, hit.venue].filter(Boolean).join(' · ')}
                       </span>
-                      <span className="truncate font-mono text-[11px] text-muted-foreground">
+                      <span className="wrap-anywhere font-mono text-xs text-muted-foreground">
                         {SOURCE_NAME[hit.source]} · {hit.id}
                       </span>
                     </div>
@@ -389,25 +390,22 @@ function ZoteroTab({ projectId, links, onChanged }: { projectId: string; links?:
     }
   }
 
+  if (!status) return <Spinner className="mx-auto mt-8 size-5 text-muted-foreground" />
+  if (!status.connected) return (
+    <div className="flex min-h-0 flex-col items-center gap-4 overflow-y-auto px-6 py-10 text-center">
+      <ZoteroLogo className="size-10" />
+      <p className="text-sm leading-relaxed text-muted-foreground">
+        {tr('Connect Zotero in {settings} to import your libraries here.', { settings: t('Settings → Sync services') })}
+      </p>
+      <Button asChild><a href="#/settings/sync?setting=zotero">{t('Connect Zotero')}</a></Button>
+    </div>
+  )
+
   return (
-    <div className="grid min-h-0 flex-1 content-start gap-3 overflow-y-auto p-3">
-      {!status ? (
-        <Spinner className="size-4 text-muted-foreground" />
-      ) : status.connected ? (
-        <Button size="sm" className="justify-self-start" onClick={() => setImporting(true)}>
-          {t('Import from Zotero…')}
-        </Button>
-      ) : (
-        <p className="text-sm text-muted-foreground">
-          {tr('Connect Zotero in {settings} to import your libraries here.', {
-            settings: (
-              <a href="#/settings/sync" className="text-primary underline-offset-4 hover:underline">
-                {t('Settings → Sync services')}
-              </a>
-            ),
-          })}
-        </p>
-      )}
+    <div className="grid min-h-0 flex-1 content-start gap-4 overflow-y-auto p-4">
+      <Button className="justify-self-start" onClick={() => setImporting(true)}>
+        {t('Import from Zotero…')}
+      </Button>
       <div className="grid gap-1">
         <div className="text-xs font-medium text-muted-foreground">{t('Synced files')}</div>
         {!links ? (
@@ -418,7 +416,7 @@ function ZoteroTab({ projectId, links, onChanged }: { projectId: string; links?:
           links.map(link => (
             <div key={link.path} className="grid gap-1 rounded-md border p-2">
               <div className="flex items-center gap-1">
-                <span className="min-w-0 flex-1 truncate font-mono text-xs">{link.path}</span>
+                <span className="min-w-0 flex-1 wrap-anywhere font-mono text-xs">{link.path}</span>
                 <Button
                   variant="ghost"
                   size="icon-sm"

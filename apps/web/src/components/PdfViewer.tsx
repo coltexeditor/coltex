@@ -226,7 +226,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({
             onAskAi(quote)
             window.getSelection()?.removeAllRanges()
           }} className="absolute bottom-4 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full border bg-popover px-3 py-1.5 text-xs text-popover-foreground shadow-md hover:bg-accent">
-            <Sparkles className="size-4" /> {t('AI agent')}
+            <Sparkles className="size-4" /> {t('Agent')}
           </button>
         )}
         {(!url || failed) && (

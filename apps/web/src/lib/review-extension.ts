@@ -12,6 +12,7 @@ import {
   type TextEdit,
 } from '@coltex/review'
 import { t } from './i18n.ts'
+import { changeEntries } from './review-changes.ts'
 
 export type ReviewFocus = { threadIds: string[]; changeIds: string[] }
 
@@ -24,6 +25,8 @@ export type ReviewConfig = {
   /** Threads that are resolved (not highlighted). Read whenever decorations are rebuilt. */
   isHidden: (threadId: string) => boolean
   canComment: boolean
+  onOpenReview: (focus: ReviewFocus) => void
+  onDecide?: (decision: 'accept' | 'reject', ids: string[]) => void
   onAskAi?: () => void
   /** The user wants to comment on a range (the selection tooltip or ⌘⌥M). */
   onAddComment: (from: number, to: number) => void
@@ -112,7 +115,7 @@ class DeletedText extends WidgetType {
     this.active = active
   }
   eq(other: WidgetType): boolean {
-    return other instanceof DeletedText && other.text === this.text && other.tint === this.tint && other.active === this.active
+    return other instanceof DeletedText && other.id === this.id && other.text === this.text && other.tint === this.tint && other.active === this.active
   }
   compare(other: WidgetType): boolean {
     return this.eq(other)
@@ -176,6 +179,7 @@ function focusAt(state: EditorState): ReviewFocus {
 }
 
 const reviewTheme = EditorView.baseTheme({
+  '.cm-tc-insert, .cm-review-comment': { cursor: 'pointer' },
   '.cm-tc-insert': {
     backgroundColor: 'color-mix(in oklch, var(--tc) 14%, transparent)',
     textDecoration: 'underline 2px',
@@ -271,7 +275,7 @@ function commentTooltip(config: ReviewConfig): Extension {
               const ask = document.createElement('button')
               ask.type = 'button'
               ask.className = 'cm-review-add'
-              ask.textContent = t('AI agent')
+              ask.textContent = t('Agent')
               ask.addEventListener('mousedown', e => e.preventDefault())
               ask.addEventListener('click', () => config.onAskAi?.())
               dom.append(ask)
@@ -283,6 +287,73 @@ function commentTooltip(config: ReviewConfig): Extension {
     },
     provide: f => showTooltip.computeN([f], state => state.field(f)),
   })
+}
+
+/** Only an explicit click opens a thread or offers a decision. Moving
+ * through the document with the keyboard never changes the layout. */
+function reviewActions(config: ReviewConfig): Extension {
+  const show = StateEffect.define<Tooltip | null>()
+  const field = StateField.define<Tooltip | null>({
+    create: () => null,
+    update(value, tr) {
+      for (const effect of tr.effects) {
+        if (effect.is(show)) return effect.value
+        if (effect.is(setReview) || effect.is(refresh)) return null
+      }
+      return tr.docChanged || tr.selection ? null : value
+    },
+    provide: f => showTooltip.from(f),
+  })
+  return [field, EditorView.domEventHandlers({
+    click(event, view) {
+      if (!(event.target instanceof Element) || event.ctrlKey || event.metaKey || event.shiftKey || !view.state.selection.main.empty) return
+      const node = event.target.closest<HTMLElement>('[data-change], [data-thread]')
+      if (!node) return
+      const { change, thread } = node.dataset
+      if (thread && !config.isHidden(thread)) {
+        config.onOpenReview({ threadIds: [thread], changeIds: [] })
+        return
+      }
+      if (!change) return
+      const entry = changeEntries(reviewPositions(view.state).changes).find(c => c.ids.includes(change))
+      if (!entry) return
+      if (!config.onDecide) {
+        config.onOpenReview({ threadIds: [], changeIds: entry.ids })
+        return
+      }
+      view.dispatch({ effects: show.of({
+        pos: view.posAtCoords({ x: event.clientX, y: event.clientY }) ?? entry.from,
+        above: true,
+        create: () => {
+          const dom = document.createElement('div')
+          dom.className = 'cm-review-tooltip'
+          for (const decision of ['accept', 'reject'] as const) {
+            const button = document.createElement('button')
+            button.type = 'button'
+            button.className = 'cm-review-add'
+            button.textContent = decision === 'accept' ? '✓ ' + t('Accept') : '× ' + t('Reject')
+            button.setAttribute('aria-label', decision === 'accept' ? t('Accept') : t('Reject'))
+            button.onmousedown = e => e.preventDefault()
+            button.onclick = () => {
+              if (!view.state.field(field)) return
+              view.dispatch({ effects: show.of(null) })
+              config.onDecide?.(decision, entry.ids)
+            }
+            dom.appendChild(button)
+          }
+          return { dom }
+        },
+      }) })
+    },
+    blur(_, view) {
+      if (view.state.field(field)) view.dispatch({ effects: show.of(null) })
+    },
+    keydown(event, view) {
+      if (event.key !== 'Escape' || !view.state.field(field)) return false
+      view.dispatch({ effects: show.of(null) })
+      return true
+    },
+  })]
 }
 
 /**
@@ -352,6 +423,7 @@ export function reviewExtension(config: ReviewConfig): Extension {
   return [
     reviewField,
     reviewTheme,
+    reviewActions(config),
     // While tracking, claim the user's edits: the ySync annotation makes ySync treat them as
     // already applied (it skips its own Yjs write), and the plugin above applies them tracked.
     EditorState.transactionExtender.of(tr => {
@@ -390,4 +462,3 @@ export const reviewEffects = {
 export function reviewPositions(state: EditorState): ResolvedReview {
   return state.field(reviewField, false)?.review ?? empty
 }
-

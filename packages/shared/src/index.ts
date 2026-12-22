@@ -107,7 +107,9 @@ export type SpellCheckLanguage = z.infer<typeof SpellCheckLanguage>
 export const ProjectMeta = z.object({
   id: ProjectId,
   name: z.string().min(1).max(200),
+  /** A concrete fallback is also needed for builds without an active editor. */
   rootFile: z.string().min(1),
+  autoRoot: z.boolean(),
   engine: EngineSetting,
   spellCheckLanguage: SpellCheckLanguage,
   ownerId: z.string(),
@@ -760,6 +762,7 @@ export type LinkedFile = z.infer<typeof LinkedFile>
 export const UpdateProjectBody = z.object({
   name: z.string().trim().min(1).max(200).optional(),
   rootFile: z.string().min(1).optional(),
+  autoRoot: z.boolean().optional(),
   engine: EngineSetting.optional(),
   spellCheckLanguage: SpellCheckLanguage.optional(),
 })
@@ -1086,6 +1089,7 @@ export const CustomAiModel = z.object({
   contextWindow: z.number().int().min(1024).default(128_000),
   maxTokens: z.number().int().min(256).default(16_384),
   reasoning: z.boolean().default(false),
+  defaultThinking: ThinkingLevel.optional(),
 })
 export type CustomAiModel = z.infer<typeof CustomAiModel>
 
@@ -1241,6 +1245,7 @@ export const AiModelInfo = z.object({
   reasoning: z.boolean(),
   /** The thinking levels this model accepts, weakest first (just `off` for models that don't reason). */
   thinkingLevels: z.array(ThinkingLevel),
+  defaultThinking: ThinkingLevel.optional(),
 })
 export type AiModelInfo = z.infer<typeof AiModelInfo>
 

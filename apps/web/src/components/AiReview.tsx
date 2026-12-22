@@ -95,22 +95,24 @@ export function AiReview({ changes, draft, busy, error, onBack, onDiscard, onOpe
 
   return (
     <div className="flex h-full flex-col text-sm">
-      <div className="flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-1 border-b px-2 py-1">
-        <Button variant="ghost" size="sm" onClick={onBack}><ArrowLeft /> {t('Conversation')}</Button>
+      <div className="flex h-panel-bar shrink-0 items-center justify-between gap-1 border-b px-2 py-1">
+        <Button variant="ghost" size="sm" onClick={onBack} title={t('Conversation')} className="min-w-0 shrink">
+          <ArrowLeft /><span className="truncate">{t('Conversation')}</span>
+        </Button>
         <ReviewNavigator index={index} count={total} onMove={jump} />
         {trial ? (
-          <span className={`rounded-full px-2 py-0.5 text-xs ${trial.errors ? 'bg-destructive/10 text-destructive' : 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'}`}
+          <span className={`truncate rounded-full px-2 py-0.5 text-xs ${trial.errors ? 'bg-destructive/10 text-destructive' : 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'}`}
             title={t('Test build of the project with all proposed changes')}>
             {trial.errors ? plural(trial.errors, 'Test build: {n} error', 'Test build: {n} errors') : t('Test build: passes')}
           </span>
-        ) : <span className="text-xs text-muted-foreground">{t('Not test-compiled')}</span>}
+        ) : <span className="truncate text-xs text-muted-foreground" title={t('Not test-compiled')}>{t('Not test-compiled')}</span>}
       </div>
       {changes.turn && (
-        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-2">
-          <Tabs value={turn ? 'turn' : 'all'} onValueChange={v => { setIndex(-1); draft.setScope(v as ReviewScope) }}>
-            <TabsList className="h-8">
-              <TabsTrigger value="turn">{t('Latest turn')}</TabsTrigger>
-              <TabsTrigger value="all">{t('Whole draft')}</TabsTrigger>
+        <div className="flex h-panel-tabs shrink-0 items-center border-b px-1">
+          <Tabs value={turn ? 'turn' : 'all'} onValueChange={v => { setIndex(-1); draft.setScope(v as ReviewScope) }} className="min-w-0 flex-1">
+            <TabsList className="w-full group-data-horizontal/tabs:h-7">
+              <TabsTrigger value="turn" className="min-w-0 text-xs"><span className="truncate" title={t('Latest turn')}>{t('Latest turn')}</span></TabsTrigger>
+              <TabsTrigger value="all" className="min-w-0 text-xs"><span className="truncate" title={t('Whole draft')}>{t('Whole draft')}</span></TabsTrigger>
             </TabsList>
           </Tabs>
         </div>
