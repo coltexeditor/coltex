@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { compactTokens } from '../lib/ai-limits.ts'
 import { MessageSquare, Pencil, Trash2 } from 'lucide-react'
-import type { AiConversation } from '@coltex/shared'
+import type { AiConversation, AiSessionState } from '@coltex/shared'
 import { confirmDialog } from './confirm.tsx'
 import { Badge } from './ui/badge.tsx'
 import { Button } from './ui/button.tsx'
@@ -10,49 +10,52 @@ import { Input } from './ui/input.tsx'
 import { Skeleton } from './ui/skeleton.tsx'
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip.tsx'
 import { timeAgo } from '../lib/format.ts'
-import { plural, t } from '../lib/i18n.ts'
+import { intlLocale, plural, t } from '../lib/i18n.ts'
 import { cn } from '../lib/utils.ts'
 
 /** 12.3k, 200k, 1M: token counts, the same in every language. */
 export const tokens = compactTokens
 
 /** How much of the model's context the conversation takes: a ring and the numbers. */
-export function ContextMeter({ used, window }: { used: number | null; window: number | null }) {
-  // A self-hosted model's window is its server's setting: only what the chat uses.
-  if (!window) {
-    if (used === null) return null
-    return (
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <span className="tabular-nums" aria-label={t('Context')}>
-            {tokens(used)}
-          </span>
-        </TooltipTrigger>
-        <TooltipContent>{t('Context: {used} tokens', { used: used.toLocaleString() })}</TooltipContent>
-      </Tooltip>
-    )
-  }
-  const share = used === null ? null : Math.min(1, used / window)
+export function ContextMeter({ used, window, cache }: {
+  used: number | null
+  window: number | null
+  cache: AiSessionState['lastRequestCache']
+}) {
+  const locale = intlLocale()
+  const share = used === null || !window ? null : Math.min(1, used / window)
   const tone = share === null ? 'text-muted-foreground' : share >= 0.9 ? 'text-destructive' : share >= 0.7 ? 'text-amber-600 dark:text-amber-400' : 'text-primary'
   const r = 6
   const circumference = 2 * Math.PI * r
+  const usage = !window
+    ? used === null ? t('Unavailable') : t('Context: {used} tokens', { used: used.toLocaleString(locale) })
+    : used === null
+      ? t('Context window: {window} tokens', { window: window.toLocaleString(locale) })
+      : t('Context: {used} of {window} tokens ({share}%)', { used: used.toLocaleString(locale), window: window.toLocaleString(locale), share: Math.round((share ?? 0) * 100) })
   return (
-    <Tooltip>
+    <Tooltip disableHoverableContent>
       <TooltipTrigger asChild>
-        <span className="flex items-center gap-1.5 tabular-nums" aria-label={t('Context')}>
+        <span tabIndex={0} className="flex shrink-0 items-center gap-1.5 tabular-nums" aria-label={t('Context')}>
           <svg viewBox="0 0 16 16" className={cn('size-3.5 -rotate-90', tone)} aria-hidden>
             <circle cx="8" cy="8" r={r} fill="none" stroke="currentColor" strokeOpacity={0.2} strokeWidth="2.5" />
             {share !== null && (
               <circle cx="8" cy="8" r={r} fill="none" stroke="currentColor" strokeWidth="2.5" strokeDasharray={`${share * circumference} ${circumference}`} strokeLinecap="round" />
             )}
           </svg>
-          {used === null ? '—' : tokens(used)} / {tokens(window)}
+          {used === null ? '—' : tokens(used)}{window ? ` / ${tokens(window)}` : ''}
         </span>
       </TooltipTrigger>
-      <TooltipContent>
-        {used === null
-          ? t('Context window: {window} tokens', { window: window.toLocaleString() })
-          : t('Context: {used} of {window} tokens ({share}%)', { used: used.toLocaleString(), window: window.toLocaleString(), share: Math.round((share ?? 0) * 100) })}
+      <TooltipContent side="right" sideOffset={8} collisionPadding={8} className="pointer-events-none grid gap-1 py-2 tabular-nums">
+        <span>{usage}</span>
+        <span className="mt-0.5 border-t border-current/25 pt-1.5 font-medium">{t('Last model request')}</span>
+        <span className="flex justify-between gap-4">
+          <span>{t('Cache hits')}</span>
+          <span>{cache ? t('{n} tokens', { n: cache.read.toLocaleString(locale) }) : t('Unavailable')}</span>
+        </span>
+        <span className="flex justify-between gap-4">
+          <span>{t('Cache hit rate')}</span>
+          <span>{cache ? (cache.read / cache.input).toLocaleString(locale, { style: 'percent', maximumFractionDigits: 2 }) : t('Unavailable')}</span>
+        </span>
       </TooltipContent>
     </Tooltip>
   )

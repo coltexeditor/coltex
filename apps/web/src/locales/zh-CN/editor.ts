@@ -1,5 +1,12 @@
 // Chinese (Simplified) messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'From previous': '与上一版比较',
+  'To current': '与当前版比较',
+  'Empty project': '空项目',
+  'Ask Agent': '询问 Agent',
+  'Agent reply': 'Agent 回复',
+  'Remove quote': '移除引用',
+  'Follow up': '追问',
   // Editor page: header and toolbar
   'Back to workspace': '返回项目区',
   'Read only': '只读',
@@ -563,7 +570,11 @@ const messages: Record<string, string> = {
   'You review every change before it is applied. MCP agents’ edits become your suggestions.': '每处改动都由你审阅后再应用。MCP 智能体的修改记为你的修订建议。',
   'Changes are applied when the agent finishes, and rolled back if the build gets worse.': '智能体完成后改动自动应用；如果编译结果变差，会自动回滚。',
   'As Auto, and agents may also delete, move and rename files.': '在自动的基础上，智能体还可以删除、移动和重命名文件。',
-  'Permission: {permission}': '权限：{permission}',
+  '{n} quote': '{n} 条引用',
+  '{n} quotes': '{n} 条引用',
+  'Last model request': '上次模型请求',
+  'Cache hits': '缓存命中量',
+  'Cache hit rate': '缓存命中率',
   'Left {period}': '{period}剩余',
   'Usage limit': '用量上限',
   'Last {n} day': '最近 {n} 天',

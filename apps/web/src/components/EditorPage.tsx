@@ -23,7 +23,7 @@ import {
   MessagesSquare,
   Play,
   ScrollText,
-  Sparkles,
+  Bot,
   UserPlus,
   WholeWord,
   X,
@@ -42,7 +42,7 @@ import {
 import { relPos, type ResolvedReview } from '@coltex/review'
 import { ADD_COMMENT_EVENT, type Annotation, type VisualOptions } from '@coltex/latex-language'
 import { loadPdfFigure } from '../lib/pdf-figures.ts'
-import type { AiPdfSelection, AiSelection, ReviewState } from '@coltex/shared'
+import { MAX_AI_QUOTES, MAX_AI_QUOTE_CHARS, type AiQuote, type ReviewState } from '@coltex/shared'
 import { aiPick, useAiSession, useAiStatus } from '../lib/ai.ts'
 import { api } from '../lib/api.ts'
 import type { SessionUser } from '../lib/auth.ts'
@@ -62,7 +62,7 @@ import { useDraftReview } from './AiReview.tsx'
 import { ChatPanel } from './ChatPanel.tsx'
 import { EditorToolbar } from './EditorToolbar.tsx'
 import { SymbolPalette } from './SymbolPalette.tsx'
-import { CodeEditor, languageFor, type CodeEditorHandle, type EditorReview, type EditorSelection } from './CodeEditor.tsx'
+import { CodeEditor, languageFor, type CodeEditorHandle, type EditorReview } from './CodeEditor.tsx'
 import { FileTree } from './FileTree.tsx'
 import { FigureModal } from '../figure-modal/figure-modal.tsx'
 import { OutlinePane } from '../outline/outline-pane.tsx'
@@ -160,7 +160,6 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
   const [error, setError] = useState<string>()
   const { compiling, result, pdfBuild, compileSettings, setCompileSettings, showBuild, compile, sourceChanged, stale, resolveTarget } =
     useProjectCompile(projectId, setError, setBuildPanel)
-  const [selection, setSelection] = useState<EditorSelection>()
   const { status: aiStatus, choose: chooseAiModel } = useAiStatus()
   const narrow = useMediaQuery(NARROW_QUERY)
   const { compact, navigation, openPanel, closeNavigation } = useEditorPanels()
@@ -179,7 +178,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
   const [aiStarted, setAiStarted] = useState(false)
   const aiAvailable = !!aiStatus?.available
   const canEdit = role === 'owner' || role === 'editor'
-  const [quote, setQuote] = useState<AiSelection | AiPdfSelection>()
+  const [quotes, setQuotes] = useState<AiQuote[]>([])
   const [aiReviewing, setAiReviewing] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
   const reviewOpen = navigation === 'review'
@@ -192,7 +191,6 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
   const [draft, setDraft] = useState<CommentDraft | null>(null)
   const reviewOpenRef = useRef(reviewOpen)
   reviewOpenRef.current = reviewOpen
-  const wideDiff = aiReviewing && aiOpen
 
   const { targets, targetRevision, targetsReady, metadata, updateContent, findLabel, bibSources } = useProjectMetadata(projectId, files)
   const learnedWords = useLearnedWords()
@@ -736,7 +734,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
     canComment: true,
     onAskAi: aiAvailable ? () => {
       const selected = editor.current?.getSelection()
-      if (doc && selected) askWithQuote({ ...selected, path: doc.path, text: selected.text.slice(0, 50_000) })
+      if (doc && selected) askWithQuote({ ...selected, path: doc.path })
     } : undefined,
     isTracking: () => trackingRef.current,
     colorOf: userColor,
@@ -784,27 +782,40 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
   }
   // Every member can ask the assistant; only editors can apply what it proposes.
   const ai = useAiSession(projectId, aiAvailable && aiStarted, showBuild)
-  const aiDraft = useDraftReview(ai.state?.changes, wideDiff && aiAvailable, doc?.path, ai.busy)
+  const aiDraft = useDraftReview(ai.state?.changes, aiReviewing && aiOpen && aiAvailable, doc?.path, ai.busy)
 
   const openAi = () => {
     setAiStarted(true)
     openPanel('ai')
   }
 
-  // Capture the highlighted text even if the author switches files before sending.
-  const askWithQuote = (selection: AiSelection | AiPdfSelection) => {
-    setQuote(selection)
+  // Only explicit Ask Agent and Follow up actions attach excerpts.
+  const chatId = ai.state?.id
+  const previousChat = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    if (!chatId) return
+    if (previousChat.current && previousChat.current !== chatId) setQuotes([])
+    previousChat.current = chatId
+  }, [chatId])
+
+  const fits = (items: AiQuote[]) => {
+    if (items.length <= MAX_AI_QUOTES && items.reduce((n, q) => n + q.text.length, 0) <= MAX_AI_QUOTE_CHARS) return true
+    toast.error(`Use up to ${MAX_AI_QUOTES} quotes and ${MAX_AI_QUOTE_CHARS} characters in total.`)
+    return false
+  }
+  const askWithQuote = (quote: AiQuote) => {
+    const next = [...quotes, quote]
+    if (!fits(next)) return
+    setQuotes(next)
     setAiReviewing(false)
     openAi()
   }
 
-  /** Send a message with the editor context the author chose to attach. */
-  const sendToAi = (text: string, include: { errors: boolean; selection: boolean }, only?: Diagnostic, build = result, skill?: string) => {
+  /** Send the same snapshots shown in the composer, even after changing files. */
+  const sendToAi = (text: string, include: { errors: boolean; quotes?: AiQuote[] }, only?: Diagnostic, build = result, skill?: string) => {
     openAi()
     const cursor = editor.current?.getCursor()
-    const selected = include.selection && !quote ? editor.current?.getSelection() : undefined
-    const pinned = include.selection ? quote : undefined
-    void ai.send({
+    return ai.send({
       text,
       skill,
       compile:
@@ -812,8 +823,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
           ? { buildId: build.buildId, status: build.status, diagnostics: (only ? [only] : build.diagnostics).slice(0, 200) }
           : undefined,
       openFile: doc ? { path: doc.path, line: cursor?.line } : undefined,
-      selection: pinned && 'path' in pinned ? pinned : selected && doc ? { path: doc.path, ...selected, text: selected.text.slice(0, 50_000) } : undefined,
-      pdfSelection: pinned && 'fromPage' in pinned ? pinned : undefined,
+      quotes: include.quotes?.length ? include.quotes : undefined,
       preference: aiPick(aiStatus),
     })
   }
@@ -835,7 +845,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
       const parsed = JSON.parse(prompt) as { text?: unknown; skill?: unknown }
       if (typeof parsed.text === 'string') start = { text: parsed.text, skill: typeof parsed.skill === 'string' ? parsed.skill : undefined }
     } catch {}
-    void compile().then(build => sendToAi(start.text, { errors: true, selection: false }, undefined, build, start.skill))
+    void compile().then(build => sendToAi(start.text, { errors: true }, undefined, build, start.skill))
     // Runs once the project and the assistant are ready.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [aiAvailable, canEdit, project, projectId])
@@ -844,7 +854,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
   // The request is written in the interface language, so the assistant answers in it too.
   const askAiAbout = (only?: Diagnostic) => {
     setAiReviewing(false)
-    sendToAi(canEdit ? t('Fix the compile errors.') : t('Explain the compile errors and how to fix them.'), { errors: true, selection: false }, only)
+    sendToAi(canEdit ? t('Fix the compile errors.') : t('Explain the compile errors and how to fix them.'), { errors: true }, only)
   }
   pdfAi.current = message => {
     if (!aiAvailable) return
@@ -883,7 +893,6 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
               onSave={() => void compile()}
               onLocate={() => void syncToPdf()}
               onFind={openSearch}
-              onSelectionChange={setSelection}
               review={editorReview}
               proposal={aiDraft.preview}
               spelling={project ? { language: project.spellCheckLanguage, manager: hunspell } : undefined}
@@ -976,7 +985,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
     { label: t('History'), icon: HistoryIcon, run: () => setHistoryOpen(true) },
     { label: t('Review'), icon: MessageSquareText, run: openReview },
     { label: t('Chat'), icon: MessagesSquare, run: () => openPanel('chat') },
-    ...(aiAvailable ? [{ label: t('Agent'), icon: Sparkles, run: openAi }] : []),
+    ...(aiAvailable ? [{ label: t('Agent'), icon: Bot, run: openAi }] : []),
     { label: t('Settings'), icon: Settings2, run: () => setSettingsOpen(true) },
     { label: t('Keyboard shortcuts'), icon: Keyboard, run: () => setShortcutsOpen(true) },
   ]
@@ -1199,11 +1208,15 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
       status={aiStatus!}
       onChoose={chooseAiModel}
       paths={aiPaths}
-      quote={quote}
-      context={{ errors: errorCount, selection: selection && doc ? { path: doc.path, ...selection } : undefined }}
-      onSend={(text, include, skill) => {
-        sendToAi(text, include, undefined, result, skill)
-        setQuote(undefined)
+      quotes={quotes}
+      onQuote={askWithQuote}
+      onRemoveQuote={index => setQuotes(items => items.filter((_, i) => i !== index))}
+      errors={errorCount}
+      onSend={async (text, errors, skill) => {
+        const sent = await sendToAi(text, { errors, quotes }, undefined, result, skill)
+        if (!sent) return false
+        setQuotes(items => items.filter(q => !quotes.includes(q)))
+        return true
       }}
       onApplied={res => {
         if (res?.compile) {
@@ -1272,10 +1285,10 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
 
   return (
     <div className="flex h-full flex-col bg-background">
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b bg-card px-2 sm:h-14 sm:px-4">
+      <header className="grid h-12 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 border-b bg-card px-2 sm:h-14 sm:px-4">
         <Tooltip>
           <TooltipTrigger asChild>
-            <a href="#/" aria-label={t('Back to workspace')} className="flex shrink-0 items-center gap-2 rounded-md pr-1">
+            <a href="#/" aria-label={t('Back to workspace')} className="flex items-center gap-2 justify-self-start rounded-md pr-1">
               <LogoMark className="size-8" />
               <span className="text-lg font-semibold tracking-tight max-sm:hidden">ColTex</span>
             </a>
@@ -1283,8 +1296,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
           <TooltipContent>{t('Back to workspace')}</TooltipContent>
         </Tooltip>
 
-        <div className="flex min-w-0 flex-1 items-center gap-1 sm:gap-2">
-          <span aria-hidden="true" className="hidden select-none text-lg font-light text-muted-foreground/60 sm:inline">/</span>
+        <div className="flex min-w-0 max-w-[45vw] items-center justify-center gap-1 sm:gap-2">
           <ProjectName name={project?.name} canEdit={canEdit} onRename={name => run(() => update({ name }))} />
           {role === 'viewer' && <Badge variant="secondary" className="shrink-0">{t('Read only')}</Badge>}
           {role === 'reviewer' && (
@@ -1312,7 +1324,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
           <SyncStatus connected={connected} unsynced={unsynced} hasDoc={!!doc} />
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex items-center gap-1.5 justify-self-end">
           <div className="hidden sm:contents">
             <PresenceAvatars peers={peers} />
           </div>
@@ -1370,7 +1382,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
             },
             ...collaboration,
             ...(aiAvailable
-              ? [{ id: 'ai', icon: Sparkles, label: t('Agent'), active: aiOpen, onClick: () => aiOpen ? closeNavigation() : openAi() }]
+              ? [{ id: 'ai', icon: Bot, label: t('Agent'), active: aiOpen, onClick: () => aiOpen ? closeNavigation() : openAi() }]
               : []),
           ]}
           bottom={[
@@ -1378,7 +1390,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
             { id: 'settings', icon: Settings2, label: t('Settings'), active: settingsOpen, onClick: () => setSettingsOpen(true) },
           ]}
         />
-        <EditorWorkspace compact={compact} expanded={wideDiff} tool={navigation} panel={panel}>
+        <EditorWorkspace compact={compact} tool={navigation} panel={panel}>
           <ResizablePanelGroup orientation="horizontal" groupRef={splitGroup}
             onLayoutChanged={(sizes, { isUserInteraction }) => {
               // A dock, breakpoint or separate PDF window must not change the saved layout.
@@ -1424,7 +1436,6 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
         canEdit={canEdit}
         isOwner={role === 'owner'}
         mainDocuments={mainDocuments}
-        target={target}
         spellOptions={spellOptions}
         onUpdate={patch => void run(() => update(patch))}
         onWordCount={() => setWordCountOpen(true)}

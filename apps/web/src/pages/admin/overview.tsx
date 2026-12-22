@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState, type ReactNode } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { motion } from 'motion/react'
 import { Bar, BarChart, CartesianGrid, Area, AreaChart, ReferenceLine, XAxis, YAxis } from 'recharts'
 import { Activity, Cpu, Database, FolderKanban, Gauge, HardDrive, Layers, Server, Users, Zap } from 'lucide-react'
@@ -6,16 +6,15 @@ import type { AdminStats, MonitorHistory, MonitorRange, ServiceHealth } from '@c
 import { PageHeader } from '@/components/shell/app-shell'
 import { StatCard } from '@/components/stat-card'
 import { Badge } from '@/components/ui/badge'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from '@/components/ui/chart'
-import { Progress } from '@/components/ui/progress'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { api } from '@/lib/api'
 import { formatBytes, formatNumber } from '@/lib/format'
 import { intlLocale, plural, t, tk } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
-import { chartPoint, memoryUsage, type MemoryUsage } from '@/lib/resource-usage'
+import { chartPoint, resourceValue } from '@/lib/resource-usage'
 
 const POLL_MS = 5000
 /** The history changes once a minute on the server. */
@@ -163,77 +162,43 @@ function ServiceCard({ service, index, extra }: { service: ServiceHealth; index:
   )
 }
 
-function percent(value: number) {
-  return value.toFixed(value < 1 ? 2 : 1) + '%'
+function coreNumber(value: number) {
+  return value.toLocaleString(intlLocale(), { maximumFractionDigits: value < 0.01 ? 4 : 3 })
 }
 
-function memoryDetail({ used, limit, host }: MemoryUsage) {
-  if (used === null) return
-  const base = limit ?? host
-  if (!base) return t('No limit')
-  const values = { share: percent(used / base * 100), size: formatBytes(base) }
-  return limit ? t('{share} of {size} container limit', values) : t('{share} of {size} host memory · no separate limit', values)
-}
-
-function CurrentUsage({ color, label, value, detail }: {
-  color: string; label: string; value?: string; detail?: string
-}) {
-  return (
-    <div className="min-w-0 tabular-nums">
-      <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-        <span className="size-2 shrink-0 rounded-full" style={{ background: color }} />{label}
-      </div>
-      <div className="text-xl font-semibold tracking-tight">{value ?? '—'}</div>
-      {detail && <div className="text-xs text-muted-foreground">{detail}</div>}
-    </div>
-  )
+function formatCores(value: number) {
+  return plural(value, '{n} core', '{n} cores', { n: coreNumber(value) })
 }
 
 // Keep zero as the baseline, with a labelled scale for small CPU shares.
 function chartMax(peak: number) {
   if (!peak) return 1
-  const top = Math.max(0.1, peak * 1.08)
+  const top = Math.max(0.001, peak * 1.08)
   const unit = 10 ** Math.floor(Math.log10(top))
   return Math.ceil(top / unit) * unit
 }
 
-function ResourcePanel({ metric, history, stats, memory }: {
-  metric: 'cpu' | 'memory'; history?: MonitorHistory; stats?: AdminStats; memory?: ReturnType<typeof memoryUsage>
+function ResourcePanel({ metric, history, stats }: {
+  metric: 'cpu' | 'memory'; history?: MonitorHistory; stats?: AdminStats
 }) {
   const cpu = metric === 'cpu'
-  const project = !!stats?.host.docker
-  const live = stats?.live
-  const primary = project ? t('ColTex total') : t('ColTex server')
-  const total = cpu ? (project ? live?.projectCpu : live?.serverCpu) : (project ? live?.projectMem : memory?.server.used)
-  const compiler = cpu ? (project ? live?.compilerCorePct : live?.compilerCpu) : (project && live ? live.compilerMem : memory?.compiler.used)
-  const format = (value?: number | null) => value == null ? undefined : cpu ? percent(value) : formatBytes(value)
+  const value = stats?.live && resourceValue(stats.live, metric, stats.host)
+  const scope = stats?.host.docker ? t('ColTex total') : t('ColTex server')
   return (
-    <section className="grid min-w-0 gap-3 p-4 xl:row-span-4 xl:grid-rows-subgrid">
-      <h3 className="flex items-center gap-2 font-semibold">{cpu ? <Cpu size={18} /> : <Gauge size={18} />}{cpu ? t('CPU') : t('Memory')}</h3>
-      <div className="grid grid-cols-2 gap-3">
-        <CurrentUsage color="var(--chart-1)" label={primary} value={format(total)}
-          detail={project && total == null ? t('Waiting for all four services') : undefined} />
-        <CurrentUsage color="var(--chart-3)" label={t('Compiler')} value={format(compiler)} />
+    <section className="grid min-w-0 gap-2 p-4 xl:row-span-2 xl:grid-rows-subgrid">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="flex items-center gap-2 font-semibold">
+          {cpu ? <Cpu size={18} /> : <Gauge size={18} />}{cpu ? t('CPU') : t('Memory')}
+        </h3>
+        <div className="flex items-baseline gap-2">
+          {stats && !stats.host.docker && <span className="text-xs text-muted-foreground">{scope}</span>}
+          <span className="text-xl font-semibold tracking-tight tabular-nums" title={scope}>
+            {value == null ? '—' : cpu ? formatCores(value) : formatBytes(value * 1024 ** 2)}
+          </span>
+        </div>
       </div>
-      {history ? <ResourceChart history={history} metric={metric} project={project} /> : <Skeleton className="h-56" />}
-      <p className="text-xs text-muted-foreground">{cpu
-        ? project ? t('100% equals one CPU core.') : t('Share of the CPUs each may use.')
-        : t('Peak memory used in each interval.')}</p>
+      {history && stats ? <ResourceChart history={history} metric={metric} project={stats.host.docker} cpus={stats.host.cpus} /> : <Skeleton className="h-56" />}
     </section>
-  )
-}
-
-function Meter({ label, value, max, detail }: { label: string; value?: number | null; max?: number | null; detail?: ReactNode }) {
-  const pct = value != null && max && max > 0 ? Math.min(100, (value / max) * 100) : null
-  return (
-    <div className="grid min-w-0 content-start gap-1.5">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-2 text-sm">
-        <span className="text-muted-foreground">{label}</span>
-        <span className="ml-auto font-medium tabular-nums">{detail ?? '—'}</span>
-        {pct !== null && <span className="w-11 text-right text-muted-foreground tabular-nums">{pct > 0 && pct < 1 ? percent(pct) : Math.round(pct) + '%'}</span>}
-      </div>
-      {pct !== null && <Progress aria-label={label} value={pct} className={cn('h-2', pct > 90 ? '[&>*]:bg-red-500' : pct > 75 ? '[&>*]:bg-amber-500' : '')} />}
-    </div>
   )
 }
 
@@ -241,12 +206,11 @@ function formatMB(value: number) {
   return `${Number(value.toFixed(value < 10 ? 2 : 1))} MB`
 }
 
-const ResourceChart = memo(function ResourceChart({ history, metric, project }: { history: MonitorHistory; project: boolean; metric: 'cpu' | 'memory' }) {
+const ResourceChart = memo(function ResourceChart({ history, metric, project, cpus }: { history: MonitorHistory; project: boolean; cpus: number; metric: 'cpu' | 'memory' }) {
   const config = {
-    primary: { label: project ? t('ColTex total') : t('ColTex server'), color: 'var(--chart-1)' },
-    compiler: { label: t('Compiler'), color: 'var(--chart-3)' },
+    usage: { label: project ? t('ColTex total') : t('ColTex server'), color: 'var(--chart-1)' },
   } satisfies ChartConfig
-  const data = history.points.map(p => chartPoint(p, metric, project))
+  const data = history.points.map(p => chartPoint(p, metric, { docker: project, cpus }))
   const first = data[0]?.at ?? 0
   const last = data.at(-1)?.at ?? 0
   return (
@@ -266,10 +230,10 @@ const ResourceChart = memo(function ResourceChart({ history, metric, project }: 
           tickFormatter={v => tickLabel(v as number, history.range)}
         />
         <YAxis
-          width={metric === 'cpu' ? 51 : 75}
+          width={75}
           tickLine={false}
           axisLine={false}
-          tickFormatter={v => metric === 'cpu' ? `${Number(Number(v).toFixed(3))}%` : formatMB(Number(v))}
+          tickFormatter={v => metric === 'cpu' ? coreNumber(Number(v)) : formatMB(Number(v))}
           domain={[0, metric === 'cpu' ? chartMax : 'auto']}
         />
         {history.restarts.map(r => (
@@ -288,43 +252,40 @@ const ResourceChart = memo(function ResourceChart({ history, metric, project }: 
                 const at = payload?.[0]?.payload?.at as number | undefined
                 return at ? tooltipLabel(at, history) : ''
               }}
-              formatter={(value, name) => (
+              formatter={value => (
                 <span className="flex w-full items-center justify-between gap-4">
                   <span className="flex items-center gap-1.5 text-muted-foreground">
-                    <span className="size-2 rounded-full" style={{ background: `var(--color-${String(name)})` }} />
-                    {name === 'primary' ? config.primary.label : t('Compiler')}
+                    <span className="size-2 rounded-full bg-chart-1" />
+                    {config.usage.label}
                   </span>
                   <span className="font-mono tabular-nums">
-                    {metric === 'cpu' ? `${value}%` : formatMB(Number(value))}
+                    {metric === 'cpu' ? formatCores(Number(value)) : formatMB(Number(value))}
                   </span>
                 </span>
               )}
             />
           }
         />
-        {(['primary', 'compiler'] as const).map(key => (
-          <Area
-            key={key}
-            dataKey={key}
-            type="linear"
-            fill={`var(--color-${key})`}
-            fillOpacity={0.13}
-            stroke={`var(--color-${key})`}
-            strokeWidth={2}
-            // A value with gaps on both sides draws no line: show it as a dot.
-            dot={(props: { cx?: number; cy?: number; index?: number }) => {
-              const i = props.index ?? 0
-              const lonely = data[i]?.[key] != null && data[i - 1]?.[key] == null && data[i + 1]?.[key] == null
-              return lonely && props.cx != null && props.cy != null ? (
-                <circle key={i} cx={props.cx} cy={props.cy} r={2.5} fill={`var(--color-${key})`} />
-              ) : (
-                <g key={i} />
-              )
-            }}
-            connectNulls={false}
-            isAnimationActive={false}
-          />
-        ))}
+        <Area
+          dataKey="usage"
+          type="linear"
+          fill="var(--color-usage)"
+          fillOpacity={0.13}
+          stroke="var(--color-usage)"
+          strokeWidth={2}
+          // A value with gaps on both sides draws no line: show it as a dot.
+          dot={(props: { cx?: number; cy?: number; index?: number }) => {
+            const i = props.index ?? 0
+            const lonely = data[i]?.usage != null && data[i - 1]?.usage == null && data[i + 1]?.usage == null
+            return lonely && props.cx != null && props.cy != null ? (
+              <circle key={i} cx={props.cx} cy={props.cy} r={2.5} fill="var(--color-usage)" />
+            ) : (
+              <g key={i} />
+            )
+          }}
+          connectNulls={false}
+          isAnimationActive={false}
+        />
       </AreaChart>
     </ChartContainer>
   )
@@ -378,12 +339,6 @@ export function AdminOverviewPage() {
   const [range, setRange] = useState<MonitorRange>('1h')
   const history = useHistory(range)
   const failRate = stats?.compiles.total ? Math.round((stats.compiles.failed / stats.compiles.total) * 100) : 0
-  const memory = stats && memoryUsage(stats)
-  // The totals and their breakdown should reflect the same sampling tick.
-  const sample = stats?.host.docker ? stats.live : null
-  const compiler = sample ? { used: sample.compilerMem, limit: sample.compilerMemLimit } : memory?.compiler
-  const server = sample && memory ? { ...memory.server, used: sample.serverMem } : memory?.server
-
   return (
     <>
       <PageHeader
@@ -452,46 +407,11 @@ export function AdminOverviewPage() {
       <Card className="mt-5 gap-0 overflow-hidden pb-0">
         <CardHeader className="border-b pb-4">
           <CardTitle className="flex items-center gap-2"><Activity size={17} />{t('Resource use')}</CardTitle>
-          {stats && <CardDescription>
-            {stats.host.docker ? `${t('ColTex server')} + ${t('Compiler')} + PostgreSQL + Valkey` : t('Host')} · {t('ColTex {version} · started {date}', {
-              version: stats.server.version, date: new Date(stats.server.startedAt).toLocaleString(intlLocale()),
-            })}
-          </CardDescription>}
         </CardHeader>
-        <div className="grid divide-y xl:grid-cols-2 xl:grid-rows-[auto_auto_auto_auto] xl:divide-x xl:divide-y-0">
+        <div className="grid divide-y xl:grid-cols-2 xl:grid-rows-[auto_auto] xl:divide-x xl:divide-y-0">
           <ResourcePanel metric="cpu" history={history} stats={stats} />
-          <ResourcePanel metric="memory" history={history} stats={stats} memory={memory} />
+          <ResourcePanel metric="memory" history={history} stats={stats} />
         </div>
-        <CardContent className="grid gap-x-8 gap-y-4 border-t bg-muted/20 py-5 lg:grid-cols-2">
-          {stats ? (
-            <>
-              <Meter
-                label={`${t('ColTex server')} · ${t('Memory')}`}
-                detail={server?.used == null ? undefined : `${formatBytes(server.used)} · ${memoryDetail(server)}`}
-              />
-              <Meter
-                label={`${t('Compiler')} · ${t('CPU')}`}
-                value={stats.live?.compilerCpu}
-                max={100}
-                detail={stats.live?.compilerCpus ? plural(stats.live.compilerCpus, '{n} CPU', '{n} CPUs') : undefined}
-              />
-              <Meter
-                label={t('Disk (data directory)')}
-                value={stats.disk && stats.disk.total - stats.disk.free}
-                max={stats.disk?.total}
-                detail={stats.disk && t('{free} free of {total}', { free: formatBytes(stats.disk.free), total: formatBytes(stats.disk.total) })}
-              />
-              <Meter
-                label={t('Compiler (memory limit)')}
-                value={compiler?.used}
-                max={compiler?.limit}
-                detail={compiler?.used == null ? undefined : compiler.limit
-                  ? `${formatBytes(compiler.used)} / ${formatBytes(compiler.limit)}`
-                  : t('{used} (no limit)', { used: formatBytes(compiler.used) })}
-              />
-            </>
-          ) : <Skeleton className="h-24" />}
-        </CardContent>
       </Card>
 
       <Card className="mt-5 grid min-w-0 gap-0 overflow-hidden py-0 xl:grid-cols-[minmax(0,1fr)_minmax(18rem,32%)]">

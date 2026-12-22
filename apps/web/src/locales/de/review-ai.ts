@@ -71,7 +71,6 @@ const messages: Record<string, string> = {
   'Previous chats': 'Frühere Chats',
   'Context compacted': 'Kontext komprimiert',
   Context: 'Kontext',
-  'Thinking: {level}': 'Denken: {level}',
   'Context window: {window} tokens': 'Kontextfenster: {window} Tokens',
   'Context: {used} of {window} tokens ({share}%)': 'Kontext: {used} von {window} Tokens ({share} %)',
   'No chats yet.': 'Noch keine Chats.',

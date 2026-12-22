@@ -71,7 +71,6 @@ const messages: Record<string, string> = {
   'Previous chats': 'Önceki sohbetler',
   'Context compacted': 'Bağlam sıkıştırıldı',
   Context: 'Bağlam',
-  'Thinking: {level}': 'Düşünme: {level}',
   'Context window: {window} tokens': 'Bağlam penceresi: {window} token',
   'Context: {used} of {window} tokens ({share}%)': 'Bağlam: {used} / {window} token (%{share})',
   'No chats yet.': 'Henüz sohbet yok.',

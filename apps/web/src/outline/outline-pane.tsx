@@ -55,6 +55,11 @@ export function useEditorOutline(editor: CodeEditorHandle | null) {
     const read = () => {
       timer = undefined
       const view = editor.getView()
+      // Showing or hiding the breadcrumb row mid-drag moves text under the pointer.
+      if (view?.contentDOM.matches(':active')) {
+        schedule()
+        return
+      }
       const result = view?.state.field(documentOutline, false)
       if (!view || !result || result.status === ProjectionStatus.Pending) return
       // ColTex: \newcommand{\method}{…} shows its text in titles, as in the visual editor.
@@ -80,7 +85,7 @@ export function useEditorOutline(editor: CodeEditorHandle | null) {
     const view = editor.getView()
     const onScroll = () => {
       const v = editor.getView()
-      if (!v) return
+      if (!v || v.contentDOM.matches(':active')) return
       const middle = v.lineBlockAtHeight(v.scrollDOM.scrollTop + v.scrollDOM.clientHeight / 2)
       setLine(v.state.doc.lineAt(middle.from).number)
     }

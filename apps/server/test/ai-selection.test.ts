@@ -14,3 +14,17 @@ test('PDF selections are quoted with their page range, not a source file or inst
     assert.equal(AiMessageBody.safeParse({ ...body, pdfSelection: { ...quote, ...patch } }).success, false)
   }
 })
+
+test('ordered quotes accept legacy requests and reject oversized or ambiguous input without truncation', () => {
+  const source = { path: 'main.tex', fromLine: 1, toLine: 1, text: 'Only this.' }
+  const pdf = { fromPage: 1, toPage: 2, text: 'PDF text' }
+  const text = 'Explain'
+  const legacy = userMessage(AiMessageBody.parse({ text, selection: source, pdfSelection: pdf }), [])
+  assert.deepEqual(userMessage(AiMessageBody.parse({ text, quotes: [source, pdf] }), []), legacy)
+  for (const invalid of [
+    { quotes: [source], selection: source },
+    { quotes: [{ ...source, fromLine: 2 }] },
+    { quotes: [source, { replyId: 'x', text: 'a'.repeat(50_000) }] },
+    { quotes: Array(33).fill(source) },
+  ]) assert.equal(AiMessageBody.safeParse({ text, ...invalid }).success, false)
+})

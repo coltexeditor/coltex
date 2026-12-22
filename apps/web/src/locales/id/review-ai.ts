@@ -71,7 +71,6 @@ const messages: Record<string, string> = {
   'Previous chats': 'Obrolan sebelumnya',
   'Context compacted': 'Konteks dipadatkan',
   Context: 'Konteks',
-  'Thinking: {level}': 'Penalaran: {level}',
   'Context window: {window} tokens': 'Jendela konteks: {window} token',
   'Context: {used} of {window} tokens ({share}%)': 'Konteks: {used} dari {window} token ({share}%)',
   'No chats yet.': 'Belum ada obrolan.',

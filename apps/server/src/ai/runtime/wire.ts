@@ -4,7 +4,7 @@ import type { CustomAiProvider, ThinkingLevel } from '@coltex/shared'
 
 /** The version is a contract between independently deployed programs, not a Pi version. */
 export const RUNTIME_API = 1
-export type ChatModel = Model<Api> & { levels?: ThinkingLevel[]; clamped?: Record<ThinkingLevel, ThinkingLevel> }
+export type ChatModel = Model<Api> & { defaultThinking?: ThinkingLevel; levels?: ThinkingLevel[]; clamped?: Record<ThinkingLevel, ThinkingLevel> }
 export type Catalog = {
   id: string
   name: string
@@ -27,7 +27,7 @@ export type Command =
   | { method: 'available' }
   | { method: 'auth' | 'key' | 'logout'; provider: string }
   | { method: 'login'; provider: string; type: AuthType; deviceId: string }
-  | { method: 'complete'; model: ChatModel; context: Context }
+  | { method: 'complete'; model: ChatModel; context: Context; reasoning?: Exclude<ThinkingLevel, 'off'> }
   | Turn
   | { method: 'read' | 'delete' | 'modify'; provider: string }
   | { method: 'list' }

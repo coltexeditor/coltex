@@ -1,42 +1,19 @@
-import type { AdminStats, MonitorPoint } from '@coltex/shared'
+import type { AdminStats, MonitorPoint, ResourceSample } from '@coltex/shared'
 
-export type MemoryUsage = {
-  used: number | null
-  limit: number | null
-  host?: number
+type Host = Pick<AdminStats['host'], 'docker' | 'cpus'>
+type Metric = 'cpu' | 'memory'
+
+/** Both the live readings and history use cores and MB. Only a standalone
+ * server reports its own CPU as a fraction of the machine's available CPUs. */
+export function resourceValue(point: MonitorPoint | ResourceSample, metric: Metric, host: Host) {
+  if (metric === 'cpu') {
+    const percent = host.docker ? point.projectCpu : point.serverCpu == null ? null : point.serverCpu * host.cpus
+    return percent == null ? null : percent / 100
+  }
+  const bytes = host.docker ? point.projectMem : point.serverMem
+  return bytes == null ? null : bytes / 1024 ** 2
 }
 
-/** The server sample already substitutes host RAM for a missing limit. Only
- * the container report tells us whether the server has its own limit. */
-export function memoryUsage(stats: Pick<AdminStats, 'containers' | 'host' | 'live' | 'process'>): Record<'server' | 'compiler', MemoryUsage> {
-  const server = stats.containers.find(c => c.id === 'server')
-  const workers = stats.containers.filter(c => c.id === 'compiler')
-  return {
-    server: {
-      used: server?.used ?? stats.live?.serverMem ?? stats.process.rss,
-      limit: server?.limit ?? null,
-      host: stats.host.memTotal,
-    },
-    // As in the history sampler, a single uncapped worker rules out a total quota.
-    compiler: workers.length ? {
-      used: workers.reduce((sum, c) => sum + c.used, 0),
-      limit: workers.every(c => c.limit) ? workers.reduce((sum, c) => sum + c.limit!, 0) : null,
-    } : {
-      used: stats.live?.compilerMem ?? null,
-      limit: stats.live?.compilerMemLimit ?? null,
-    },
-  }
-}
-
-const mb = (bytes: number | null) => bytes === null ? null : bytes / (1024 * 1024)
-
-/** Both memory series use the same unit regardless of changes to quotas. */
-export function chartPoint(point: MonitorPoint, metric: 'cpu' | 'memory', project = false) {
-  return {
-    at: Date.parse(point.at),
-    primary: metric === 'cpu'
-      ? project ? point.projectCpu ?? null : point.serverCpu
-      : mb(project ? point.projectMem ?? null : point.serverMem),
-    compiler: metric === 'cpu' ? project ? point.compilerCorePct ?? null : point.compilerCpu : mb(point.compilerMem),
-  }
+export function chartPoint(point: MonitorPoint, metric: Metric, host: Host) {
+  return { at: Date.parse(point.at), usage: resourceValue(point, metric, host) }
 }

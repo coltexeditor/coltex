@@ -71,7 +71,6 @@ const messages: Record<string, string> = {
   'Previous chats': 'Các cuộc trò chuyện trước',
   'Context compacted': 'Đã nén ngữ cảnh',
   Context: 'Ngữ cảnh',
-  'Thinking: {level}': 'Suy nghĩ: {level}',
   'Context window: {window} tokens': 'Cửa sổ ngữ cảnh: {window} token',
   'Context: {used} of {window} tokens ({share}%)': 'Ngữ cảnh: {used} / {window} token ({share}%)',
   'No chats yet.': 'Chưa có cuộc trò chuyện nào.',

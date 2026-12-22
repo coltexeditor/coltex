@@ -1,5 +1,12 @@
 // Vietnamese messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'From previous': 'Từ bản trước',
+  'To current': 'Đến bản hiện tại',
+  'Empty project': 'Dự án trống',
+  'Ask Agent': 'Hỏi Agent',
+  'Agent reply': 'Phản hồi của Agent',
+  'Remove quote': 'Bỏ trích dẫn',
+  'Follow up': 'Hỏi tiếp',
   // Editor page: header and toolbar
   'Back to workspace': 'Quay lại không gian làm việc',
   'Read only': 'Chỉ đọc',
@@ -562,7 +569,11 @@ const messages: Record<string, string> = {
   'You review every change before it is applied. MCP agents’ edits become your suggestions.': 'Bạn xem xét mọi thay đổi trước khi áp dụng. Chỉnh sửa của tác tử MCP trở thành đề xuất của bạn.',
   'Changes are applied when the agent finishes, and rolled back if the build gets worse.': 'Thay đổi được áp dụng khi tác tử hoàn tất, và được hoàn nguyên nếu kết quả biên dịch tệ hơn.',
   'As Auto, and agents may also delete, move and rename files.': 'Như Tự động, và tác tử còn có thể xóa, di chuyển và đổi tên tệp.',
-  'Permission: {permission}': 'Quyền: {permission}',
+  '{n} quote': '{n} trích dẫn',
+  '{n} quotes': '{n} trích dẫn',
+  'Last model request': 'Yêu cầu gần nhất đến mô hình',
+  'Cache hits': 'Token trúng bộ nhớ đệm',
+  'Cache hit rate': 'Tỷ lệ trúng bộ nhớ đệm',
   'Left {period}': 'Còn lại {period}',
   'Usage limit': 'Giới hạn mức dùng',
   'Last {n} day': '{n} ngày qua',

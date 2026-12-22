@@ -231,6 +231,22 @@ const reviewTheme = EditorView.baseTheme({
     animation: 'cm-review-pop 0.14s ease-out',
   },
   '.cm-review-add:hover': { background: 'var(--primary)', color: 'var(--primary-foreground)', borderColor: 'var(--primary)' },
+  '.cm-tooltip.cm-selection-actions': {
+    display: 'flex', alignItems: 'center', padding: '4px', gap: '4px', overflow: 'visible',
+    maxWidth: 'calc(100vw - 12px)', color: 'var(--popover-foreground)',
+    background: 'var(--popover)', border: '1px solid var(--border)', borderRadius: '10px',
+    boxShadow: '0 4px 16px rgb(0 0 0 / 15%)',
+  },
+  '&:not(:focus-within) .cm-selection-actions, &:has(.cm-content:active) .cm-selection-actions': { visibility: 'hidden' },
+  '.cm-selection-actions button': {
+    display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px',
+    minHeight: '32px', padding: '4px 10px', borderRadius: '6px', cursor: 'pointer',
+    font: '500 14px/1.3 var(--font-sans, system-ui)', whiteSpace: 'normal',
+  },
+  '.cm-selection-actions button:hover': { background: 'var(--accent)', color: 'var(--accent-foreground)' },
+  '.cm-selection-actions svg': { flexShrink: '0', width: '16px', height: '16px' },
+  '.cm-selection-actions .cm-tooltip-arrow:before': { borderTopColor: 'var(--border)', borderBottomColor: 'var(--border)' },
+  '.cm-selection-actions .cm-tooltip-arrow:after': { borderTopColor: 'var(--popover)', borderBottomColor: 'var(--popover)' },
   '@keyframes cm-review-pop': {
     from: { opacity: '0', transform: 'translateY(4px) scale(0.96)' },
     to: { opacity: '1', transform: 'none' },
@@ -240,50 +256,46 @@ const reviewTheme = EditorView.baseTheme({
 const COMMENT_ICON =
   '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"/><path d="M12 8v6"/><path d="M9 11h6"/></svg>'
 
+const AGENT_ICON =
+  '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8M2 14h2m16 0h2M9 13v2m6-2v2"/><rect x="4" y="8" width="16" height="12" rx="2"/></svg>'
+
 function commentTooltip(config: ReviewConfig): Extension {
   return StateField.define<readonly Tooltip[]>({
     create: () => [],
     update(prev, tr) {
-      const { to, empty } = tr.state.selection.main
+      const { from, to, empty } = tr.state.selection.main
       if (empty || tr.state.field(reviewField).draft) return []
-      // Same spot: keep the tooltip so it isn't rebuilt (and re-animated) on every update.
-      if (prev[0]?.pos === to) return prev
-      return [
-        {
-          pos: to,
-          above: false,
-          strictSide: false,
-          arrow: false,
-          create: view => {
-            const dom = document.createElement('div')
-            dom.className = 'cm-review-tooltip'
+      if (prev[0]?.pos === from && prev[0].end === to) return prev
+      return [{
+        pos: from, end: to, above: true, arrow: true,
+        create: view => {
+          const dom = document.createElement('div')
+          dom.className = 'cm-selection-actions'
+          dom.setAttribute('role', 'group')
+          dom.onmousedown = e => e.preventDefault()
+          const action = (icon: string, label: string, run: () => void) => {
             const button = document.createElement('button')
             button.type = 'button'
-            button.className = 'cm-review-add'
-            button.innerHTML = COMMENT_ICON
-            const label = document.createElement('span')
-            label.textContent = t('Comment')
+            button.innerHTML = icon
             button.append(label)
-            // mousedown, not click: keep the editor selection.
-            button.addEventListener('mousedown', e => {
-              e.preventDefault()
-              const sel = view.state.selection.main
-              config.onAddComment(sel.from, sel.to)
-            })
+            button.onclick = run
             dom.append(button)
-            if (config.onAskAi) {
-              const ask = document.createElement('button')
-              ask.type = 'button'
-              ask.className = 'cm-review-add'
-              ask.textContent = t('Agent')
-              ask.addEventListener('mousedown', e => e.preventDefault())
-              ask.addEventListener('click', () => config.onAskAi?.())
-              dom.append(ask)
-            }
-            return { dom, offset: { x: 0, y: 6 } }
-          },
+          }
+          action(COMMENT_ICON, t('Add comment'), () => config.onAddComment(from, to))
+          if (config.onAskAi) action(AGENT_ICON, t('Ask Agent'), () => config.onAskAi?.())
+          return {
+            dom, offset: { x: 0, y: 6 },
+            // Leave the whole selection clear even when CodeMirror flips the bar below it.
+            getCoords() {
+              const start = view.coordsAtPos(from, 1)
+              const end = view.coordsAtPos(to, -1)
+              if (!start || !end) return (start ?? end ?? view.dom.getBoundingClientRect())
+              const x = start.top === end.top ? (start.left + end.left) / 2 : start.left
+              return { left: x, right: x, top: start.top, bottom: end.bottom }
+            },
+          }
         },
-      ]
+      }]
     },
     provide: f => showTooltip.computeN([f], state => state.field(f)),
   })

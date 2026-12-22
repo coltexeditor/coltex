@@ -25,6 +25,7 @@ import {
   AiSettings,
   ThinkingLevel,
   type AiAdminState,
+  type AiAutoRouting,
   type AiGroup,
   type AiGroupBody,
   type AiSettingsPatch,
@@ -67,6 +68,7 @@ export function modelInfo(model: Model<Api>): AiModelInfo {
     // A self-hosted model's limits are its server's (see customProvider): unknown here.
     contextWindow: model.maxTokens === 0 ? 0 : model.contextWindow,
     reasoning: model.reasoning,
+    defaultThinking: (model as ChatModel).defaultThinking,
     thinkingLevels: (model as ChatModel).levels ?? getSupportedThinkingLevels(model),
   }
 }
@@ -235,7 +237,8 @@ export class AiService {
   }
 
   async updateSettings(patch: AiSettingsPatch): Promise<AiSettings> {
-    const next = withServices(AiSettings.parse({ ...this.settings, ...patch }))
+    const { customKey, ...settings } = patch
+    const next = withServices(AiSettings.parse({ ...this.settings, ...settings }))
     const ids = new Set<string>()
     for (const p of next.customProviders) {
       if (ids.has(p.id)) throw new BadRequestError(`Duplicate provider id ${p.id}`)
@@ -244,6 +247,7 @@ export class AiService {
       }
       ids.add(p.id)
     }
+    if (customKey && (!settings.customProviders || !ids.has(customKey.providerId))) throw new BadRequestError('Unknown endpoint')
     for (const ref of [next.auto.judge, next.auto.light, next.auto.strong]) {
       if (!ref) continue
       const provider = next.customProviders.find(p => p.id === ref.provider)
@@ -252,6 +256,17 @@ export class AiService {
       if (!known) throw new BadRequestError(`Unknown model ${ref.provider}/${ref.id}`)
     }
     for (const id of next.web.nativeOff) if (!NATIVE_SEARCH[id]) throw new BadRequestError(`${id} has no web search ColTex can use`)
+    // Never reuse a credential for a new destination, even when an ID is recycled.
+    for (const old of this.settings.customProviders) {
+      const provider = next.customProviders.find(p => p.id === old.id)
+      if (!provider || provider.baseUrl !== old.baseUrl) {
+        for (const login of this.logins.values()) if (login.providerId === old.id) login.cancel()
+        await this.credentials.delete(old.id)
+      }
+    }
+    for (const provider of next.customProviders) {
+      if (!this.settings.customProviders.some(p => p.id === provider.id)) await this.credentials.delete(provider.id)
+    }
     await this.db
       .insert(appSettings)
       .values({ key: SETTINGS_KEY, value: next })
@@ -259,6 +274,12 @@ export class AiService {
     this.applyCustomProviders(this.settings.customProviders, next.customProviders)
     this.settings = next
     await this.runtime?.configure(next.customProviders)
+    if (customKey) {
+      const { providerId, key } = customKey
+      if (key === null) await this.credentials.delete(providerId)
+      else await this.credentials.modify(providerId, async () => ({ type: 'api_key', key }))
+      this.health.reset(providerId)
+    }
     return next
   }
 
@@ -417,7 +438,8 @@ export class AiService {
     const preference = pick ?? (await this.savedPreference(u.id))
     const model = find(preference?.model) ?? find(this.settings.auto.strong) ?? find(this.settings.auto.light) ?? models[0]
     if (!model) return undefined
-    return { model, thinkingLevel: thinkingFor(model, preference?.thinkingLevel ?? DEFAULT_THINKING) }
+    const saved = preference && sameModel(preference.model, model) ? preference.thinkingLevel : undefined
+    return { model, thinkingLevel: thinkingFor(model, saved ?? (model as ChatModel).defaultThinking ?? preference?.thinkingLevel ?? DEFAULT_THINKING) }
   }
 
   async setPreference(u: SessionUser, pick: AiPreference): Promise<AiStatus> {
@@ -471,9 +493,9 @@ export class AiService {
       model: modelInfo(choice.model),
       thinkingLevel: choice.thinkingLevel,
       models: allowed.map(modelInfo),
-      auto: { available: auto.available, on, light: auto.light ? modelInfo(auto.light) : null, strong: auto.strong ? modelInfo(auto.strong) : null },
+      auto: { available: auto.available, on, light: auto.light ? modelInfo(auto.light.model) : null, strong: auto.strong ? modelInfo(auto.strong.model) : null },
       // With Auto either model may answer.
-      web: (await Promise.all((on ? [auto.light, auto.strong] : [choice.model]).map(m => m && this.webAccess(m)))).some(w => w?.read),
+      web: (await Promise.all((on ? [auto.light?.model, auto.strong?.model] : [choice.model]).map(m => m && this.webAccess(m)))).some(w => w?.read),
     }
   }
 
@@ -487,19 +509,23 @@ export class AiService {
   private async autoModels(u: SessionUser, allowed?: Model<Api>[]) {
     const { judge, light, strong } = this.settings.auto
     const models = allowed ?? (await this.allowedModels(u))
-    const find = (ref: AiModelRef | null, list: readonly Model<Api>[]) => (ref ? list.find(m => sameModel(ref, m)) : undefined)
+    const find = (ref: AiAutoRouting['judge'], list: readonly Model<Api>[]): AiChoice | undefined => {
+      if (!ref) return undefined
+      const model = list.find(m => sameModel(ref, m))
+      return model && { model, thinkingLevel: thinkingFor(model, ref.thinkingLevel) }
+    }
     const available = await this.backend.getAvailable()
     const picked = { judge: find(judge, available), light: find(light, models), strong: find(strong, models) }
     return { ...picked, available: !!(picked.judge && picked.light && picked.strong) }
   }
 
   /** Ask the judge which tier a message needs. Failures and timeouts go to the strong model. */
-  private async classify(judge: Model<Api>, input: { text: string; context: string }, previous: Tier | undefined, record: (usage: Usage) => void): Promise<Tier> {
+  private async classify({ model: judge, thinkingLevel }: AiChoice, input: { text: string; context: string }, previous: Tier | undefined, record: (usage: Usage) => void): Promise<Tier> {
     try {
       const res = await this.backend.completeSimple(
         judge,
         { messages: [{ role: 'user', content: judgePrompt(input.text, input.context, previous), timestamp: Date.now() }] },
-        { signal: AbortSignal.timeout(JUDGE_TIMEOUT_MS) },
+        { signal: AbortSignal.timeout(JUDGE_TIMEOUT_MS), reasoning: thinkingLevel === 'off' ? undefined : thinkingLevel },
       )
       record(res.usage)
       if (res.stopReason === 'error') {
@@ -538,12 +564,9 @@ export class AiService {
     if (preference ? preference.auto : true) {
       const auto = await this.autoModels(u, allowed)
       if (auto.available) {
-        const tier = await this.classify(auto.judge!, input, previous, usage => record(auto.judge!, usage))
-        const model = tier === 'light' ? auto.light! : auto.strong!
-        // Light questions get a quick answer; strong ones the person's thinking level, or a high one.
-        const level = tier === 'light' ? 'off' : !preference || preference.thinkingLevel === 'off' ? 'high' : preference.thinkingLevel
-        plan = { model, thinkingLevel: thinkingFor(model, level), tier, notices }
-        notices.push(tier === 'light' ? `Auto: ${model.name} for a quick answer` : `Auto: ${model.name} for this task`)
+        const judge = auto.judge!
+        const tier = await this.classify(judge, input, previous, usage => record(judge.model, usage))
+        plan = { ...auto[tier]!, tier, notices }
       }
     }
     if (!plan) {
@@ -561,6 +584,8 @@ export class AiService {
         plan = { ...plan, model: fallback, thinkingLevel: thinkingFor(fallback, plan.thinkingLevel) }
       }
     }
+    // Report the actual model after any provider fallback.
+    if (plan.tier) notices.unshift(plan.tier === 'light' ? `Auto: ${plan.model.name} for a quick answer` : `Auto: ${plan.model.name} for this task`)
     return plan
   }
 
@@ -757,10 +782,11 @@ export class AiService {
     const model = this.backend.getModel(ref.provider, ref.id)
     if (!model) throw new NotFoundError(`Unknown model ${ref.provider}/${ref.id}`)
     const started = Date.now()
+    const level = (model as ChatModel).defaultThinking
     const res = await this.backend.completeSimple(
       model,
       { messages: [{ role: 'user', content: 'Reply with the single word: ready', timestamp: Date.now() }] },
-      { signal: AbortSignal.timeout(60_000) },
+      { signal: AbortSignal.timeout(60_000), reasoning: level === 'off' ? undefined : level },
     )
     const ms = Date.now() - started
     if (res.stopReason === 'error' || res.stopReason === 'aborted') {

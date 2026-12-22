@@ -70,6 +70,7 @@ export class SkillWorkshop extends AgentChat {
       lastApplied: null,
       model: model ? modelInfo(model) : null,
       contextTokens: this.context,
+      lastRequestCache: this.lastRequestCache(),
     }
   }
 
@@ -106,6 +107,7 @@ export class SkillWorkshop extends AgentChat {
         tools,
         messages: this.restored,
       },
+      onProviderStreamEvent: this.cacheReporting.observe,
       streamFn: (m, context, options) => this.ai.models.streamSimple(m, context, options),
       sessionId: this.id,
       toolExecution: 'sequential',

@@ -39,6 +39,17 @@ const IMAGE = /\.(png|jpe?g|gif|svg|webp)$/i
 const time = (iso: string) => new Date(iso).toLocaleTimeString(intlLocale(), { hour: '2-digit', minute: '2-digit' })
 const fullDate = (iso: string) => new Date(iso).toLocaleString(intlLocale(), { dateStyle: 'medium', timeStyle: 'short' })
 
+function SnapshotStamp({ id, at }: { id: string; at?: string }) {
+  return (
+    <span className="flex flex-wrap items-baseline gap-x-1.5" title={id}>
+      <code className="font-semibold">{id.slice(0, 7)}</code>
+      {at && <time dateTime={at} className="text-muted-foreground tabular-nums">
+        {new Date(at).toLocaleString(intlLocale(), { dateStyle: 'short', timeStyle: 'medium' })}
+      </time>}
+    </span>
+  )
+}
+
 /** What a version did: its kind, or the message given when it was saved by hand. */
 function versionLabel(v: HistoryVersion): string {
   if (v.kind === 'commit') return v.message
@@ -112,6 +123,21 @@ export function HistoryView({ projectId, canEdit, onClose, onRestored }: Props) 
       setError((e as Error).message)
     }
   }
+
+  // The parent of the oldest visible snapshot may be on the next page.
+  const fromId = range?.[0]
+  const loadedFrom = versions.find(v => v.id === fromId)
+  const [parent, setParent] = useState<HistoryVersion>()
+  const from = loadedFrom ?? (parent?.id === fromId ? parent : undefined)
+  const to = mode === 'version' ? selected : latest
+  useEffect(() => {
+    if (!fromId || from) return
+    let stale = false
+    api.historyVersion(projectId, fromId)
+      .then(v => { if (!stale) setParent(v) })
+      .catch(e => { if (!stale) setError((e as Error).message) })
+    return () => { stale = true }
+  }, [projectId, fromId, from])
 
   // Files changed in the current comparison.
   useEffect(() => {
@@ -219,8 +245,8 @@ export function HistoryView({ projectId, canEdit, onClose, onRestored }: Props) 
     <div className="grid min-w-0 flex-1 grid-cols-2 gap-1 rounded-lg border bg-muted p-0.5 text-sm" role="radiogroup" aria-label={t('Compare')}>
       {(
         [
-          ['version', tk('Changes')],
-          ['current', tk('Compare')],
+          ['version', tk('From previous')],
+          ['current', tk('To current')],
         ] as const
       ).map(([m, label]) => (
         <button
@@ -277,9 +303,13 @@ export function HistoryView({ projectId, canEdit, onClose, onRestored }: Props) 
           {/* Diff */}
           <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-card">
             <div className="flex min-h-panel-bar shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-3 py-1 text-sm">
-              {selected && <h2 className="font-semibold" aria-live="polite">
-                {mode === 'current' ? t('Selected → current') : selected.parent ? t('Previous → selected') : t('Empty → selected')}
-              </h2>}
+              {to && (
+                <h2 className="flex w-full flex-wrap items-center gap-x-2 gap-y-0.5 text-xs" aria-live="polite">
+                  {fromId ? <SnapshotStamp id={fromId} at={from?.at} /> : t('Empty project')}
+                  <span className="text-muted-foreground">→</span>
+                  <SnapshotStamp id={to.id} at={to.at} />
+                </h2>
+              )}
               {change ? (
                 <>
                   <FileText className="size-4 shrink-0 text-muted-foreground" />
@@ -489,8 +519,8 @@ export function HistoryView({ projectId, canEdit, onClose, onRestored }: Props) 
 }
 
 /**
- * Restore one file. In "Changes" mode the selected version's copy is
- * restored; in "Compare" mode too (the comparison starts from it).
+ * Restore one file. In "From previous" mode the selected version's copy is
+ * restored; in "To current" mode too (the comparison starts from it).
  */
 function FileRestoreButton(props: {
   change: HistoryFileChange
@@ -500,8 +530,8 @@ function FileRestoreButton(props: {
   onRestore: (version: HistoryVersion, path: string) => void
 }) {
   const { change, mode, selected } = props
-  // The selected version's copy of the file: gone if it was deleted in "Changes" mode,
-  // or if it was added after the selected version in "Compare" mode.
+  // The selected version's copy of the file: gone if it was deleted in "From previous" mode,
+  // or if it was added after the selected version in "To current" mode.
   const existsInSelected = mode === 'version' ? change.status !== 'deleted' : change.status !== 'added'
   const path = mode === 'current' && change.status === 'renamed' ? change.from! : change.path
   if (!existsInSelected) return null

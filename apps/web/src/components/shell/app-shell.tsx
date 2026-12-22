@@ -268,7 +268,7 @@ function AppSidebar({ user, route }: { user: SessionUser; route: string }) {
       <SidebarHeader>
         <SidebarMenu>
           <SidebarMenuItem>
-            <SidebarMenuButton size="lg" asChild>
+            <SidebarMenuButton size="lg" asChild className="[&_svg]:size-[60%]">
               <a href="#/">
                 <Logo />
               </a>

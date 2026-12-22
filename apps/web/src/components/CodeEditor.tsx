@@ -66,7 +66,7 @@ export type CodeEditorHandle = {
   /** 1-based line and 0-based column of the main cursor. */
   getCursor: () => { line: number; column: number } | undefined
   /** The main selection, if it is not empty. Lines are 1-based. */
-  getSelection: () => { fromLine: number; toLine: number; text: string } | undefined
+  getSelection: () => EditorSelection | undefined
   /** Select a range and scroll it into view. */
   selectRange: (from: number, to: number) => void
   /** Review: highlight a thread or change, show the range being commented on, re-run highlights. */
@@ -84,7 +84,16 @@ export type CodeEditorHandle = {
 /** Review options; callbacks may change between renders (the latest ones are used). */
 export type EditorReview = Omit<ReviewConfig, 'ydoc'>
 
-export type EditorSelection = { fromLine: number; toLine: number }
+type EditorSelection = { fromLine: number; toLine: number; text: string }
+
+function selectedText(state: EditorState, { from, to }: { from: number; to: number }): EditorSelection {
+  return {
+    fromLine: state.doc.lineAt(from).number,
+    // CodeMirror's end is exclusive, including a selection ending just before the next line.
+    toLine: state.doc.lineAt(to - 1).number,
+    text: state.sliceDoc(from, to),
+  }
+}
 
 /** Spell checking: the project's language ('' = off) and the Hunspell worker for it (once loaded). */
 export type EditorSpelling = { language: SpellCheckLanguage; manager?: HunspellManager }
@@ -104,8 +113,6 @@ type Props = {
   onLocate: () => void
   /** Ctrl/Cmd+F (or the person's key for Search), with the selected text; without it the editor's own find panel opens. */
   onFind?: (selection: string) => void
-  /** The selected line range changed (undefined when nothing is selected). */
-  onSelectionChange?: (selection: EditorSelection | undefined) => void
   /** Comments and tracked changes. */
   review?: EditorReview
   proposal?: DraftPreview
@@ -380,14 +387,14 @@ const diagnosticsTheme = EditorView.theme({
 })
 
 export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEditor(
-  { docKey, path, collab, readOnly = false, metadata, onChange, onSave, onLocate, onFind, onSelectionChange, review, proposal, spelling, visual = false, visualFiles, annotations },
+  { docKey, path, collab, readOnly = false, metadata, onChange, onSave, onLocate, onFind, review, proposal, spelling, visual = false, visualFiles, annotations },
   ref,
 ) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView>(null)
   // Keep latest callbacks without rebuilding the editor.
-  const callbacks = useRef({ onChange, onSave, onLocate, onSelectionChange, onFind })
-  callbacks.current = { onChange, onSave, onLocate, onSelectionChange, onFind }
+  const callbacks = useRef({ onChange, onSave, onLocate, onFind })
+  callbacks.current = { onChange, onSave, onLocate, onFind }
   // Stable, so the shortcut keymap can be rebuilt without the editor.
   const shortcutActions = useRef<{ save: Command; find: Command; locate: Command }>({
     save: () => {
@@ -512,12 +519,6 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
         EditorView.updateListener.of(u => {
           if (u.docChanged || u.selectionSet || u.focusChanged) for (const l of listeners.current) l()
           if (u.docChanged) callbacks.current.onChange(u.state.doc.toString())
-          if (u.selectionSet || u.docChanged) {
-            const { from, to, empty } = u.state.selection.main
-            callbacks.current.onSelectionChange?.(
-              empty ? undefined : { fromLine: u.state.doc.lineAt(from).number, toLine: u.state.doc.lineAt(to).number },
-            )
-          }
         }),
       ],
     })
@@ -526,7 +527,6 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
     if (latestAnnotations.current) showAnnotations(v, latestAnnotations.current)
     if (languageFor(path) === 'latex') v.dispatch(setSyntaxValidation(prefs.codeCheck && codeChecked(path)))
     callbacks.current.onChange(state.doc.toString())
-    callbacks.current.onSelectionChange?.(undefined)
     view.current = v
     for (const l of listeners.current) l()
     return () => {
@@ -628,11 +628,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
       if (!v) return undefined
       const { from, to, empty } = v.state.selection.main
       if (empty) return undefined
-      return {
-        fromLine: v.state.doc.lineAt(from).number,
-        toLine: v.state.doc.lineAt(to).number,
-        text: v.state.sliceDoc(from, to),
-      }
+      return selectedText(v.state, { from, to })
     },
     selectRange(from: number, to: number) {
       const v = view.current

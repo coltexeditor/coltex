@@ -1,9 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { AiApplyBody, AiItem, AiMessageBody, AiPreference, AiSaveProposedSkill, AiSessionState, AiStatus, AiStreamEvent, CompileResult } from '@coltex/shared'
+import type { AiApplyBody, AiItem, AiMessageBody, AiPreference, AiSaveProposedSkill, AiSessionState, AiStatus, AiStreamEvent, CompileResult, ThinkingLevel } from '@coltex/shared'
 import { toast } from 'sonner'
 import { api } from './api.ts'
 import { openEventStream } from './event-stream.ts'
-import { getLocale } from './i18n.ts'
+import { getLocale, t, tk } from './i18n.ts'
+
+export function thinkingLabel(level: ThinkingLevel, levels?: ThinkingLevel[]) {
+  return level === 'medium' && levels?.length === 2 && levels.includes('off') ? t('On') : t(THINKING_LABEL[level])
+}
+
+const THINKING_LABEL: Record<ThinkingLevel, string> = {
+  off: tk('Off'),
+  minimal: tk('Minimal'),
+  low: tk('Low'),
+  medium: tk('Medium'),
+  high: tk('High'),
+  xhigh: tk('Extra high'),
+  max: tk('Max'),
+}
 
 /**
  * Whether the assistant is set up for the current user (checked once per

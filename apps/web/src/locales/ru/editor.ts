@@ -1,5 +1,12 @@
 // Russian messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'From previous': 'От предыдущей',
+  'To current': 'До текущей',
+  'Empty project': 'Пустой проект',
+  'Ask Agent': 'Спросить Agent',
+  'Agent reply': 'Ответ Agent',
+  'Remove quote': 'Убрать цитату',
+  'Follow up': 'Уточнить',
   // Editor page: header and toolbar
   'Back to workspace': 'Назад в рабочую область',
   'Read only': 'Только чтение',
@@ -563,7 +570,11 @@ const messages: Record<string, string> = {
   'You review every change before it is applied. MCP agents’ edits become your suggestions.': 'Вы проверяете каждое изменение перед применением. Правки MCP-агентов становятся вашими предложениями.',
   'Changes are applied when the agent finishes, and rolled back if the build gets worse.': 'Изменения применяются, когда агент закончит, и откатываются, если сборка ухудшится.',
   'As Auto, and agents may also delete, move and rename files.': 'Как «Авто», но агенты также могут удалять, перемещать и переименовывать файлы.',
-  'Permission: {permission}': 'Права: {permission}',
+  '{n} quote': 'Цитаты ({n})',
+  '{n} quotes': 'Цитаты ({n})',
+  'Last model request': 'Последний запрос к модели',
+  'Cache hits': 'Попадания в кеш',
+  'Cache hit rate': 'Доля попаданий в кеш',
   'Left {period}': 'Остаток ({period})',
   'Usage limit': 'Лимит использования',
   'Last {n} day': 'Последние дни: {n}',

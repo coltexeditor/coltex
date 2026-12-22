@@ -1,9 +1,9 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { Check, ChevronDown, Copy, Download, FileType, LayoutTemplate, RotateCcw, Share2, WholeWord } from 'lucide-react'
+import { Check, ChevronDown, ChevronUp, Copy, Download, FileType, LayoutTemplate, RotateCcw, Share2, WholeWord } from 'lucide-react'
 import type { EngineSetting, ProjectMeta, SpellCheckLanguage } from '@coltex/shared'
 import { copyText } from '../lib/clipboard.ts'
 import { EDITOR_THEMES } from '../lib/editor-themes.ts'
-import { FONT_SIZES, validFontSize, updateEditorSettings, useEditorSettings, type EditorSettings } from '../lib/editor-settings.ts'
+import { MIN_FONT_SIZE, MAX_FONT_SIZE, validFontSize, updateEditorSettings, useEditorSettings, type EditorSettings } from '../lib/editor-settings.ts'
 import { t, tk, tr } from '../lib/i18n.ts'
 import { formatKeys, isMac, keyParts } from '../lib/platform.ts'
 import { SHORTCUT_COMMANDS, bindingFromEvent, bindingsFor, commandWithKey, type ShortcutCommand } from '../lib/shortcuts.ts'
@@ -29,7 +29,6 @@ type Props = {
   canEdit: boolean
   isOwner: boolean
   mainDocuments: readonly string[]
-  target?: string
   spellOptions: { code: string; name: string }[]
   onUpdate: (patch: Partial<Pick<ProjectMeta, 'engine' | 'rootFile' | 'autoRoot' | 'spellCheckLanguage'>>) => void
   onWordCount: () => void
@@ -117,32 +116,50 @@ const TIMES = 'Times New Roman'
 function FontSizePicker() {
   const { fontSize } = useEditorSettings()
   const [value, setValue] = useState(String(fontSize))
-  const [open, setOpen] = useState(false)
   useEffect(() => setValue(String(fontSize)), [fontSize])
-  const save = (size: number) => {
-    if (validFontSize(size)) updateEditorSettings({ fontSize: size })
-    setValue(String(validFontSize(size) ? size : fontSize))
+  const pending = Number(value)
+  const valid = validFontSize(pending)
+  const size = valid ? pending : fontSize
+  const save = (next: number) => {
+    if (next !== fontSize && validFontSize(next)) updateEditorSettings({ fontSize: next })
+    setValue(String(next))
   }
+  const step = (delta: number) => save(Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, size + delta)))
+  const range = `${MIN_FONT_SIZE}–${MAX_FONT_SIZE} px`
   return (
-    <div className="flex h-9 w-48 items-center rounded-lg border bg-background focus-within:ring-2 focus-within:ring-ring">
-      <input type="number" min="10" max="48" step="1" value={value} aria-label={t('Font size')} title="10–48 px"
-        className="w-0 flex-1 bg-transparent px-3 text-sm outline-none" onChange={e => setValue(e.target.value)}
-        onBlur={() => save(Number(value))} onKeyDown={e => {
+    <div className="flex h-9 w-48 items-center overflow-hidden rounded-lg border bg-background focus-within:ring-2 focus-within:ring-ring">
+      <input
+        type="text" inputMode="numeric" role="spinbutton" aria-label={t('Font size')} title={range}
+        aria-valuemin={MIN_FONT_SIZE} aria-valuemax={MAX_FONT_SIZE} aria-valuenow={size} aria-invalid={!valid}
+        className="h-full w-0 flex-1 bg-transparent px-3 text-sm tabular-nums outline-none"
+        value={value}
+        onChange={e => { if (/^\d*$/.test(e.target.value)) setValue(e.target.value) }}
+        onBlur={() => save(size)}
+        onKeyDown={e => {
           if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur() }
           if (e.key === 'Escape') { e.stopPropagation(); setValue(String(fontSize)) }
-        }} />
-      <span className="text-sm text-muted-foreground">px</span>
-      <Popover open={open} onOpenChange={setOpen}>
-        <PopoverTrigger asChild>
-          <Button variant="ghost" size="icon-sm" className="mx-1" aria-label={t('Font size presets')}><ChevronDown /></Button>
-        </PopoverTrigger>
-        <PopoverContent {...menuPosition} className="grid max-h-(--radix-popover-content-available-height) w-48 overflow-y-auto grid-cols-3 gap-1 p-1.5">
-          {FONT_SIZES.map(size => (
-            <Button key={size} size="sm" variant={fontSize === size ? 'secondary' : 'ghost'} aria-pressed={fontSize === size}
-              onClick={() => { save(size); setOpen(false) }}>{size}</Button>
-          ))}
-        </PopoverContent>
-      </Popover>
+          if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+            e.preventDefault()
+            step(e.key === 'ArrowUp' ? 1 : -1)
+          }
+        }}
+      />
+      <span className={cn('pr-3 text-sm text-muted-foreground', !valid && 'text-destructive')}>{valid ? 'px' : range}</span>
+      <div className="grid h-full w-8 grid-rows-2 divide-y border-l">
+        {([1, -1] as const).map(delta => {
+          const up = delta === 1
+          const Icon = up ? ChevronUp : ChevronDown
+          const label = up ? t('Increase font size') : t('Decrease font size')
+          return (
+            <button key={delta} type="button" aria-label={label} title={label}
+              disabled={size === (up ? MAX_FONT_SIZE : MIN_FONT_SIZE)}
+              className="grid place-items-center text-muted-foreground hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-35"
+              onMouseDown={e => e.preventDefault()} onClick={() => step(delta)}>
+              <Icon className="size-3.5" />
+            </button>
+          )
+        })}
+      </div>
     </div>
   )
 }
@@ -456,10 +473,6 @@ export function ProjectSettingsDialog(props: Props) {
                     </SelectContent>
                   </Select>
                 </Setting>
-                <div className="-mt-1 flex flex-wrap items-baseline justify-end gap-x-2 px-2 pb-1 text-xs text-muted-foreground">
-                  <span>{t('Compile target')}</span>
-                  <output className="min-w-0 font-mono break-all text-foreground">{props.target ?? t('No main document found.')}</output>
-                </div>
                 <Setting label={t('Spell check')}>
                   <SpellLanguagePicker
                     value={project?.spellCheckLanguage}

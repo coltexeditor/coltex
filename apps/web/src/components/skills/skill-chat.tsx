@@ -4,7 +4,7 @@ import { ArrowUp, BookOpen, Loader2, PenLine, Sparkles, Square, SquarePen, Wand2
 import { aiPick, useAiStatus, useSkillChat } from '@/lib/ai'
 import { useAiAllowance } from '@/lib/ai-limits'
 import { t } from '@/lib/i18n'
-import { Item, ModelPicker, SessionStatus, ToolGroup, groupItems } from '@/components/AiPanel'
+import { AllowanceWarning, Item, ModelPicker, SessionStatus, ToolGroup, groupItems } from '@/components/AiPanel'
 import { Button } from '@/components/ui/button'
 import { useComposerHeight } from '@/components/composer-height'
 
@@ -105,6 +105,7 @@ export function SkillChat({ onSaved, prefill }: { onSaved: () => void; prefill?:
                   <Item
                     key={entry.item.id}
                     item={entry.item}
+                    autoModel={entry.autoModel}
                     onSaveSkill={async (body, replace) => {
                       await chat.saveSkill(entry.item.id, { ...body, replace })
                       onSaved()
@@ -122,6 +123,7 @@ export function SkillChat({ onSaved, prefill }: { onSaved: () => void; prefill?:
 
         <div ref={composer} className="pointer-events-none absolute inset-x-0 bottom-0 px-4 pb-4">
           <div className="pointer-events-auto mx-auto max-w-3xl">
+            <AllowanceWarning allowance={allowance} />
             {error && (
               <div className="mb-2 rounded-lg border border-destructive/20 bg-destructive/10 px-3 py-1.5 text-sm break-words text-destructive">{error}</div>
             )}
@@ -143,9 +145,9 @@ export function SkillChat({ onSaved, prefill }: { onSaved: () => void; prefill?:
                 className="block min-h-0 w-full bg-transparent px-3 pt-2.5 text-sm outline-none"
               />
               <div className="flex items-center gap-2 px-1.5 pb-1.5">
-                {status && <ModelPicker status={status} onChoose={choose} />}
+                {status && <ModelPicker allowance={allowance} status={status} onChoose={choose} />}
                 <div className="min-w-0 flex-1">
-                  {status && <SessionStatus status={status} state={state} allowance={allowance} className="pt-0" />}
+                  {status && <SessionStatus status={status} state={state} className="pt-0" />}
                 </div>
                 {running ? (
                   <Button variant="secondary" size="icon-sm" onClick={() => void chat.abort()} aria-label={t('Stop')}>

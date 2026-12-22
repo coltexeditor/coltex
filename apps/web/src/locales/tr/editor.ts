@@ -1,5 +1,12 @@
 // Turkish messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'From previous': 'Öncekinden',
+  'To current': 'Güncele kadar',
+  'Empty project': 'Boş proje',
+  'Ask Agent': 'Agent’a sor',
+  'Agent reply': 'Agent yanıtı',
+  'Remove quote': 'Alıntıyı kaldır',
+  'Follow up': 'Devamını sor',
   // Editor page: header and toolbar
   'Back to workspace': 'Çalışma alanına dön',
   'Read only': 'Salt okunur',
@@ -562,7 +569,11 @@ const messages: Record<string, string> = {
   'You review every change before it is applied. MCP agents’ edits become your suggestions.': 'Her değişikliği uygulanmadan önce siz incelersiniz. MCP ajanlarının düzenlemeleri sizin önerileriniz olur.',
   'Changes are applied when the agent finishes, and rolled back if the build gets worse.': 'Değişiklikler ajan işini bitirdiğinde uygulanır ve derleme kötüleşirse geri alınır.',
   'As Auto, and agents may also delete, move and rename files.': 'Otomatik ile aynı; ayrıca ajanlar dosyaları silebilir, taşıyabilir ve yeniden adlandırabilir.',
-  'Permission: {permission}': 'İzin: {permission}',
+  '{n} quote': '{n} alıntı',
+  '{n} quotes': '{n} alıntı',
+  'Last model request': 'Son model isteği',
+  'Cache hits': 'Önbellek isabetleri',
+  'Cache hit rate': 'İsabet oranı',
   'Left {period}': 'Kalan ({period})',
   'Usage limit': 'Kullanım sınırı',
   'Last {n} day': 'Son {n} gün',

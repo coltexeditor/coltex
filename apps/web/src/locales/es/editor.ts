@@ -1,5 +1,12 @@
 // Spanish messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'From previous': 'Desde la anterior',
+  'To current': 'Hasta la actual',
+  'Empty project': 'Proyecto vacío',
+  'Ask Agent': 'Preguntar a Agent',
+  'Agent reply': 'Respuesta de Agent',
+  'Remove quote': 'Quitar cita',
+  'Follow up': 'Repreguntar',
   // Editor page: header and toolbar
   'Back to workspace': 'Volver al espacio de trabajo',
   'Read only': 'Solo lectura',
@@ -563,7 +570,11 @@ const messages: Record<string, string> = {
   'You review every change before it is applied. MCP agents’ edits become your suggestions.': 'Revisas cada cambio antes de que se aplique. Los cambios de los agentes MCP se convierten en tus sugerencias.',
   'Changes are applied when the agent finishes, and rolled back if the build gets worse.': 'Los cambios se aplican cuando el agente termina y se revierten si la compilación empeora.',
   'As Auto, and agents may also delete, move and rename files.': 'Como Automático, y además los agentes pueden eliminar, mover y cambiar el nombre de archivos.',
-  'Permission: {permission}': 'Permiso: {permission}',
+  '{n} quote': '{n} cita',
+  '{n} quotes': '{n} citas',
+  'Last model request': 'Última solicitud al modelo',
+  'Cache hits': 'Aciertos de caché',
+  'Cache hit rate': 'Tasa de aciertos',
   'Left {period}': 'Disponible {period}',
   'Usage limit': 'Límite de uso',
   'Last {n} day': 'Último {n} día',

@@ -2,7 +2,7 @@ import { useState, type MouseEvent, type ReactNode } from 'react'
 import { selectAll } from '@codemirror/commands'
 import { EditorSelection } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
-import { Clipboard, Copy, Crosshair, FileText, MessageSquarePlus, Scissors, Sparkles, SquareDashedMousePointer, Tag, Trash2 } from 'lucide-react'
+import { Clipboard, Copy, Crosshair, FileText, MessageSquarePlus, Scissors, Bot, SquareDashedMousePointer, Tag, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { addComment, commandTargetAt, deleteSelection, type CommandTarget } from '@coltex/latex-language'
 import { t } from '../lib/i18n.ts'
@@ -147,7 +147,7 @@ export function EditorContextMenu({ editor, children, canType, canComment, onAsk
         )}
         {hasSelection && onAskAi && (
           <ContextMenuItem onSelect={onAskAi}>
-            <Sparkles /> {t('Agent')}
+            <Bot /> {t('Ask Agent')}
           </ContextMenuItem>
         )}
         {canComment && (

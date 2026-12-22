@@ -92,35 +92,37 @@ export function ShortcutsDialog({ open, onOpenChange, canComment }: { open: bool
   const keysOf = (item: Shortcut) => (item.command ? bindingsFor(item.command, shortcuts) : isMac && item.mac ? item.mac : item.keys)
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-3xl">
-        <DialogHeader>
-          <DialogTitle>{t('Keyboard shortcuts')}</DialogTitle>
+      <DialogContent aria-describedby={undefined} className="flex max-h-[85dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl">
+        <DialogHeader className="min-h-11 shrink-0 justify-center border-b px-12 py-3 text-center">
+          <DialogTitle className="leading-tight">{t('Keyboard shortcuts')}</DialogTitle>
         </DialogHeader>
-        <div className="columns-1 gap-8 sm:columns-2">
-          {SECTIONS.filter(s => canComment || s.title !== 'Review').map(section => (
-            <section key={section.title} className="mb-5 break-inside-avoid">
-              <h3 className="mb-2 text-sm font-semibold">{t(section.title)}</h3>
-              <ul className="grid gap-1.5">
-                {section.items.map(item => (
-                  <li key={item.label} className="flex items-center justify-between gap-3 text-sm">
-                    <span className="text-muted-foreground">{t(item.label)}</span>
-                    <span className="flex shrink-0 items-center gap-1.5">
-                      {keysOf(item).map((binding, i) => (
-                        <Fragment key={binding}>
-                          {i > 0 && <span className="text-xs text-muted-foreground">/</span>}
-                          <KbdGroup>
-                            {keyParts(binding).map((key, j) => (
-                              <Kbd key={j}>{key}</Kbd>
-                            ))}
-                          </KbdGroup>
-                        </Fragment>
-                      ))}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ))}
+        <div className="min-h-0 overflow-y-auto px-4 pt-5 pb-4">
+          <div className="columns-1 gap-8 sm:columns-2">
+            {SECTIONS.filter(s => canComment || s.title !== 'Review').map(section => (
+              <section key={section.title} className="mb-5 break-inside-avoid">
+                <h3 className="mb-2 text-sm font-semibold">{t(section.title)}</h3>
+                <ul className="grid gap-1.5">
+                  {section.items.map(item => (
+                    <li key={item.label} className="flex items-center justify-between gap-3 text-sm">
+                      <span className="text-muted-foreground">{t(item.label)}</span>
+                      <span className="flex shrink-0 items-center gap-1.5">
+                        {keysOf(item).map((binding, i) => (
+                          <Fragment key={binding}>
+                            {i > 0 && <span className="text-xs text-muted-foreground">/</span>}
+                            <KbdGroup>
+                              {keyParts(binding).map((key, j) => (
+                                <Kbd key={j}>{key}</Kbd>
+                              ))}
+                            </KbdGroup>
+                          </Fragment>
+                        ))}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ))}
+          </div>
         </div>
       </DialogContent>
     </Dialog>

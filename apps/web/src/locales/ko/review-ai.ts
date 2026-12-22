@@ -71,7 +71,6 @@ const messages: Record<string, string> = {
   'Previous chats': '이전 대화',
   'Context compacted': '컨텍스트가 압축되었습니다',
   Context: '컨텍스트',
-  'Thinking: {level}': '사고: {level}',
   'Context window: {window} tokens': '컨텍스트 창: {window} 토큰',
   'Context: {used} of {window} tokens ({share}%)': '컨텍스트: {window} 토큰 중 {used} 사용({share}%)',
   'No chats yet.': '아직 대화가 없습니다.',

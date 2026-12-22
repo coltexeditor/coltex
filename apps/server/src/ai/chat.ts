@@ -7,6 +7,7 @@ import { SKILLS_SECTION, skillsSection } from './prompt.ts'
 import type { AiService } from './service.ts'
 import type { LoadedSkill } from './skills.ts'
 import { describeToolCall, withoutPageImages } from './tools.ts'
+import { CacheReporting } from './runtime/provider.ts'
 import type { Guard } from './runtime/process.ts'
 
 /** Tool calls a model may still try after the limit, refused, before its turn is cut off. */
@@ -30,6 +31,16 @@ export function stepLimit(calls: number, max: number): BeforeToolCallResult | un
 
 export const shortId = () => crypto.randomUUID().slice(0, 12)
 
+/** The SDK separates uncached input, cache reads and cache writes. Output
+ * tokens and the Auto classifier's request do not belong in this denominator. */
+export function requestCache(usage?: Pick<Usage, 'input' | 'cacheRead' | 'cacheWrite'> & { cacheReadReported?: boolean }) {
+  if (!usage || (!usage.cacheRead && !usage.cacheReadReported)) return null
+  const { input, cacheRead, cacheWrite } = usage
+  const total = input + cacheRead + cacheWrite
+  if (![input, cacheRead, cacheWrite, total].every(n => Number.isSafeInteger(n) && n >= 0) || !total) return null
+  return { read: cacheRead, input: total }
+}
+
 /** What a conversation starts from when it is reopened. */
 export type SavedChat = { id: string; items: AiItem[]; messages: AgentMessage[]; contextTokens: number | null }
 
@@ -49,6 +60,7 @@ export abstract class AgentChat {
   /** A reopened conversation's transcript, until the agent takes it over. */
   protected restored?: AgentMessage[]
   protected context: number | null
+  protected readonly cacheReporting = new CacheReporting()
   protected agent?: Agent
   protected running = false
   /** Deleted: nothing is saved any more, even by a reply that was still coming. */
@@ -96,6 +108,12 @@ export abstract class AgentChat {
   /** The agent's transcript, or the saved one before the agent exists. */
   protected transcript(): AgentMessage[] {
     return this.agent?.state.messages ?? this.restored ?? []
+  }
+
+  /** Read the last request only, including on reopening a saved chat. */
+  protected lastRequestCache() {
+    const last = this.transcript().findLast(m => m.role === 'assistant')
+    return last?.role === 'assistant' ? requestCache(last.usage) : null
   }
 
   /** A connected editor must keep receiving events from this same session. */
@@ -188,6 +206,7 @@ export abstract class AgentChat {
           if (!this.assistantItem || this.assistantItem.text !== text) this.emit({ type: 'item', item: { kind: 'assistant', id, text } })
         }
         this.assistantItem = undefined
+        this.cacheReporting.finish(message.usage)
         this.context = contextTokens(message.usage) ?? this.context
         if (message.stopReason === 'error') this.notice('error', message.errorMessage ?? 'The model request failed')
         this.ai.recordOutcome(

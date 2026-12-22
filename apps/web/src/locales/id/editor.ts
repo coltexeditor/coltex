@@ -1,5 +1,12 @@
 // Indonesian messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'From previous': 'Dari sebelumnya',
+  'To current': 'Ke saat ini',
+  'Empty project': 'Proyek kosong',
+  'Ask Agent': 'Tanya Agent',
+  'Agent reply': 'Jawaban Agent',
+  'Remove quote': 'Hapus kutipan',
+  'Follow up': 'Tanya lagi',
   // Editor page: header and toolbar
   'Back to workspace': 'Kembali ke ruang kerja',
   'Read only': 'Hanya baca',
@@ -562,7 +569,11 @@ const messages: Record<string, string> = {
   'You review every change before it is applied. MCP agents’ edits become your suggestions.': 'Anda meninjau setiap perubahan sebelum diterapkan. Suntingan agen MCP menjadi saran Anda.',
   'Changes are applied when the agent finishes, and rolled back if the build gets worse.': 'Perubahan diterapkan saat agen selesai, dan dikembalikan jika hasil kompilasi memburuk.',
   'As Auto, and agents may also delete, move and rename files.': 'Seperti Otomatis, dan agen juga boleh menghapus, memindahkan, dan mengganti nama file.',
-  'Permission: {permission}': 'Izin: {permission}',
+  '{n} quote': '{n} kutipan',
+  '{n} quotes': '{n} kutipan',
+  'Last model request': 'Permintaan model terakhir',
+  'Cache hits': 'Token dari cache',
+  'Cache hit rate': 'Rasio hit cache',
   'Left {period}': 'Sisa {period}',
   'Usage limit': 'Batas penggunaan',
   'Last {n} day': '{n} hari terakhir',

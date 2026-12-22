@@ -25,7 +25,8 @@ export type EditorSettings = {
   shortcuts: CustomShortcuts
 }
 
-export const FONT_SIZES = [12, 13, 14, 15, 16, 17, 18, 20, 22, 24, 28, 32]
+export const MIN_FONT_SIZE = 10
+export const MAX_FONT_SIZE = 36
 export const FONT_FAMILIES = {
   monospace: 'var(--font-mono)',
   sans: 'var(--font-sans)',
@@ -35,7 +36,7 @@ export const FONT_FAMILIES = {
   times: '"Times New Roman", "Liberation Serif", serif',
 }
 export const validFontSize = (size: unknown): size is number =>
-  typeof size === 'number' && Number.isInteger(size) && size >= 10 && size <= 48
+  typeof size === 'number' && Number.isInteger(size) && size >= MIN_FONT_SIZE && size <= MAX_FONT_SIZE
 
 export const DEFAULT_EDITOR_SETTINGS: EditorSettings = {
   fontSize: 16,
@@ -88,7 +89,7 @@ export function getEditorSettings() {
 }
 
 export function updateEditorSettings(patch: Partial<EditorSettings>) {
-  current = { ...current, ...patch }
+  current = { ...current, ...patch, fontSize: validFontSize(patch.fontSize) ? patch.fontSize : current.fontSize }
   try {
     localStorage.setItem(KEY, JSON.stringify(current))
   } catch {}

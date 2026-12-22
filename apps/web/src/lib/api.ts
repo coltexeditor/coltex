@@ -63,6 +63,7 @@ import type {
   ReviewState,
   TrackChangesState,
   HistoryPage,
+  HistoryVersion,
   ChatMessage,
   ChatPage,
   NotificationPage,
@@ -485,6 +486,8 @@ export const api = {
   // ---- Version history ----
   history: (id: string, before?: string) =>
     request<HistoryPage>(`/api/projects/${id}/history?limit=50${before ? `&before=${before}` : ''}`),
+  historyVersion: (id: string, version: string) =>
+    request<HistoryVersion>(`/api/projects/${id}/history/${version}`),
   historyCompare: (id: string, version: string, from?: string) =>
     request<{ changes: HistoryFileChange[] }>(`/api/projects/${id}/history/${version}/compare${from ? `?from=${from}` : ''}`),
   historyFiles: (id: string, version: string) =>

@@ -768,20 +768,25 @@ describe('AI agent', () => {
     assert.equal((await api('POST', route, admin, { action: 'automatic', enabled: true })).statusCode, 400)
   })
 
-  test('custom OpenAI-compatible endpoints become providers with models, their limits left to the server', async () => {
+  test('custom OpenAI-compatible endpoints become providers with models, their limits left to the server', async ctx => {
     // A stand-in endpoint that records the request and answers with one streamed word.
+    let cached: number | undefined
+    let auth: string | undefined
     const bodies: Record<string, unknown>[] = []
     const server = http.createServer((req, res) => {
+      auth = req.headers.authorization
       let data = ''
       req.on('data', c => (data += c))
       req.on('end', () => {
         bodies.push(JSON.parse(data || '{}'))
         res.writeHead(200, { 'content-type': 'text/event-stream' })
-        res.write(`data: ${JSON.stringify({ id: 'c', object: 'chat.completion.chunk', created: 0, model: 'qwen3-32b', choices: [{ index: 0, delta: { role: 'assistant', content: 'OK' }, finish_reason: 'stop' }] })}\n\n`)
+        const usage = { prompt_tokens: 1000, completion_tokens: 500, total_tokens: 1500, prompt_tokens_details: { cached_tokens: cached, cache_write_tokens: cached ? 200 : undefined } }
+        res.write(`data: ${JSON.stringify({ id: 'c', object: 'chat.completion.chunk', created: 0, model: 'qwen3-32b', usage, choices: [{ index: 0, delta: { role: 'assistant', content: 'OK' }, finish_reason: 'stop' }] })}\n\n`)
         res.end('data: [DONE]\n\n')
       })
     })
     await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
+    ctx.after(() => { server.close() })
     const port = (server.address() as AddressInfo).port
     const res = await api('PUT', '/admin/ai/settings', admin, {
       customProviders: [{ id: 'custom-lab', name: 'Lab GPU', baseUrl: `http://127.0.0.1:${port}/v1`, models: [{ id: 'qwen3-32b' }] }],
@@ -797,8 +802,48 @@ describe('AI agent', () => {
     assert.equal(tried.json().ok, true, tried.body)
     assert.equal(bodies.length, 1)
     assert.ok(!('max_tokens' in bodies[0]!) && !('max_completion_tokens' in bodies[0]!), JSON.stringify(bodies[0]))
+    // All three calls have the same Context size. Only the provider can tell us about hits.
+    const route = `/projects/${projectId}/ai/session`
+    await api('POST', route + '/reset', admin)
+    for (cached of [600, 0, undefined]) {
+      const preference = { model: { provider: 'custom-lab', id: 'qwen3-32b' }, thinkingLevel: 'off', auto: false }
+      const sent = await api('POST', route + '/messages', admin, { text: 'Test cache', preference })
+      assert.equal(sent.statusCode, 202, sent.body)
+      await idle()
+      const current = await state()
+      assert.equal(current.contextTokens, 1500)
+      assert.deepEqual(current.lastRequestCache, cached === undefined ? null : { read: cached, input: 1000 })
+    }
+    await api('POST', route + '/reset', admin)
+    const provider = res.json().customProviders[0]
+    provider.thinkingFormat = 'effort'
+    provider.models[0].reasoning = true
+    provider.models[0].defaultThinking = 'high'
+    const saved = await api('PUT', '/admin/ai/settings', admin, {
+      customProviders: [provider], customKey: { providerId: provider.id, key: 'test-local-endpoint' },
+    })
+    assert.equal(saved.statusCode, 200)
+    assert.ok(!saved.body.includes('test-local-endpoint'))
+    assert.ok(!(await api('GET', '/admin/ai', admin)).body.includes('test-local-endpoint'))
+    const model = (await api('GET', '/admin/ai/models', admin)).json().find((m: { provider: string }) => m.provider === provider.id)
+    assert.equal(model.defaultThinking, 'high')
+    assert.ok(model.thinkingLevels.includes('high'))
+    await api('POST', '/admin/ai/test', admin, { provider: provider.id, id: 'qwen3-32b' })
+    assert.equal(auth, 'Bearer test-local-endpoint')
+    assert.equal(bodies.at(-1)!.reasoning_effort, 'high')
+    provider.thinkingFormat = 'chat-template'
+    for (const level of ['medium', 'off']) {
+      provider.models[0].defaultThinking = level
+      await api('PUT', '/admin/ai/settings', admin, { customProviders: [provider] })
+      await api('POST', '/admin/ai/test', admin, { provider: provider.id, id: 'qwen3-32b' })
+      assert.deepEqual(bodies.at(-1)!.chat_template_kwargs, { enable_thinking: level !== 'off', thinking: level !== 'off' })
+      assert.ok(!('reasoning_effort' in bodies.at(-1)!))
+    }
+    provider.baseUrl += '/other'
+    await api('PUT', '/admin/ai/settings', admin, { customProviders: [provider] })
+    await api('POST', '/admin/ai/test', admin, { provider: provider.id, id: 'qwen3-32b' })
+    assert.notEqual(auth, 'Bearer test-local-endpoint')
     await api('PUT', '/admin/ai/settings', admin, { customProviders: [] })
-    server.close()
   })
 
   test('usage is reported in total, per day, per model and per person', async () => {
@@ -929,6 +974,37 @@ describe('AI agent', () => {
     assert.deepEqual(usagePeriod('month', new Date(2026, 11, 31)).end, new Date(2027, 0, 1))
   })
 
+  test('ordered excerpts reach the model and the same previews return in the chat', async () => {
+    const url = `/projects/${projectId}/ai/session`
+    await api('POST', url + '/reset', editor)
+    let received = ''
+    faux.setResponses([
+      fauxAssistantMessage('Earlier answer has useful context.'),
+      context => {
+        received = JSON.stringify(context.messages.at(-1))
+        return fauxAssistantMessage('Done.')
+      },
+    ])
+    const send = async (body: object) => {
+      const response = await api('POST', url + '/messages', editor, body)
+      assert.equal(response.statusCode, 202, response.body)
+      await waitFor(async () => !(await state(editor)).running, 'reply')
+    }
+    await send({ text: 'Start' })
+    const reply = (await state(editor)).items.find(i => i.kind === 'assistant')!
+    const quotes = [
+      { path: 'main.tex', fromLine: 1, toLine: 1, text: 'ColTex' },
+      { replyId: reply.id, text: 'useful context' },
+      { path: 'part.tex', fromLine: 3, toLine: 4, text: 'another excerpt' },
+    ]
+    await send({ text: 'Compare these', quotes })
+    assert.match(received, /main.tex, lines 1–1.*ColTex.*previous Agent reply.*useful context.*part.tex, lines 3–4.*another excerpt/)
+    assert.doesNotMatch(received, /Hello, ColTex!|Earlier answer/)
+    const message = (await state(editor)).items.findLast(i => i.kind === 'user')!
+    assert.deepEqual(message.attachments, ['main.tex L1', 'Agent reply', 'part.tex L3–4'])
+    assert.deepEqual(message.quotePreviews, quotes.map(q => q.text))
+  })
+
   test('auto routing asks the judge, and short follow-ups keep the tier', async () => {
     const ref = (id: string) => ({ provider: 'faux', id })
     assert.equal((await api('PUT', '/admin/ai/settings', admin, { auto: { judge: ref('faux-1'), light: ref('faux-1'), strong: ref('faux-think') } })).statusCode, 200)
@@ -959,6 +1035,34 @@ describe('AI agent', () => {
     const notices = (await state(editor)).items.flatMap(i => (i.kind === 'notice' ? [i.text] : []))
     assert.deepEqual(notices, ['Auto: faux-1 for a quick answer', 'Auto: faux-think for this task'])
     await api('PUT', '/ai/preference', editor, { model: ref('faux-1'), thinkingLevel: 'off', auto: false })
+  })
+
+  test('Auto fixes thinking per role, including when all three share a model', async () => {
+    const saved = t.ai.getSettings().auto
+    const model = { provider: 'faux', id: 'faux-think' }
+    const role = (thinkingLevel: string) => ({ ...model, thinkingLevel })
+    const auto = { judge: role('minimal'), light: role('low'), strong: role('medium') }
+    const preference = { model, thinkingLevel: 'high', auto: true }
+    const seen: string[] = []
+    const reply = (text: string) => (_context: unknown, options: { reasoning?: string } | undefined) => {
+      seen.push(options?.reasoning ?? 'off')
+      return fauxAssistantMessage(text)
+    }
+    try {
+      assert.equal((await api('PUT', '/admin/ai/settings', admin, { auto })).statusCode, 200)
+      assert.deepEqual((await api('GET', '/admin/ai', admin)).json().settings.auto, auto)
+      assert.equal((await api('PUT', '/admin/ai/settings', admin, { auto: { ...auto, judge: role('invalid') } })).statusCode, 400)
+      faux.setResponses([reply('<tier>light</tier>'), reply('Done.'), reply('<tier>strong</tier>'), reply('Done.'), reply('<tier>strong</tier>'), reply('Summary.')])
+      await api('POST', `/projects/${projectId}/ai/session/reset`, editor)
+      for (const action of ['messages', 'messages', 'compact']) {
+        const body = action === 'compact' ? { preference } : { text: 'Please check this.', preference }
+        assert.equal((await api('POST', `/projects/${projectId}/ai/session/${action}`, editor, body)).statusCode, 202)
+        await waitFor(async () => !(await state(editor)).running, 'Auto response')
+      }
+      assert.deepEqual(seen, ['minimal', 'low', 'minimal', 'medium', 'minimal', 'medium'])
+    } finally {
+      await api('PUT', '/admin/ai/settings', admin, { auto: saved })
+    }
   })
 
   test('a provider that keeps failing is skipped for another model, and admins see why', async () => {

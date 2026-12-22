@@ -18,8 +18,8 @@ export function LogoMark({ className }: { className?: string }) {
 
 export function Logo({ className, subtitle }: { className?: string; subtitle?: string }) {
   return (
-    <span className={cn('flex items-center gap-2.5', className)}>
-      <LogoMark />
+    <span className={cn('flex items-center gap-3 text-lg', className)}>
+      <LogoMark className="size-[2.1rem]" />
       <span className="grid leading-tight">
         <span className="font-semibold tracking-tight">ColTex</span>
         {subtitle && <span className="truncate text-xs text-muted-foreground">{subtitle}</span>}

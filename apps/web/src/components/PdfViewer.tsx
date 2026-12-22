@@ -3,7 +3,7 @@ import * as pdfjs from 'pdfjs-dist'
 import { EventBus, LinkTarget, PDFFindController, PDFLinkService, PDFViewer, SpreadMode } from 'pdfjs-dist/web/pdf_viewer.mjs'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import 'pdfjs-dist/web/pdf_viewer.css'
-import { FileText, FileWarning, Sparkles } from 'lucide-react'
+import { FileText, FileWarning, Bot } from 'lucide-react'
 import type { AiPdfSelection, PdfPosition } from '@coltex/shared'
 import { t } from '../lib/i18n.ts'
 import { PdfControls } from './pdf-controls.tsx'
@@ -62,7 +62,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({
       if (!container.current?.contains(range.commonAncestorContainer)) return setQuote(undefined)
       const fromPage = page(range.startContainer)
       const toPage = page(range.endContainer)
-      const text = selection.toString().trim().slice(0, 50_000)
+      const text = selection.toString().trim()
       setQuote(fromPage && toPage && text ? { fromPage, toPage, text } : undefined)
     }
     document.addEventListener('selectionchange', read)
@@ -226,7 +226,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({
             onAskAi(quote)
             window.getSelection()?.removeAllRanges()
           }} className="absolute bottom-4 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full border bg-popover px-3 py-1.5 text-xs text-popover-foreground shadow-md hover:bg-accent">
-            <Sparkles className="size-4" /> {t('Agent')}
+            <Bot className="size-4" /> {t('Ask Agent')}
           </button>
         )}
         {(!url || failed) && (

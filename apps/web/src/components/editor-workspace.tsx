@@ -14,19 +14,16 @@ type WorkspaceProps = {
   tool: Tool | null
   panel: ReactNode
   compact: boolean
-  expanded: boolean
   children: ReactNode
 }
 
-/** Files, Review and Chat share a width so switching among them never moves
- * the PDF. The editor/PDF split stays mounted even with the sidebar closed. */
-export function EditorWorkspace({ tool, panel, compact, expanded, children }: WorkspaceProps) {
+/** Keep one mounted sidebar across tool changes. Remember its dragged width
+ * for reopening it without affecting the nested editor/PDF split. */
+export function EditorWorkspace({ tool, panel, compact, children }: WorkspaceProps) {
   const container = useRef<HTMLDivElement>(null)
-  const widths = useRef(new Map<Tool, number>())
+  const width = useRef<number>(undefined)
   const single = useMediaQuery(NARROW_QUERY)
   const laptop = useMediaQuery('(max-width: 1249px)')
-  const id = tool === 'review' || tool === 'chat' ? 'files' : tool
-  const initial = id === 'ai' ? 380 : id === 'files' ? (laptop ? 248 : 288) : 312
   const max = single ? '52%' : laptop ? '35%' : '48%'
   const sidebar = tool && panel && (
     <aside data-tool={tool} className={`flex h-full min-w-0 flex-col bg-card ${compact ? 'absolute inset-0 z-20' : ''}`}>{panel}</aside>
@@ -34,14 +31,14 @@ export function EditorWorkspace({ tool, panel, compact, expanded, children }: Wo
   return (
     <div ref={container} className="relative flex min-w-0 flex-1">
       <ResizablePanelGroup orientation="horizontal" onLayoutChanged={(layout, { isUserInteraction }) => {
-        if (isUserInteraction && !expanded && id && layout[id] && container.current) {
-          widths.current.set(id, (container.current.clientWidth - 1) * layout[id]! / 100)
+        if (isUserInteraction && layout.sidebar && container.current) {
+          width.current = (container.current.clientWidth - 1) * layout.sidebar / 100
         }
       }}>
-        {!compact && id && sidebar && (
-          <ResizablePanel id={id} key={id} groupResizeBehavior="preserve-pixel-size"
-            defaultSize={expanded ? max : widths.current.get(id) ?? initial}
-            minSize={expanded ? max : 232} maxSize={max}>
+        {!compact && sidebar && (
+          <ResizablePanel id="sidebar" groupResizeBehavior="preserve-pixel-size"
+            defaultSize={width.current ?? (laptop ? 280 : 320)}
+            minSize={232} maxSize={max}>
             {sidebar}
           </ResizablePanel>
         )}

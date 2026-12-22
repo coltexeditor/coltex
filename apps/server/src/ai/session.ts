@@ -33,7 +33,7 @@ import { Changeset, type TurnFile } from './changeset.ts'
 import { AgentChat, ChatCache, shortId, STEP_LIMIT_NOTICE, stepLimit } from './chat.ts'
 import { COMPACT_SYSTEM_PROMPT, compactedTranscript, estimateTokens, renderTranscript } from './compact.ts'
 import { conversationTitle, type ConversationStore, type SavedConversation } from './conversations.ts'
-import { languageNote, permissionNote, systemPrompt, userMessage, webNote } from './prompt.ts'
+import { languageNote, messageQuotes, permissionNote, systemPrompt, userMessage, webNote } from './prompt.ts'
 import { NO_WEB, modelInfo, type AiService } from './service.ts'
 import { saveDraftedSkill, type SkillStore } from './skills.ts'
 import { WEB_TOOLS, createTools, describeToolCall, errorCount, withoutPageImages, type ToolContext } from './tools.ts'
@@ -193,6 +193,7 @@ export class AiSession extends AgentChat {
         : null,
       model: model ? modelInfo(model) : null,
       contextTokens: this.context,
+      lastRequestCache: this.lastRequestCache(),
     }
   }
 
@@ -218,7 +219,9 @@ export class AiSession extends AgentChat {
   private async ensureAgent(user: SessionUser, body: AiMessageBody): Promise<{ agent: Agent; notices: string[] }> {
     const { ai } = this.deps
     const errors = body.compile?.diagnostics.filter(d => d.level === 'error').length ?? 0
-    const context = [errors ? `${errors} compile errors` : '', body.selection ? `a selection of ${body.selection.toLine - body.selection.fromLine + 1} lines` : '']
+    const context = [errors ? `${errors} compile errors` : '', ...messageQuotes(body).map(q =>
+      'path' in q ? `a selection of ${q.toLine - q.fromLine + 1} lines` : 'replyId' in q ? 'a quoted reply' : 'a PDF selection',
+    )]
       .filter(Boolean)
       .join(', ')
     const text = body.skill ? `/${body.skill} ${body.text}`.trim() : body.text
@@ -242,6 +245,7 @@ export class AiSession extends AgentChat {
         // A reopened conversation goes on where it stopped.
         messages: this.restored,
       },
+      onProviderStreamEvent: this.cacheReporting.observe,
       streamFn: (m, context, options) =>
         ai.models.streamSimple(m, context, this.toolContext.web.native && nativeSearchFits(m) ? this.withNativeSearch(options) : options),
       sessionId: this.id,
@@ -296,7 +300,12 @@ export class AiSession extends AgentChat {
     }
     const { text, attachments } = userMessage(body, this.notes, skill)
     this.notes = []
-    this.upsert({ kind: 'user', id: shortId(), text: body.text.trim(), attachments, ...(skill ? { skill: skill.name } : {}) })
+    const previews = messageQuotes(body).map(q => q.text.length > 160 ? q.text.slice(0, 160) + '…' : q.text)
+    this.upsert({
+      kind: 'user', id: shortId(), text: body.text.trim(), attachments,
+      ...(previews.length ? { quotePreviews: previews } : {}),
+      ...(skill ? { skill: skill.name } : {}),
+    })
     for (const n of notices) this.notice('info', n)
 
     this.running = true
@@ -376,7 +385,7 @@ export class AiSession extends AgentChat {
       const res = await ai.backend.completeSimple(
         plan.model,
         { systemPrompt: COMPACT_SYSTEM_PROMPT, messages: [{ role: 'user', content: renderTranscript(messages), timestamp: Date.now() }] },
-        { signal: controller.signal },
+        { signal: controller.signal, reasoning: plan.tier && plan.thinkingLevel !== 'off' ? plan.thinkingLevel : undefined },
       )
       this.recordUsage({ provider: res.provider, id: res.model }, res.usage)
       ai.recordOutcome(res.provider, res.stopReason === 'error' ? 'error' : res.stopReason === 'aborted' ? 'aborted' : 'ok', res.errorMessage)

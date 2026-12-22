@@ -1,5 +1,12 @@
 // Japanese messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'From previous': '前の版から',
+  'To current': '現在の版まで',
+  'Empty project': '空のプロジェクト',
+  'Ask Agent': 'Agent に質問',
+  'Agent reply': 'Agent の回答',
+  'Remove quote': '引用を削除',
+  'Follow up': '追加で質問',
   // Editor page: header and toolbar
   'Back to workspace': 'ワークスペースに戻る',
   'Read only': '読み取り専用',
@@ -563,7 +570,11 @@ const messages: Record<string, string> = {
   'You review every change before it is applied. MCP agents’ edits become your suggestions.': 'すべての変更を適用前にあなたがレビューします。MCP エージェントの編集はあなたの提案として記録されます。',
   'Changes are applied when the agent finishes, and rolled back if the build gets worse.': 'エージェントの処理が終わると変更が適用され、ビルド結果が悪化した場合はロールバックされます。',
   'As Auto, and agents may also delete, move and rename files.': '「自動」に加えて、エージェントはファイルの削除、移動、名前の変更もできます。',
-  'Permission: {permission}': '権限：{permission}',
+  '{n} quote': '引用 {n} 件',
+  '{n} quotes': '引用 {n} 件',
+  'Last model request': '直前のモデルリクエスト',
+  'Cache hits': 'キャッシュヒット数',
+  'Cache hit rate': 'キャッシュヒット率',
   'Left {period}': '{period}の残り',
   'Usage limit': '利用上限',
   'Last {n} day': '過去 {n} 日',

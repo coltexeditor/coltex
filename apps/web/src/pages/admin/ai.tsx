@@ -26,7 +26,7 @@ import type {
   CustomAiProvider,
   WebSearchService,
 } from '@coltex/shared'
-import { WEB_SEARCH_SERVICES } from '@coltex/shared'
+import { AUTO_THINKING, ThinkingLevel, WEB_SEARCH_SERVICES } from '@coltex/shared'
 import { confirmDialog } from '@/components/confirm'
 import { PiRuntimeCard } from './pi-runtime'
 import { ProviderIcon, ToolIcon } from '@/components/provider-icon'
@@ -46,6 +46,8 @@ import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { thinkingLabel } from '@/lib/ai'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { Spinner } from '@/components/ui/spinner'
@@ -74,6 +76,7 @@ export function AdminAiPage() {
   const [login, setLogin] = useState<AiLoginState>()
   const [connecting, setConnecting] = useState(false)
   const [addingEndpoint, setAddingEndpoint] = useState(false)
+  const [editing, setEditing] = useState<CustomAiProvider>()
 
   const load = useCallback(async () => {
     const [s, m] = await Promise.all([api.aiAdmin(), api.aiModels()])
@@ -156,7 +159,7 @@ export function AdminAiPage() {
       <div className="grid gap-6 grid-cols-1 lg:grid-cols-3">
         <div className="grid lg:col-span-2 [&>[data-slot=card]]:h-full">
           {/* Providers */}
-          <Card>
+          <Card data-setting="providers">
             <CardHeader>
               <CardTitle>{t('Providers')}</CardTitle>
               <CardAction>
@@ -270,7 +273,7 @@ export function AdminAiPage() {
         </div>
         <div className="grid [&>[data-slot=card]]:h-full">
           {/* Self-hosted */}
-          <Card>
+          <Card data-setting="endpoints">
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
                 <Server className="size-4 text-muted-foreground" /> {t('Self-hosted endpoints')}
@@ -305,9 +308,10 @@ export function AdminAiPage() {
                     <div className="min-w-0 flex-1">
                       <div className="truncate text-sm font-medium">{p.name}</div>
                       <div className="truncate font-mono text-xs text-muted-foreground">
-                        {p.baseUrl} · {p.models.map(m => m.id).join(', ')}
+                        {p.baseUrl} · {p.api === 'openai-responses' ? 'Responses' : 'Chat Completions'} · {p.models.map(m => m.id).join(', ')}
                       </div>
                     </div>
+                    <Button variant="outline" size="sm" onClick={() => { setEditing(p); setAddingEndpoint(true) }}>{t('Edit')}</Button>
                     <Button
                       variant="ghost"
                       size="icon-sm"
@@ -332,11 +336,20 @@ export function AdminAiPage() {
       <ConnectDialog open={connecting} onOpenChange={setConnecting} providers={providers.filter(p => !p.custom)} onConnect={startLogin} />
       <EndpointDialog
         open={addingEndpoint}
-        onOpenChange={setAddingEndpoint}
+        onOpenChange={open => { setAddingEndpoint(open); if (!open) setEditing(undefined) }}
         existing={settings.customProviders}
-        onAdd={async provider => {
+        editing={editing}
+        hasKey={!!editing && providers.some(p => p.id === editing.id && p.configured?.source === 'stored credential')}
+        onSave={async (provider, key) => {
+          const customProviders = editing ? settings.customProviders.map(p => p.id === provider.id ? provider : p) : [...settings.customProviders, provider]
+          await api.aiUpdateSettings({
+            customProviders,
+            ...(key !== undefined && { customKey: { providerId: provider.id, key } }),
+          })
           setAddingEndpoint(false)
-          await save({ customProviders: [...settings.customProviders, provider] }, t('Added {name}', { name: provider.name }))
+          setEditing(undefined)
+          await load()
+          toast.success(editing ? t('Saved') : t('Added {name}', { name: provider.name }))
         }}
       />
       {login && (
@@ -356,6 +369,8 @@ export function AdminAiPage() {
 /** Searchable model picker grouped by provider (OpenRouter alone lists hundreds). */
 function ModelPicker(props: {
   models: AiModelInfo[]
+  label: string
+  disabled: boolean
   value?: AiModelInfo
   providerName: (id: string) => string
   onChange: (m: AiModelInfo) => void
@@ -370,13 +385,13 @@ function ModelPicker(props: {
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button variant="outline" role="combobox" aria-expanded={open} disabled={!props.models.length} className="h-12 w-full justify-start gap-3 px-3">
+        <Button variant="outline" role="combobox" aria-label={props.label} aria-expanded={open} disabled={props.disabled || !props.models.length} className="h-12 w-full justify-start gap-3 px-3">
           {props.value ? (
             <>
               <ProviderIcon provider={props.value.provider} className="size-6" />
-              <span className="grid text-left leading-tight">
-                <span className="font-medium">{props.value.name}</span>
-                <span className="text-xs font-normal text-muted-foreground">
+              <span className="grid min-w-0 text-left leading-tight">
+                <span className="truncate font-medium" title={props.value.name}>{props.value.name}</span>
+                <span className="truncate text-xs font-normal text-muted-foreground">
                   {props.value.contextWindow
                     ? t('{provider} · {context} context', {
                         provider: props.providerName(props.value.provider),
@@ -416,7 +431,7 @@ function ModelPicker(props: {
                       props.onChange(m)
                     }}
                   >
-                    <span className="min-w-0 flex-1 truncate">{m.name}</span>
+                    <span className="min-w-0 flex-1 whitespace-normal wrap-anywhere">{m.name}</span>
                     {m.reasoning && (
                       <Badge variant="secondary" className="h-4 px-1.5 text-[11px]">
                         {t('reasoning')}
@@ -529,38 +544,72 @@ function EndpointDialog(props: {
   open: boolean
   onOpenChange: (open: boolean) => void
   existing: CustomAiProvider[]
-  onAdd: (p: CustomAiProvider) => Promise<void>
+  editing?: CustomAiProvider
+  hasKey: boolean
+  onSave: (p: CustomAiProvider, key?: string | null) => Promise<void>
 }) {
   const [name, setName] = useState('')
   const [baseUrl, setBaseUrl] = useState('')
+  const [protocol, setProtocol] = useState<CustomAiProvider['api']>('openai-completions')
+  const [format, setFormat] = useState<CustomAiProvider['thinkingFormat']>()
+  const template = protocol !== 'openai-responses' && format === 'chat-template'
   const [modelIds, setModelIds] = useState('')
+  const [levels, setLevels] = useState<Map<string, string>>(new Map())
+  const [key, setKey] = useState('')
+  const [removeKey, setRemoveKey] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const editing = props.editing
+  const ids = [...new Set(modelIds.split(/[,\s]+/).filter(Boolean))]
+  const differentUrl = !!editing && editing.baseUrl !== baseUrl.trim()
 
   useEffect(() => {
-    if (props.open) {
-      setName('')
-      setBaseUrl('')
-      setModelIds('')
-    }
-  }, [props.open])
+    setKey('')
+    setRemoveKey(false)
+    if (!props.open) return
+    setName(editing?.name ?? '')
+    setBaseUrl(editing?.baseUrl ?? '')
+    setFormat(editing?.thinkingFormat)
+    setProtocol(editing?.api ?? 'openai-completions')
+    setModelIds(editing?.models.map(m => m.id).join(', ') ?? '')
+    setLevels(new Map(editing?.models.map(m => [m.id, m.defaultThinking ?? (m.reasoning ? 'medium' : '')])))
+  }, [props.open, editing])
 
-  const submit = (e: FormEvent) => {
+  const choice = (model: string) => {
+    const level = levels.get(model)
+    if (!level || level === 'off') return level ?? ''
+    if (template) return 'medium'
+    return protocol !== 'openai-responses' && format && level === 'minimal' ? 'low' : level
+  }
+  const submit = async (e: FormEvent) => {
     e.preventDefault()
-    let id = `custom-${slug(name)}`
-    for (let n = 2; props.existing.some(p => p.id === id); n++) id = `custom-${slug(name)}-${n}`
-    // The context window and answer length are the server's settings, not ColTex's.
-    const models = modelIds
-      .split(/[,\s]+/)
-      .filter(Boolean)
-      .map(m => ({ id: m, contextWindow: 128_000, maxTokens: 16_384, reasoning: false }))
-    void props.onAdd({ id, name: name.trim(), baseUrl: baseUrl.trim(), models })
+    if (busy || !ids.length) return
+    const prefix = slug(name).slice(0, 35)
+    let id = editing?.id ?? `custom-${prefix}`
+    for (let n = 2; !editing && props.existing.some(p => p.id === id); n++) id = `custom-${prefix}-${n}`
+    const models = ids.map(model => {
+      const old = editing?.models.find(m => m.id === model)
+      const level = (choice(model) || undefined) as CustomAiProvider['models'][number]['defaultThinking']
+      return {
+        contextWindow: 128_000, maxTokens: 16_384, ...old,
+        id: model, reasoning: level !== undefined, defaultThinking: level,
+      }
+    })
+    setBusy(true)
+    try {
+      await props.onSave({ id, name: name.trim(), baseUrl: baseUrl.trim(), api: protocol, models, thinkingFormat: protocol === 'openai-responses' ? undefined : format }, removeKey ? null : key.trim() || undefined)
+    } catch (e) {
+      toast.error((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
   }
 
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
-      <DialogContent className="sm:max-w-lg" aria-describedby={undefined}>
-        <form onSubmit={submit} className="grid gap-5">
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg" aria-describedby={undefined}>
+        <form onSubmit={submit} className="grid min-w-0 gap-5">
           <DialogHeader>
-            <DialogTitle>{t('Add a self-hosted endpoint')}</DialogTitle>
+            <DialogTitle>{editing ? t('Edit') + ' · ' + editing.name : t('Add a self-hosted endpoint')}</DialogTitle>
           </DialogHeader>
           <FieldGroup>
             <Field>
@@ -572,16 +621,61 @@ function EndpointDialog(props: {
               <Input id="ep-url" required type="url" placeholder="http://gpu.lab:11434/v1" value={baseUrl} onChange={e => setBaseUrl(e.target.value)} />
             </Field>
             <Field>
+              <FieldLabel htmlFor="ep-api">API</FieldLabel>
+              <select id="ep-api" className="h-9 w-full rounded-lg border bg-background px-2 text-sm" value={protocol} onChange={e => setProtocol(e.target.value as CustomAiProvider['api'])}>
+                <option value="openai-completions">OpenAI Chat Completions</option>
+                <option value="openai-responses">OpenAI Responses</option>
+              </select>
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="ep-key">{props.hasKey ? t('Change API key') : t('API key')}</FieldLabel>
+              <Input id="ep-key" type="password" autoComplete="new-password" disabled={removeKey} value={key}
+                placeholder={props.hasKey && !differentUrl ? '••••••••' : t('No key needed')} onChange={e => setKey(e.target.value)} />
+              {props.hasKey && (differentUrl ? <FieldDescription>{t('Changing the URL clears the saved key.')}</FieldDescription> :
+                <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={removeKey} onChange={e => setRemoveKey(e.target.checked)} />{t('Remove')} · {t('API key')}</label>)}
+            </Field>
+            <Field>
               <FieldLabel htmlFor="ep-models">{t('Models')}</FieldLabel>
               <Input id="ep-models" required placeholder="qwen3:32b, llama3.3" value={modelIds} onChange={e => setModelIds(e.target.value)} />
               <FieldDescription>{t('Model ids as the server names them, comma-separated.')}</FieldDescription>
             </Field>
+            {protocol === 'openai-completions' && (
+              <Field>
+                <FieldLabel htmlFor="ep-format">{t('Thinking')} · API</FieldLabel>
+                <select id="ep-format" className="h-9 min-w-0 w-full rounded-lg border bg-background px-2 text-sm"
+                  value={format ?? ''} onChange={e => setFormat((e.target.value || undefined) as CustomAiProvider['thinkingFormat'])}>
+                  <option value="">{t('Automatic')}</option>
+                  <option value="effort">reasoning_effort · Ollama / LM Studio</option>
+                  <option value="chat-template">chat_template_kwargs · vLLM / llama.cpp</option>
+                  <option value="deepseek">thinking.type + reasoning_effort · DeepSeek</option>
+                </select>
+              </Field>
+            )}
+            {!!ids.length && <fieldset className="grid gap-2">
+              <legend className="mb-2 text-sm font-medium">{t('Thinking')} · {t('Default')}</legend>
+              {ids.slice(0, 50).map(model => (
+                <label key={model} className="flex items-center justify-between gap-2 text-sm">
+                  <span className="truncate font-mono" title={model}>{model}</span>
+                  <select className="h-8 w-32 shrink-0 rounded-lg border bg-background px-2" value={choice(model)}
+                    onChange={e => setLevels(new Map(levels).set(model, e.target.value))}>
+                    <option value="">{t('Default')}</option>
+                    <option value="off">{t('Off')}</option>
+                    {template ? <option value="medium">{t('On')}</option> : <>
+                      {(!format || protocol === 'openai-responses') && <option value="minimal">{t('Minimal')}</option>}
+                      <option value="low">{t('Low')}</option>
+                      <option value="medium">{t('Medium')}</option>
+                      <option value="high">{t('High')}</option>
+                    </>}
+                  </select>
+                </label>
+              ))}
+            </fieldset>}
           </FieldGroup>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => props.onOpenChange(false)}>
               {t('Cancel')}
             </Button>
-            <Button type="submit">{t('Add endpoint')}</Button>
+            <Button type="submit" disabled={busy || !ids.length || ids.length > 50}>{editing ? t('Save') : t('Add endpoint')}</Button>
           </DialogFooter>
         </form>
       </DialogContent>
@@ -770,8 +864,22 @@ function AutoRoutingCard({
 }) {
   const auto = settings.auto
   const find = (ref: { provider: string; id: string } | null) => (ref ? models.find(m => m.provider === ref.provider && m.id === ref.id) : undefined)
-  const set = (key: 'judge' | 'light' | 'strong', m: AiModelInfo | null) =>
-    void onSave({ auto: { ...auto, [key]: m && { provider: m.provider, id: m.id } } }, t('Auto model choice updated'))
+  const [saving, setSaving] = useState(false)
+  // Match Pi's clamping when a model changes or a runtime drops a level.
+  const levelFor = (key: keyof typeof auto, model: AiModelInfo) => {
+    const levels = model.thinkingLevels
+    const requested = auto[key]?.thinkingLevel ?? AUTO_THINKING[key]
+    return ThinkingLevel.options.slice(ThinkingLevel.options.indexOf(requested)).find(l => levels.includes(l)) ?? levels.at(-1) ?? 'off'
+  }
+  const set = async (key: keyof typeof auto, model: AiModelInfo | null, level?: ThinkingLevel) => {
+    const choice = model && { provider: model.provider, id: model.id, thinkingLevel: level ?? levelFor(key, model) }
+    setSaving(true)
+    try {
+      await onSave({ auto: { ...auto, [key]: choice } }, t('Auto model choice updated'))
+    } finally {
+      setSaving(false)
+    }
+  }
   const ready = !!(find(auto.judge) && find(auto.light) && find(auto.strong))
   const rows = [
     ['judge', t('Judge model')],
@@ -789,19 +897,36 @@ function AutoRoutingCard({
         </CardTitle>
       </CardHeader>
       <CardContent className="grid gap-4">
-        {rows.map(([key, label]) => (
-          <div key={key} className="grid gap-1.5">
-            <div className="flex items-baseline justify-between gap-2">
-              <Label>{label}</Label>
-              {auto[key] && (
-                <button type="button" className="text-xs text-muted-foreground hover:text-foreground" onClick={() => set(key, null)}>
-                  {t('Clear')}
-                </button>
+        {rows.map(([key, label]) => {
+          const model = find(auto[key])
+          const levels = model?.thinkingLevels ?? []
+          return (
+            <div key={key} className="grid min-w-0 gap-1.5">
+              <div className="flex items-baseline justify-between gap-2">
+                <Label>{label}</Label>
+                {auto[key] && (
+                  <button type="button" disabled={saving} className="text-xs text-muted-foreground hover:text-foreground" onClick={() => set(key, null)}>
+                    {t('Clear')}
+                  </button>
+                )}
+              </div>
+              <ModelPicker label={label} disabled={saving} models={models} value={model} providerName={providerName} onChange={m => set(key, m)} />
+              {model && (
+                <div className="flex items-center justify-between gap-2">
+                  <Label htmlFor={`thinking-${key}`} className="text-xs text-muted-foreground">{t('Thinking')}</Label>
+                  <Select disabled={saving || levels.length < 2} value={levelFor(key, model)} onValueChange={v => set(key, model, ThinkingLevel.parse(v))}>
+                    <SelectTrigger id={`thinking-${key}`} size="sm" className="w-32" aria-label={`${label} · ${t('Thinking')}`}>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent position="popper" align="end">
+                      {levels.map(level => <SelectItem key={level} value={level}>{thinkingLabel(level, levels)}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                </div>
               )}
             </div>
-            <ModelPicker models={models} value={find(auto[key])} providerName={providerName} onChange={m => set(key, m)} />
-          </div>
-        ))}
+          )
+        })}
       </CardContent>
     </Card>
   )

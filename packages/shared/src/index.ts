@@ -1098,6 +1098,8 @@ export const CustomAiProvider = z.object({
   id: z.string().regex(/^custom-[a-z0-9-]{1,40}$/, 'Use custom- followed by lowercase letters, digits or dashes'),
   name: z.string().min(1).max(100),
   baseUrl: z.url(),
+  api: z.enum(['openai-completions', 'openai-responses']).optional(),
+  thinkingFormat: z.enum(['effort', 'chat-template', 'deepseek']).optional(),
   models: z.array(CustomAiModel).min(1).max(50),
 })
 export type CustomAiProvider = z.infer<typeof CustomAiProvider>
@@ -1161,14 +1163,20 @@ export type AiUserCustom = z.infer<typeof AiUserCustom>
 export const AiGroupBody = z.object({ name: z.string().trim().min(1).max(60), policy: AiAccessPolicy, limits: AiUsageLimits.default(NO_AI_LIMITS) })
 export type AiGroupBody = z.infer<typeof AiGroupBody>
 
+export const AUTO_THINKING = { judge: 'off', light: 'off', strong: 'high' } as const
+
+// Old settings stored only the provider and model id.
+const autoModel = (level: ThinkingLevel) =>
+  AiModelRef.extend({ thinkingLevel: ThinkingLevel.default(level) }).nullable().default(null)
+
 /**
  * "Auto": a cheap judge model reads each message and sends it to the light
  * or the strong model. Offered once all three are set.
  */
 export const AiAutoRouting = z.object({
-  judge: AiModelRef.nullable().default(null),
-  light: AiModelRef.nullable().default(null),
-  strong: AiModelRef.nullable().default(null),
+  judge: autoModel(AUTO_THINKING.judge),
+  light: autoModel(AUTO_THINKING.light),
+  strong: autoModel(AUTO_THINKING.strong),
 })
 export type AiAutoRouting = z.infer<typeof AiAutoRouting>
 
@@ -1206,6 +1214,8 @@ export const AiSettingsPatch = z
   .object({
     auto: AiAutoRouting,
     customProviders: z.array(CustomAiProvider),
+    // Write-only, deliberately outside AiSettings and the response schema.
+    customKey: z.object({ providerId: z.string(), key: z.string().trim().min(1).max(8192).nullable() }),
     web: AiWebSettings,
   })
   .partial()
@@ -1394,6 +1404,8 @@ export const AiItem = z.discriminatedUnion('kind', [
     text: z.string(),
     /** Short labels for context that was attached, e.g. "3 compile errors", "main.tex L10–14". */
     attachments: z.array(z.string()).default([]),
+    /** Short excerpts for the trailing quote labels. Older messages have only labels. */
+    quotePreviews: z.array(z.string()).optional(),
     /** The skill the person invoked with `/name`, if any. */
     skill: z.string().optional(),
   }),
@@ -1480,6 +1492,8 @@ export const AiSessionState = z.object({
   model: AiModelInfo.nullable(),
   /** Tokens the conversation takes in the model's context (after the last reply; estimated right after compacting). */
   contextTokens: z.number().nullable(),
+  /** Last Agent model request in this transcript. Input includes cache reads and writes. */
+  lastRequestCache: z.object({ read: z.number().int().nonnegative(), input: z.number().int().positive() }).nullish(),
 })
 export type AiSessionState = z.infer<typeof AiSessionState>
 
@@ -1512,20 +1526,30 @@ export const AiStreamEvent = z.discriminatedUnion('type', [
 ])
 export type AiStreamEvent = z.infer<typeof AiStreamEvent>
 
+export const MAX_AI_QUOTES = 32
+export const MAX_AI_QUOTE_CHARS = 50_000
+
 export const AiSelection = z.object({
   path: z.string(),
   fromLine: z.number().int().min(1),
   toLine: z.number().int().min(1),
-  text: z.string().max(50_000),
-})
+  text: z.string().max(MAX_AI_QUOTE_CHARS),
+}).refine(s => s.toLine >= s.fromLine)
 export type AiSelection = z.infer<typeof AiSelection>
 
 export const AiPdfSelection = z.object({
   fromPage: z.number().int().positive(),
   toPage: z.number().int().positive(),
-  text: z.string().trim().min(1).max(50_000),
+  text: z.string().trim().min(1).max(MAX_AI_QUOTE_CHARS),
 }).refine(s => s.toPage >= s.fromPage)
 export type AiPdfSelection = z.infer<typeof AiPdfSelection>
+
+export const AiQuote = z.union([
+  AiSelection,
+  AiPdfSelection,
+  z.object({ replyId: z.string().min(1).max(128), text: z.string().min(1).max(MAX_AI_QUOTE_CHARS) }),
+])
+export type AiQuote = z.infer<typeof AiQuote>
 
 export const AiMessageBody = z.object({
   /** May be empty when a skill is invoked on its own. */
@@ -1536,6 +1560,8 @@ export const AiMessageBody = z.object({
   compile: z.object({ buildId: z.string().regex(/^[a-z0-9]+-[a-z0-9]+$/), status: CompileStatus, diagnostics: z.array(Diagnostic).max(200) }).optional(),
   /** The open file and cursor line. */
   openFile: z.object({ path: z.string(), line: z.number().int().min(1).optional() }).optional(),
+  quotes: z.array(AiQuote).max(MAX_AI_QUOTES).optional(),
+  /** Single selections from older clients. */
   selection: AiSelection.optional(),
   pdfSelection: AiPdfSelection.optional(),
   /** The model and thinking level picked in the panel; the saved preference otherwise. */
@@ -1543,6 +1569,8 @@ export const AiMessageBody = z.object({
   /** The interface language (a BCP 47 tag such as zh-CN), which the agent answers in. */
   language: z.string().regex(/^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8}){0,2}$/).optional(),
 }).refine(b => b.text.trim() !== '' || b.skill, { message: 'Type a message', path: ['text'] })
+  .refine(b => !b.quotes || (!b.selection && !b.pdfSelection &&
+    b.quotes.reduce((sum, q) => sum + q.text.length, 0) <= MAX_AI_QUOTE_CHARS), { path: ['quotes'] })
 export type AiMessageBody = z.infer<typeof AiMessageBody>
 
 // ---------------------------------------------------------------------------

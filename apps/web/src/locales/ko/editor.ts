@@ -1,5 +1,12 @@
 // Korean messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'From previous': '이전 버전부터',
+  'To current': '현재 버전까지',
+  'Empty project': '빈 프로젝트',
+  'Ask Agent': 'Agent에게 질문',
+  'Agent reply': 'Agent 답변',
+  'Remove quote': '인용 삭제',
+  'Follow up': '추가 질문',
   // Editor page: header and toolbar
   'Back to workspace': '작업 공간으로 돌아가기',
   'Read only': '읽기 전용',
@@ -563,7 +570,11 @@ const messages: Record<string, string> = {
   'You review every change before it is applied. MCP agents’ edits become your suggestions.': '모든 변경 내용을 적용하기 전에 직접 검토합니다. MCP 에이전트의 편집은 내 제안으로 기록됩니다.',
   'Changes are applied when the agent finishes, and rolled back if the build gets worse.': '에이전트가 작업을 마치면 변경 내용이 적용되며, 빌드 결과가 나빠지면 되돌립니다.',
   'As Auto, and agents may also delete, move and rename files.': '자동과 같으며, 에이전트가 파일을 삭제, 이동, 이름 변경할 수도 있습니다.',
-  'Permission: {permission}': '권한: {permission}',
+  '{n} quote': '인용 {n}개',
+  '{n} quotes': '인용 {n}개',
+  'Last model request': '직전 모델 요청',
+  'Cache hits': '캐시 적중 토큰',
+  'Cache hit rate': '캐시 적중률',
   'Left {period}': '{period} 남음',
   'Usage limit': '사용량 한도',
   'Last {n} day': '최근 {n}일',

@@ -71,7 +71,6 @@ const messages: Record<string, string> = {
   'Previous chats': '历史对话',
   'Context compacted': '上下文已压缩',
   Context: '上下文',
-  'Thinking: {level}': '思考：{level}',
   'Context window: {window} tokens': '上下文窗口：{window} tokens',
   'Context: {used} of {window} tokens ({share}%)': '上下文：已用 {used} / {window} tokens（{share}%）',
   'No chats yet.': '还没有对话。',

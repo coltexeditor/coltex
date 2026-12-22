@@ -26,7 +26,8 @@ test('Pi adapter: probe, credentials, provider, tool authorization, stream and r
       const delta = tool ? { role: 'assistant', tool_calls: [{ index: 0, id: 'call' + calls.length, type: 'function', function: fn }] }
         : { role: 'assistant', content: 'ready' }
       res.writeHead(200, { 'content-type': 'text/event-stream' })
-      res.write(`data: ${JSON.stringify({ id: 'c', object: 'chat.completion.chunk', created: 0, model: 'local', choices: [{ index: 0, delta, finish_reason: tool ? 'tool_calls' : 'stop' }] })}\n\n`)
+      const usage = { prompt_tokens: 500, completion_tokens: 30, total_tokens: 530, prompt_tokens_details: { cached_tokens: tool ? 300 : 0 } }
+      res.write(`data: ${JSON.stringify({ id: 'c', object: 'chat.completion.chunk', created: 0, model: 'local', usage, choices: [{ index: 0, delta, finish_reason: tool ? 'tool_calls' : 'stop' }] })}\n\n`)
       res.end('data: [DONE]\n\n')
     })
   })
@@ -114,6 +115,7 @@ test('Pi adapter: probe, credentials, provider, tool authorization, stream and r
     await new Promise(resolve => setTimeout(resolve, 30))
     state = (await api('GET', route)).json()
   } while (state.running)
+  assert.deepEqual(state.lastRequestCache, { read: 0, input: 500 })
   const draft = state.changes.files[0]?.proposed
   assert.ok(draft?.includes('Hello, Pi!'), JSON.stringify(state.items))
   assert.equal(await source(), original)

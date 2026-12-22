@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { Agent, type AgentEvent, type AgentToolResult, type BeforeToolCallResult } from '@earendil-works/pi-agent-core'
 import { clampThinkingLevel, createModels, fauxAssistantMessage, fauxProvider, fauxText, getSupportedThinkingLevels, type Api, type Model } from '@earendil-works/pi-ai'
 import { builtinProviders } from '@earendil-works/pi-ai/providers/all'
-import { customProvider } from './provider.ts'
+import { CacheReporting, customProvider } from './provider.ts'
 import { RUNTIME_API, Wire, type Command, type Turn } from './wire.ts'
 
 const wire = new Wire(packet => process.send!(packet), async (command, reply, signal) => {
@@ -39,7 +39,7 @@ const wire = new Wire(packet => process.send!(packet), async (command, reply, si
       }, { agentName: 'ColTex', getDeviceId: () => command.deviceId })
       return
     }
-    case 'complete': return models.completeSimple(command.model, command.context, { signal })
+    case 'complete': return models.completeSimple(command.model, command.context, { signal, reasoning: command.reasoning })
     case 'turn': return turn(command, reply, signal)
     default: throw new Error('Unsupported Pi operation')
   }
@@ -86,6 +86,7 @@ async function probe() {
 
 async function turn(command: Turn, reply: Wire['call'], signal: AbortSignal) {
   const { model, messages, thinkingLevel, tools, sessionId, nativeSearch } = command
+  const cache = new CacheReporting()
   const agent = new Agent({
     initialState: { model, messages, thinkingLevel, tools: tools.map(tool => ({
       ...tool,
@@ -96,9 +97,13 @@ async function turn(command: Turn, reply: Wire['call'], signal: AbortSignal) {
     beforeToolCall: ({ toolCall, args }) => reply<BeforeToolCallResult | undefined>({ method: 'before', call: toolCall, args }),
     streamFn: (m, context, options) => models.streamSimple(m, context, options),
     onPayload: nativeSearch ? payload => reply({ method: 'payload', data: payload }) : undefined,
-    onProviderStreamEvent: nativeSearch ? data => reply<void>({ method: 'native', data }) : undefined,
+    onProviderStreamEvent: data => {
+      cache.observe(data)
+      if (nativeSearch) return reply<void>({ method: 'native', data })
+    },
   })
   agent.subscribe(async event => {
+    if (event.type === 'message_end' && event.message.role === 'assistant') cache.finish(event.message.usage)
     // Sending a growing partial message with every token would be quadratic.
     if (event.type === 'message_update') {
       const e = event.assistantMessageEvent

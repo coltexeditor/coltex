@@ -1,5 +1,6 @@
+import { createPortal } from 'react-dom'
 import { PanelHeader } from './panel-header.tsx'
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   AlertTriangle,
   ArrowUp,
@@ -14,6 +15,8 @@ import {
   Loader2,
   SquarePen,
   TextSelect,
+  Reply,
+  X,
   CircleAlert,
   Copy,
   type LucideIcon,
@@ -26,8 +29,8 @@ import {
   Wand2,
 } from 'lucide-react'
 import { motion } from 'motion/react'
-import type { AiAllowance, AiItem, AiPdfSelection, AiSelection, AiPermission, AiModelInfo, AiPreference, AiSessionState, AiSkillBody, AiSkillSummary, AiStatus, SkillSource, ThinkingLevel } from '@coltex/shared'
-import { aiPick, type AiSessionHandle } from '../lib/ai.ts'
+import type { AiAllowance, AiItem, AiQuote, AiPermission, AiModelInfo, AiPreference, AiSessionState, AiSkillBody, AiSkillSummary, AiStatus, SkillSource, ThinkingLevel } from '@coltex/shared'
+import { aiPick, thinkingLabel, type AiSessionHandle } from '../lib/ai.ts'
 import { CURRENT_PERIOD, allowanceShare, compactTokens, dollars, useAiAllowance } from '../lib/ai-limits.ts'
 import { PERMISSIONS, PERMISSION_TITLE, useAiPermission } from '../lib/ai-permission.ts'
 import { ApiError } from '../lib/api.ts'
@@ -44,16 +47,9 @@ import { toast } from 'sonner'
 import { copyText } from '../lib/clipboard.ts'
 import { Button } from './ui/button.tsx'
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from './ui/command.tsx'
-import { Popover, PopoverContent, PopoverTrigger } from './ui/popover.tsx'
+import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from './ui/popover.tsx'
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip.tsx'
 import { useComposerDraft, useComposerHeight } from './composer-height.tsx'
-
-export type AiContextInfo = {
-  /** Errors in the latest compile, offered as context. */
-  errors: number
-  /** The editor's current selection, if any. */
-  selection?: { path: string; fromLine: number; toLine: number }
-}
 
 type Props = {
   session: AiSessionHandle
@@ -61,10 +57,12 @@ type Props = {
   /** The models this person may use and their current pick. */
   status: AiStatus
   onChoose: (pick: AiPreference) => void
-  context: AiContextInfo
-  quote?: AiSelection | AiPdfSelection
+  errors: number
+  quotes: AiQuote[]
+  onRemoveQuote: (index: number) => void
+  onQuote: (quote: AiQuote) => void
   paths: ReadonlySet<string>
-  onSend: (text: string, include: { errors: boolean; selection: boolean }, skill?: string) => void
+  onSend: (text: string, errors: boolean, skill?: string) => Promise<boolean>
   onApplied: (result: Awaited<ReturnType<AiSessionHandle['apply']>>) => void
   onUndone: (result: Awaited<ReturnType<AiSessionHandle['undo']>>) => void
   onOpenFile: (path: string, line?: number) => void
@@ -77,8 +75,7 @@ type Props = {
 }
 
 export function AiPanel(props: Props) {
-  const { session, status, context, quote, onSend, reviewing, setReviewing } = props
-  const selection = quote ?? context.selection
+  const { session, status, errors, quotes, onSend, reviewing, setReviewing } = props
   const reference = useCallback<InlineReference>(code => {
     const target = aiReference(code, props.paths)
     if (!target) return null
@@ -92,14 +89,14 @@ export function AiPanel(props: Props) {
   const [text, setText] = useComposerDraft(props.inputDraft)
   const box = useComposerHeight('ai', text)
   const [withErrors, setWithErrors] = useState(true)
-  const [withSelection, setWithSelection] = useState(true)
-  useEffect(() => {
-    if (!quote) return
+  const previousQuotes = useRef<AiQuote[]>([])
+  useLayoutEffect(() => {
+    const added = quotes.length > previousQuotes.current.length
+    previousQuotes.current = quotes
+    if (!added) return
     setWithErrors(false)
-    setWithSelection(true)
-    const frame = requestAnimationFrame(() => box.ref.current?.focus())
-    return () => cancelAnimationFrame(frame)
-  }, [quote, box.ref])
+    box.ref.current?.focus()
+  }, [quotes, box.ref])
   const scroller = useRef<HTMLDivElement>(null)
   const running = state?.running ?? false
   // Asked again after each answer, so the meter follows.
@@ -165,14 +162,15 @@ export function AiPanel(props: Props) {
 
   const submit = (message = text) => {
     const trimmed = message.trim()
-    if (!trimmed || running || limited) return
+    if (!trimmed || busy || running || limited) return
     const typed = commands.find(c => `/${c.name}` === trimmed.toLowerCase())
     if (typed) return typed.run()
     // `/skill the rest`: the skill's instructions go with the rest of the message.
     const invoked = /^\/([a-z0-9-]+)(?:\s+([\s\S]*))?$/.exec(trimmed)
     const skill = invoked && skills.some(s => s.name === invoked[1]) ? invoked[1] : undefined
-    onSend(skill ? (invoked![2] ?? '').trim() : trimmed, { errors: withErrors && context.errors > 0, selection: withSelection && !!selection }, skill)
-    setText('')
+    void onSend(skill ? (invoked![2] ?? '').trim() : trimmed, withErrors && errors > 0, skill).then(sent => {
+      if (sent && props.inputDraft.current === message) setText('')
+    })
   }
 
   if (reviewing && state && changed) {
@@ -242,6 +240,7 @@ export function AiPanel(props: Props) {
                 <Item
                   key={entry.item.id}
                   item={entry.item}
+                  autoModel={entry.autoModel}
                   onSaveSkill={(body, replace) => session.saveSkill(entry.item.id, { ...body, replace }).then(() => undefined)}
                   onOpenFile={props.onOpenFile}
                   reference={reference}
@@ -250,6 +249,7 @@ export function AiPanel(props: Props) {
                 />
               ),
             )}
+          <FollowUp scroller={scroller} onQuote={props.onQuote} />
           {running && (
             <div className="flex items-center gap-2 text-sm text-muted-foreground">
               <Loader2 className="size-3.5 animate-spin" /> {t('Working…')}
@@ -274,24 +274,15 @@ export function AiPanel(props: Props) {
         )}
 
         <div className="mx-auto w-full max-w-md shrink-0 p-3">
-          {(context.errors > 0 || selection) && (
-            <div className="mb-1.5 flex flex-wrap gap-1.5">
-              {context.errors > 0 && (
-                <Chip active={withErrors} icon={CircleAlert} onClick={() => setWithErrors(v => !v)}>
-                  {plural(context.errors, '{n} compile error', '{n} compile errors')}
-                </Chip>
-              )}
-              {selection && (
-                <Chip active={withSelection} icon={TextSelect} onClick={() => setWithSelection(v => !v)}>
-                  <span className="truncate" title={quote?.text.slice(0, 300)}>
-                    {'path' in selection
-                      ? `${selection.path} L${selection.fromLine}${selection.toLine !== selection.fromLine ? `–${selection.toLine}` : ''}`
-                      : `PDF · ${selection.fromPage}${selection.toPage !== selection.fromPage ? `–${selection.toPage}` : ''}`}
-                  </span>
-                </Chip>
-              )}
+          <AllowanceWarning allowance={allowance} />
+          {errors > 0 && (
+            <div className="mb-1.5">
+              <Chip active={withErrors} icon={CircleAlert} onClick={() => setWithErrors(v => !v)}>
+                {plural(errors, '{n} compile error', '{n} compile errors')}
+              </Chip>
             </div>
           )}
+          {quotes.length > 0 && <QuoteTray quotes={quotes} remove={props.onRemoveQuote} />}
           <div className="relative rounded-2xl border border-foreground/20 bg-card shadow-sm transition-shadow focus-within:border-primary/70 focus-within:ring-3 focus-within:ring-primary/10">
             {box.handle}
             {matches.length > 0 && (
@@ -348,7 +339,7 @@ export function AiPanel(props: Props) {
               className="block min-h-16 w-full bg-transparent p-3 text-sm leading-relaxed outline-none placeholder:text-muted-foreground/85"
             />
             <div className="flex items-center gap-2 px-2 pb-2">
-              <ModelPicker status={status} onChoose={props.onChoose} permission={permissionChoice} />
+              <ModelPicker sidebar allowance={allowance} status={status} onChoose={props.onChoose} permission={permissionChoice} />
               <span className="flex-1" />
               {running ? (
                 <Button variant="secondary" size="icon-sm" onClick={() => void session.abort()} aria-label={t('Stop')}>
@@ -361,7 +352,7 @@ export function AiPanel(props: Props) {
               )}
             </div>
           </div>
-          <SessionStatus className="pt-2" status={status} state={state} allowance={allowance} permission={permissionChoice?.value} />
+          <SessionStatus className="pt-2" status={status} state={state} permission={permissionChoice?.value} />
         </div>
       </div>
     </div>
@@ -377,58 +368,48 @@ const SLASH_COMMANDS: { name: 'compact' | 'new' | 'chats'; label: string; whileR
   { name: 'chats', label: tk('Previous chats'), whileRunning: true },
 ]
 
-/**
- * Under the composer: how hard the model thinks (when it can and isn't on
- * Auto, which picks per message) and how full the context is. The picker
- * above shows the model only.
- */
+/** Keep the permission and context visible together, even for reasoning models. */
 export function SessionStatus({
   status,
   state,
-  allowance,
   permission,
   className,
 }: {
   status: AiStatus
   state: AiSessionState | undefined
-  allowance?: AiAllowance | null
   permission?: AiPermission
   className?: string
 }) {
-  const auto = status.auto.on
-  const model = status.model
-  const thinking = !auto && !!model && model.thinkingLevels.length >= 2
-  // The model the conversation last used; else the one the next message goes to.
-  // 0: a self-hosted model, whose window is its server's.
-  const window = (state?.model?.contextWindow ?? (auto ? status.auto.strong?.contextWindow : model?.contextWindow)) || null
+  // Use the last model's context window, or the next model's before the first reply.
+  const next = status.auto.on ? status.auto.strong : status.model
+  const window = (state?.model?.contextWindow ?? next?.contextWindow) || null
   const used = state?.contextTokens ?? (state && state.items.length === 0 ? 0 : null)
-  if (!thinking && !window && !allowance && !permission) return null
-  const PermissionIcon = permission && PERMISSION_ICON[permission]
+  if (!window && !used && !permission && !state?.lastRequestCache) return null
   return (
-    <div className={cn('flex flex-wrap items-center gap-x-3 gap-y-1 px-1 pt-1.5 text-xs text-muted-foreground', className)}>
-      {allowance?.exceeded && (
-        <span className="basis-full text-destructive">
-          {t('You have reached your AI usage limit. It resets on {date}.', {
-            date: new Date(allowance.resetsAt).toLocaleDateString(intlLocale(), { month: 'short', day: 'numeric' }),
-          })}
+    <div className={cn('flex min-w-0 items-center gap-3 px-1 pt-1.5 text-xs whitespace-nowrap text-muted-foreground',
+      permission ? 'justify-between' : 'justify-end', className)}>
+      {permission && (
+        <span className={cn('font-medium', {
+          manual: 'text-blue-700 dark:text-blue-300',
+          auto: 'text-emerald-700 dark:text-emerald-400',
+          full: 'text-amber-700 dark:text-amber-400',
+        }[permission])}>
+          {t(PERMISSION_TITLE[permission])}
         </span>
       )}
-      {thinking && (
-        <span className="flex items-center gap-1">
-          <Brain className="size-3" />
-          {t('Thinking: {level}', { level: thinkingLabel(status.thinkingLevel, model?.thinkingLevels) })}
-        </span>
-      )}
-      {permission && PermissionIcon && (
-        <span className={cn('flex items-center gap-1', permission === 'full' && 'text-amber-700 dark:text-amber-400')}>
-          <PermissionIcon className="size-3" />
-          {t('Permission: {permission}', { permission: t(PERMISSION_TITLE[permission]) })}
-        </span>
-      )}
-      <span className="flex-1" />
-      {allowance && <AllowanceMeter allowance={allowance} />}
-      {(window || !!used) && <ContextMeter used={used} window={window} />}
+      <ContextMeter used={used} window={window} cache={state?.lastRequestCache} />
     </div>
+  )
+}
+
+export function AllowanceWarning({ allowance }: { allowance?: AiAllowance | null }) {
+  if (!allowance?.exceeded) return null
+  return (
+    <p className="mb-2 text-xs text-destructive" role="status">
+      {t('You have reached your AI usage limit. It resets on {date}.', {
+        date: new Date(allowance.resetsAt).toLocaleDateString(intlLocale(), { month: 'short', day: 'numeric' }),
+      })}
+    </p>
   )
 }
 
@@ -474,6 +455,100 @@ function Suggestions({ onPick }: { onPick: (prompt: string) => void }) {
           {action.title}
         </button>
       ))}
+    </div>
+  )
+}
+
+/** Keep native Markdown selection intact until the author chooses to quote it. */
+function FollowUp({ scroller, onQuote }: { scroller: React.RefObject<HTMLDivElement | null>; onQuote: (quote: AiQuote) => void }) {
+  const [target, setTarget] = useState<{ quote: AiQuote; x: number; y: number; above: boolean }>()
+  useEffect(() => {
+    const read = () => {
+      const selection = window.getSelection()
+      if (!selection?.rangeCount || selection.isCollapsed) return setTarget(undefined)
+      const range = selection.getRangeAt(0)
+      const node = range.commonAncestorContainer
+      const reply = (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>('[data-agent-reply]')
+      if (!reply?.dataset.agentReply || !scroller.current?.contains(reply)) return setTarget(undefined)
+      const text = selection.toString()
+      const rect = range.getBoundingClientRect()
+      const bounds = scroller.current.getBoundingClientRect()
+      if (!text.trim() || rect.bottom <= bounds.top || rect.top >= bounds.bottom) return setTarget(undefined)
+      const above = rect.top >= 52
+      setTarget({
+        quote: { replyId: reply.dataset.agentReply, text },
+        x: Math.max(84, Math.min(window.innerWidth - 84, rect.left + rect.width / 2)),
+        y: above ? rect.top - 8 : rect.bottom + 8, above,
+      })
+    }
+    document.addEventListener('selectionchange', read)
+    window.addEventListener('resize', read)
+    window.addEventListener('scroll', read, true)
+    return () => {
+      document.removeEventListener('selectionchange', read)
+      window.removeEventListener('resize', read)
+      window.removeEventListener('scroll', read, true)
+    }
+  }, [scroller])
+  if (!target) return null
+  return createPortal(
+    <button type="button" onMouseDown={e => e.preventDefault()} onClick={() => {
+      onQuote(target.quote)
+      window.getSelection()?.removeAllRanges()
+      setTarget(undefined)
+    }} style={{ left: target.x, top: target.y }}
+      className={cn('fixed z-50 flex -translate-x-1/2 items-center gap-1.5 rounded-lg border bg-popover px-3 py-2 text-sm font-medium text-popover-foreground shadow-md hover:bg-accent', target.above && '-translate-y-full')}>
+      <Reply className="size-4" /> {t('Follow up')}
+    </button>, document.body,
+  )
+}
+
+function quoteLabel(quote: AiQuote) {
+  if ('path' in quote) return `${quote.path} L${quote.fromLine}${quote.toLine !== quote.fromLine ? `–${quote.toLine}` : ''}`
+  if ('fromPage' in quote) return `PDF · ${quote.fromPage}${quote.toPage !== quote.fromPage ? `–${quote.toPage}` : ''}`
+  return t('Agent reply')
+}
+
+/** Collapse all excerpts to a single line. Only the summary is shortened. */
+function QuoteTray({ quotes, remove }: { quotes: AiQuote[]; remove: (index: number) => void }) {
+  const [expanded, setExpanded] = useState(false)
+  const latest = quotes.at(-1)!
+  const single = quotes.length === 1
+  const Icon = single && 'replyId' in latest ? Reply : TextSelect
+  const count = plural(quotes.length, '{n} quote', '{n} quotes')
+  const dismiss = (i: number) => (
+    <Button type="button" variant="ghost" size="icon-sm" aria-label={t('Remove quote')} title={t('Remove quote')} onClick={() => remove(i)}>
+      <X />
+    </Button>
+  )
+  return (
+    <div className="mb-2 overflow-hidden rounded-lg border bg-muted/40 text-xs">
+      <div className="flex items-center pr-0.5">
+        <button
+          type="button" aria-expanded={expanded} aria-label={count}
+          className="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 text-left hover:bg-accent"
+          onClick={() => setExpanded(v => !v)}
+        >
+          <Icon className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="max-w-[55%] truncate font-medium">{single && !expanded ? quoteLabel(latest) : count}</span>
+          {!expanded && <span className="min-w-0 truncate text-muted-foreground">{latest.text}</span>}
+          <ChevronDown className={cn('ml-auto size-3.5 shrink-0 text-muted-foreground', expanded && 'rotate-180')} />
+        </button>
+        {single && !expanded && dismiss(0)}
+      </div>
+      {expanded && (
+        <ol aria-label={count} className="max-h-[min(16rem,28vh)] divide-y overflow-y-auto overscroll-contain border-t bg-card">
+          {quotes.map((quote, i) => (
+            <li key={i} className="flex items-start gap-1 py-1 pr-0.5 pl-2.5">
+              <div className="min-w-0 flex-1 py-1.5 wrap-anywhere">
+                <div className="font-medium">{quoteLabel(quote)}</div>
+                <p className="mt-1 whitespace-pre-wrap text-muted-foreground">{quote.text}</p>
+              </div>
+              {dismiss(i)}
+            </li>
+          ))}
+        </ol>
+      )}
     </div>
   )
 }
@@ -657,12 +732,14 @@ function SkillCard({ item, onSave }: { item: Extract<AiItem, { kind: 'skill' }>;
 /** One entry of a conversation with the agent (also used by the skills chat). */
 export function Item({
   item,
+  autoModel,
   onSaveSkill,
   onOpenFile,
   reference,
   onReviewTurn,
 }: {
   item: AiItem
+  autoModel?: string
   onSaveSkill: SaveDraftedSkill
   onOpenFile?: (path: string) => void
   reference?: InlineReference
@@ -695,18 +772,21 @@ export function Item({
           {item.text && <div className="whitespace-pre-wrap break-words">{item.text}</div>}
           {item.attachments.length > 0 && (
             <div className="mt-1 flex flex-wrap gap-1">
-              {item.attachments.map(a => (
-                <span key={a} className="rounded-full bg-white/20 px-2 py-0.5 text-[13px] text-primary-foreground">
-                  {/* Made by the server in English ("3 compile errors", "main.tex L10–14"). */}
-                  {translateServerMessage(a)}
-                </span>
-              ))}
+              {item.attachments.map((a, i) => {
+                const preview = item.quotePreviews?.[i - (item.attachments.length - item.quotePreviews.length)]
+                return (
+                  <span key={i} className="max-w-full rounded-lg bg-white/20 px-2 py-0.5 text-[13px] text-primary-foreground">
+                    {translateServerMessage(a)}
+                    {preview && <span className="line-clamp-2 text-xs opacity-85" title={preview}>{preview}</span>}
+                  </span>
+                )
+              })}
             </div>
           )}
         </motion.div>
       )
     case 'assistant':
-      return <AssistantReply text={item.text} reference={reference} />
+      return <AssistantReply id={item.id} text={item.text} reference={reference} autoModel={autoModel} />
     case 'tool':
       return <ToolStep item={item} onOpenFile={onOpenFile} />
     case 'notice': {
@@ -722,10 +802,32 @@ export function Item({
 
 type ToolItem = Extract<AiItem, { kind: 'tool' }>
 
-/** A conversation's items with each run of two or more tool steps in a row gathered into one group. */
-export function groupItems(items: AiItem[]): ({ kind: 'item'; item: AiItem } | { kind: 'tools'; id: string; items: ToolItem[] })[] {
-  const out: ({ kind: 'item'; item: AiItem } | { kind: 'tools'; id: string; items: ToolItem[] })[] = []
+type Entry = { kind: 'item'; item: AiItem; autoModel?: string } | { kind: 'tools'; id: string; items: ToolItem[] }
+
+/** Group successive tools and put the Auto choice on the last reply of its turn.
+ * Existing conversations store this as a notice just after the user message. */
+export function groupItems(items: AiItem[]): Entry[] {
+  const out: Entry[] = []
+  let model: string | undefined
+  let reply: Extract<Entry, { kind: 'item' }> | undefined
   for (const item of items) {
+    if (item.kind === 'user') {
+      model = undefined
+      reply = undefined
+    }
+    if (item.kind === 'notice' && item.level === 'info') {
+      const route = /^Auto: (.+) for (?:a quick answer|this task)$/.exec(item.text)
+      if (route) {
+        model = route[1]
+        continue
+      }
+    }
+    if (item.kind === 'assistant' && model) {
+      if (reply) delete reply.autoModel
+      reply = { kind: 'item', item, autoModel: model }
+      out.push(reply)
+      continue
+    }
     const last = out.at(-1)
     if (item.kind === 'tool' && last?.kind === 'tools') last.items.push(item)
     else if (item.kind === 'tool' && last?.kind === 'item' && last.item.kind === 'tool') out[out.length - 1] = { kind: 'tools', id: last.item.id, items: [last.item, item] }
@@ -800,34 +902,22 @@ export function ToolGroup({ items, onOpenFile }: { items: ToolItem[]; onOpenFile
   )
 }
 
-function thinkingLabel(level: ThinkingLevel, levels?: ThinkingLevel[]) {
-  return level === 'medium' && levels?.length === 2 && levels.includes('off') ? t('On') : t(THINKING_LABEL[level])
-}
-
-const THINKING_LABEL: Record<ThinkingLevel, string> = {
-  off: tk('Off'),
-  minimal: tk('Minimal'),
-  low: tk('Low'),
-  medium: tk('Medium'),
-  high: tk('High'),
-  xhigh: tk('Extra high'),
-  max: tk('Max'),
-}
-
 const pickerButton =
   'flex h-8 min-w-0 items-center gap-1.5 rounded-md px-2 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none data-[state=open]:bg-muted'
 
 /** A reply, with a button to copy its Markdown. */
-function AssistantReply({ text, reference }: { text: string; reference?: InlineReference }) {
+function AssistantReply({ id, text, reference, autoModel }: { id: string; text: string; reference?: InlineReference; autoModel?: string }) {
   return (
     <div className="group relative">
-      <Markdown text={text} reference={reference} />
-      <div className="mt-1 flex opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+      <div data-agent-reply={id}><Markdown text={text} reference={reference} /></div>
+      <div className="mt-1 flex items-center gap-1.5">
+        {autoModel && <span className="min-w-0 truncate text-xs text-muted-foreground" title={autoModel}>{t('Auto')} · {autoModel}</span>}
         <Tooltip>
           <TooltipTrigger asChild>
             <Button
               variant="ghost"
               size="icon-xs"
+              className="opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
               aria-label={t('Copy')}
               onClick={async () => {
                 if (await copyText(text)) toast.success(t('Copied'))
@@ -854,8 +944,28 @@ const PERMISSION_ICON: Record<AiPermission, LucideIcon> = { manual: ShieldCheck,
 /** The permission choice inside the model picker (editors only): what the agent may change. */
 export type PermissionChoice = { value: AiPermission; locked?: boolean; onChoose: (p: AiPermission) => void }
 
-export function ModelPicker({ status, onChoose, permission }: { status: AiStatus; onChoose: (pick: AiPreference) => void; permission?: PermissionChoice }) {
+export function ModelPicker({ status, onChoose, permission, sidebar, allowance }: {
+  status: AiStatus
+  onChoose: (pick: AiPreference) => void
+  permission?: PermissionChoice
+  sidebar?: boolean
+  allowance?: AiAllowance | null
+}) {
   const [open, setOpen] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
+  // Place the list directly over the trigger, centered on the resizable panel.
+  const anchor = useRef({
+    getBoundingClientRect() {
+      const button = trigger.current
+      if (!button) return new DOMRect()
+      const row = button.getBoundingClientRect()
+      const panel = button.closest('[data-tool="ai"]')?.getBoundingClientRect() ?? row
+      return new DOMRect(panel.left, row.top, panel.width, row.height)
+    },
+  })
+  const autoDescription = t('{light} or {strong}, depending on the question', {
+    light: status.auto.light?.name ?? '', strong: status.auto.strong?.name ?? '',
+  })
   const model = status.model
   const auto = status.auto.on
   const keep = (m: { provider: string; id: string }) => ({ provider: m.provider, id: m.id })
@@ -867,19 +977,28 @@ export function ModelPicker({ status, onChoose, permission }: { status: AiStatus
   const levels = model?.thinkingLevels ?? []
   const thinking = !!model && levels.length >= 2 && !auto
   const choosable = status.models.length > 1 || status.auto.available
+  const enabled = choosable || thinking || !!permission || !!allowance
   const chooseLevel = (thinkingLevel: ThinkingLevel) => model && onChoose({ model: keep(model), thinkingLevel, auto: false })
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <button type="button" className={pickerButton} aria-label={t('Model')} disabled={!choosable && !thinking && !permission}>
-          {auto ? <Wand2 className="size-3.5 shrink-0" /> : model && <ProviderIcon provider={model.provider} className="size-3.5 shrink-0" />}
-          <span className="truncate">{auto ? t('Auto') : (model?.name ?? t('No model'))}</span>
-          {(choosable || thinking || permission) && <ChevronDown className="size-3 shrink-0 opacity-60" />}
-        </button>
-      </PopoverTrigger>
-      <PopoverContent align="start" side="top" className="w-80 p-0">
+      {sidebar && <PopoverAnchor virtualRef={anchor} />}
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <PopoverTrigger asChild>
+            <button ref={trigger} type="button" className={pickerButton} aria-label={t('Model')} disabled={!enabled}>
+              {auto ? <Wand2 className="size-3.5 shrink-0" /> : model && <ProviderIcon provider={model.provider} className="size-3.5 shrink-0" />}
+              <span className="truncate">{auto ? t('Auto') : (model?.name ?? t('No model'))}</span>
+              {enabled && <ChevronDown className="size-3 shrink-0 opacity-60" />}
+            </button>
+          </PopoverTrigger>
+        </TooltipTrigger>
+        {!open && model && <TooltipContent className="wrap-anywhere">{auto ? autoDescription : model.name}</TooltipContent>}
+      </Tooltip>
+      <PopoverContent align={sidebar ? 'center' : 'start'} side="top" collisionPadding={8}
+        className={cn('max-h-(--radix-popover-content-available-height) w-80 max-w-[calc(100vw-1rem)] gap-0 overflow-y-auto p-0',
+          sidebar && 'w-(--radix-popover-trigger-width) max-w-[min(28rem,calc(100vw-1rem))]')}>
         {choosable && (
-          <Command>
+          <Command className="h-auto min-h-32 shrink-0">
             <CommandInput placeholder={t('Search models…')} />
             <CommandList className="max-h-64">
               <CommandEmpty>{t('No models found.')}</CommandEmpty>
@@ -887,19 +1006,22 @@ export function ModelPicker({ status, onChoose, permission }: { status: AiStatus
                 <CommandGroup>
                   <CommandItem
                     value="auto"
+                    className="p-0 [&>svg:last-child]:hidden"
                     onSelect={() => {
                       onChoose({ model: keep(model), thinkingLevel: status.thinkingLevel, auto: true })
                       setOpen(false)
                     }}
                   >
-                    <Wand2 className="size-4 text-muted-foreground" />
-                    <span className="grid min-w-0 flex-1">
-                      <span>{t('Auto')}</span>
-                      <span className="truncate text-xs text-muted-foreground">
-                        {t('{light} or {strong}, depending on the question', { light: status.auto.light?.name ?? '', strong: status.auto.strong?.name ?? '' })}
-                      </span>
-                    </span>
-                    {auto && <Check className="size-3.5 text-primary" />}
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <span className="flex min-h-9 flex-1 items-center gap-2 px-2">
+                          <Wand2 className="size-4 text-muted-foreground" />
+                          <span className="flex-1">{t('Auto')}</span>
+                          {auto && <Check className="size-3.5 text-primary" />}
+                        </span>
+                      </TooltipTrigger>
+                      <TooltipContent side="right" className="wrap-anywhere">{autoDescription}</TooltipContent>
+                    </Tooltip>
                   </CommandItem>
                 </CommandGroup>
               )}
@@ -915,13 +1037,14 @@ export function ModelPicker({ status, onChoose, permission }: { status: AiStatus
                   {models.map(m => (
                     <CommandItem
                       key={m.id}
+                      className="min-h-9 [&>svg:last-child]:hidden"
                       value={`${m.provider} ${m.id} ${m.name}`}
                       onSelect={() => {
                         // Keep the thinking level; it is clamped to what the new model supports.
                         onChoose({ model: keep(m), thinkingLevel: m.defaultThinking ?? (status.thinkingLevel === 'off' ? 'medium' : status.thinkingLevel), auto: false })
                       }}
                     >
-                      <span className="min-w-0 flex-1 truncate">{m.name}</span>
+                      <span className="min-w-0 flex-1 wrap-anywhere">{m.name}</span>
                       {m.reasoning && <Brain className="size-3.5 text-muted-foreground" />}
                       {!auto && model?.provider === m.provider && model.id === m.id && <Check className="size-3.5 text-primary" />}
                     </CommandItem>
@@ -960,11 +1083,11 @@ export function ModelPicker({ status, onChoose, permission }: { status: AiStatus
             <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
               <Shield className="size-3.5" /> {t('Permissions')}
             </span>
-            <div className="flex flex-wrap gap-1" role="radiogroup" aria-label={t('Permissions')}>
+            <div className="@container grid grid-cols-[1fr_1fr_1.4fr] gap-1" role="radiogroup" aria-label={t('Permissions')}>
               {PERMISSIONS.map(p => {
                 const Icon = PERMISSION_ICON[p.value]
                 return (
-                  <Tooltip key={p.value}>
+                  <Tooltip key={p.value} disableHoverableContent>
                     <TooltipTrigger asChild>
                       <button
                         type="button"
@@ -973,15 +1096,15 @@ export function ModelPicker({ status, onChoose, permission }: { status: AiStatus
                         disabled={permission.locked && p.value !== permission.value}
                         onClick={() => permission.onChoose(p.value)}
                         className={cn(
-                          'flex h-7 items-center gap-1 rounded-md border px-2.5 text-xs transition-colors disabled:pointer-events-none disabled:opacity-50',
+                          'flex min-h-9 items-center justify-center gap-1 rounded-md border px-1 py-1.5 text-xs font-medium wrap-anywhere transition-colors disabled:pointer-events-none disabled:opacity-50',
                           permission.value === p.value ? 'border-primary bg-primary text-primary-foreground' : 'hover:bg-muted',
                         )}
                       >
-                        <Icon className="size-3.5" />
+                        <Icon className="hidden size-3.5 shrink-0 @min-[290px]:block" />
                         {t(p.title)}
                       </button>
                     </TooltipTrigger>
-                    <TooltipContent side="bottom" className="max-w-64">
+                    <TooltipContent side="bottom" className="pointer-events-none max-w-64">
                       {t(p.description)}
                     </TooltipContent>
                   </Tooltip>
@@ -989,6 +1112,13 @@ export function ModelPicker({ status, onChoose, permission }: { status: AiStatus
               })}
             </div>
             {permission.locked && <span className="text-xs text-muted-foreground">{t('The AI agent can use the web, so its changes wait for your review.')}</span>}
+          </div>
+        )}
+        {allowance && (
+          <div className={cn('flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-xs text-muted-foreground',
+            (choosable || thinking || permission) && 'border-t')}>
+            <span>{t('AI usage')}</span>
+            <AllowanceMeter allowance={allowance} />
           </div>
         )}
       </PopoverContent>

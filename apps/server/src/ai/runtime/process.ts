@@ -129,8 +129,8 @@ export class PiProcess {
     }, interaction.signal)
   }
 
-  completeSimple(model: ChatModel, context: Context, options: { signal: AbortSignal }) {
-    return this.call<AssistantMessage>({ method: 'complete', model, context }, undefined, options.signal)
+  completeSimple(model: ChatModel, context: Context, options: { signal: AbortSignal; reasoning?: Exclude<ThinkingLevel, 'off'> }) {
+    return this.call<AssistantMessage>({ method: 'complete', model, context, reasoning: options.reasoning }, undefined, options.signal)
   }
 
   async prompt(agent: Agent, text: string, messages: AgentMessage[], guard: Guard, emit: (event: AgentEvent) => void, signal: AbortSignal, search?: SimpleStreamOptions) {
