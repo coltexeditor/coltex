@@ -344,11 +344,11 @@ export const FileTree = memo(function FileTree(props: FileTreeProps) {
             setSelected({ path: node.path, type: node.type })
             setMenu({ x: e.clientX, y: e.clientY, node })
           }}
-          className={`mx-1 flex cursor-pointer select-none items-center gap-2 rounded-md py-1.5 pr-2 text-[15px] transition-colors ${
+          className={`mx-1.5 flex cursor-pointer select-none items-center gap-2 rounded-md py-1.5 pr-2 text-sm transition-colors ${
             isDrop
               ? 'bg-accent ring-1 ring-primary/50 ring-inset'
               : isActive
-                ? 'bg-accent font-medium text-accent-foreground'
+                ? 'bg-accent font-semibold text-accent-foreground'
                 : isSelected
                   ? 'bg-muted'
                   : 'hover:bg-muted'
@@ -406,7 +406,7 @@ export const FileTree = memo(function FileTree(props: FileTreeProps) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {/* No title: the rail already says this is Files. */}
-      <div className="flex h-11 shrink-0 items-center justify-evenly border-b px-1">
+      <div className="flex h-11 shrink-0 items-center justify-evenly gap-0.5 border-b bg-card px-1 text-muted-foreground">
         {canEdit &&
           (
             [
@@ -439,7 +439,7 @@ export const FileTree = memo(function FileTree(props: FileTreeProps) {
       <ul
         ref={treeRef}
         role="tree"
-        className={`min-h-0 flex-1 overflow-auto py-1.5 ${dropTarget === '' ? 'bg-accent/60 ring-1 ring-primary/40 ring-inset' : ''}`}
+        className={`min-h-0 flex-1 overflow-auto py-2 ${dropTarget === '' ? 'bg-accent/60 ring-1 ring-primary/40 ring-inset' : ''}`}
         onDragOver={e => onDragOver(e, null)}
         onDragLeave={() => setDropTarget(null)}
         onDrop={e => void onDrop(e, null)}

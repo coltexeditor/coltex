@@ -1,12 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { FileEntry } from '@coltex/shared'
+import { eachLimit, METADATA_BATCH_BYTES, METADATA_BATCH_FILES, METADATA_SOURCE, type FileEntry } from '@coltex/shared'
 import { METADATA_OUTDATED_EVENT, MetadataCache, buildProjectMetadata, loadPackageCommands, type Metadata, type PackageCommands } from '@coltex/latex-language'
 import { api } from './api.ts'
 
-/** Files whose contents feed completions: labels and packages (.tex & co.) and citation keys (.bib). */
-const SCANNED = /\.(tex|sty|cls|ltx|bib)$/i
 const REBUILD_DELAY_MS = 300
-const READ_CONCURRENCY = 6
+type Source = { path: string; size: number; sig: string; before: string | undefined }
+
+function groupSources(files: Source[]) {
+  const batches: Source[][] = []
+  let bytes = 0
+  for (const file of files) {
+    if (!batches.length || batches.at(-1)!.length >= METADATA_BATCH_FILES || bytes + file.size > METADATA_BATCH_BYTES) {
+      batches.push([])
+      bytes = 0
+    }
+    batches.at(-1)!.push(file)
+    bytes += file.size
+  }
+  return batches
+}
 
 /**
  * Project-wide completion metadata, built on the client from the project's
@@ -44,7 +56,8 @@ export function useProjectMetadata(projectId: string, files: FileEntry[]) {
     const controller = new AbortController()
     const { signal } = controller
     const wanted = new Map(
-      files.filter(f => !f.binary && SCANNED.test(f.path)).map(f => [f.path, `${f.size}:${f.modifiedAt ?? ''}:${f.version ?? ''}`]),
+      files.filter(f => !f.binary && METADATA_SOURCE.test(f.path)).map(f =>
+        [f.path, { size: f.size, sig: `${f.size}:${f.modifiedAt ?? ''}:${f.version ?? ''}` }]),
     )
     for (const path of contents.current.keys()) {
       if (!wanted.has(path)) {
@@ -52,16 +65,26 @@ export function useProjectMetadata(projectId: string, files: FileEntry[]) {
         signatures.current.delete(path)
       }
     }
-    const stale = [...wanted].filter(([path, sig]) => !contents.current.has(path) || signatures.current.get(path) !== sig)
-      .map(([path, sig]) => ({ path, sig, before: contents.current.get(path) }))
-    // Leave room for interaction. An open document can change while its read
-    // is queued or in flight. A late response must never replace those edits.
-    let next = 0
-    const read = async () => {
-      while (!signal.aborted && next < stale.length) {
-        const { path, sig, before } = stale[next++]!
+    const stale = [...wanted].filter(([path, { sig }]) => !contents.current.has(path) || signatures.current.get(path) !== sig)
+      .map(([path, data]) => ({ path, ...data, before: contents.current.get(path) }))
+
+    // Two requests, at most three storage reads each. Never overwrite an open
+    // document if it changed while the batch was queued or in flight.
+    void eachLimit(groupSources(stale), 2, async batch => {
+      if (signal.aborted) return
+      const received = new Map<string, string>()
+      if (batch.length > 1) {
         try {
-          const text = await api.readText(projectId, path, signal)
+          const { files } = await api.readSources(projectId, batch.map(f => f.path), signal)
+          for (const file of files) received.set(file.path, file.content)
+        } catch {
+          // Fall back to individual reads when connected to an older server.
+        }
+      }
+      for (const { path, sig, before } of batch) {
+        if (signal.aborted) return
+        try {
+          const text = received.get(path) ?? await api.readText(projectId, path, signal)
           if (signal.aborted) return
           if (contents.current.get(path) === before) contents.current.set(path, text)
           signatures.current.set(path, sig)
@@ -69,9 +92,7 @@ export function useProjectMetadata(projectId: string, files: FileEntry[]) {
           // Unreadable files are retried on the next tree update.
         }
       }
-    }
-    void Promise.all(Array.from({ length: Math.min(READ_CONCURRENCY, stale.length) }, read))
-      .then(() => { if (!signal.aborted) rebuild() })
+    }).then(() => { if (!signal.aborted) rebuild() })
     return () => controller.abort()
   }, [projectId, files, rebuild])
 
@@ -102,7 +123,7 @@ export function useProjectMetadata(projectId: string, files: FileEntry[]) {
 
   /** Report the open document's latest text (no rebuild unless metadata-relevant lines changed). */
   const updateContent = useCallback((path: string, text: string) => {
-    if (!SCANNED.test(path) || text === contents.current.get(path)) return
+    if (!METADATA_SOURCE.test(path) || text === contents.current.get(path)) return
     contents.current.set(path, text)
     // The LaTeX metadata extension doesn't run in a BibTeX editor.
     if (/\.bib$/i.test(path)) rebuild()

@@ -33,7 +33,12 @@ COPY --from=dictionaries /dictionaries apps/web/vendor/dictionaries
 RUN pnpm --filter @coltex/web build
 
 # ---- Server runtime (TypeScript runs directly via Node type stripping) ----
-FROM base AS runtime
+# Keep pnpm and the download store outside the production filesystem.
+FROM base AS server-deps
+RUN pnpm install --frozen-lockfile --prod --filter @coltex/server...
+
+FROM node:26-trixie-slim AS runtime
+WORKDIR /app
 # git stores project snapshots (taken before AI changes are applied).
 # pg_dump/psql (backups, restore) must be at least the server's version, 18;
 # Debian ships 17, so they come from the PostgreSQL project's repository.
@@ -46,9 +51,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && rm -rf /var/lib/apt/lists/*
 # The package managers are only needed for the install: the server runs with node alone, and
 # so does `coltex cli`. They bundle packages of their own that vulnerability scans report.
-RUN pnpm install --frozen-lockfile --prod --filter @coltex/server... \
-    && rm -rf /usr/local/lib/node_modules /opt/yarn-* \
+RUN rm -rf /usr/local/lib/node_modules /opt/yarn-* \
     && cd /usr/local/bin && rm -f npm npx pnpm pnpx pn pnx corepack yarn yarnpkg
+COPY --from=server-deps /app/ /app/
 COPY packages/shared packages/shared
 COPY packages/review packages/review
 COPY packages/convert packages/convert

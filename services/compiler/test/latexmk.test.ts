@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { renderPage } from '../src/page.ts'
 import { runLatexmk } from '../src/latexmk.ts'
 import { collectOutputs, outputTimes } from '../src/outputs.ts'
 
@@ -83,10 +84,23 @@ test('BibTeX outputs survive incremental builds but disappear when the bibliogra
   assert.ok(!files.includes('output.blg'))
 })
 
-test('projects without a latexmkrc build as before', { skip: !hasLatexmk }, async () => {
+test('projects without a latexmkrc build as before', { skip: !hasLatexmk }, async t => {
   const dir = await project({ 'main.tex': MAIN.replace(String.raw` \input{data.bar}`, ''), 'sub/x.tex': '' })
+  t.after(() => fs.rm(dir, { recursive: true, force: true }))
   const run = await runLatexmk(dir, 'main.tex', 'pdflatex', 60_000)
   assert.equal(run.exitCode, 0, run.output)
   for (const name of ['output.pdf', 'output.log', 'output.synctex.gz']) await fs.access(path.join(dir, name))
-  await fs.rm(dir, { recursive: true, force: true })
+
+  await t.test('concurrent previews share the page count until the build is pruned', async () => {
+    const build = path.join(dir, 'project', 'test-build')
+    await fs.mkdir(build, { recursive: true })
+    await fs.copyFile(path.join(dir, 'output.pdf'), path.join(build, 'output.pdf'))
+    const preview = (page: number) => renderPage({ projectId: 'project', buildId: 'test-build', page, dpi: 72 }, { outputsDir: dir })
+    const [first, pastEnd] = await Promise.all([preview(1), preview(2)])
+    assert.equal(first.pages, 1)
+    assert.equal(first.png?.toString('ascii', 1, 4), 'PNG')
+    assert.deepEqual(pastEnd, { pages: 1, png: null })
+    await fs.rm(build, { recursive: true })
+    assert.deepEqual(await preview(1), { pages: 0, png: null })
+  })
 })

@@ -98,6 +98,11 @@ export abstract class AgentChat {
     return this.agent?.state.messages ?? this.restored ?? []
   }
 
+  /** A connected editor must keep receiving events from this same session. */
+  idleBefore(cutoff: number): boolean {
+    return !this.isRunning && !this.listeners.size && this.lastActive < cutoff
+  }
+
   get isRunning(): boolean {
     return this.running
   }
@@ -217,6 +222,25 @@ export abstract class AgentChat {
         this.afterTool(event.toolName)
         break
       }
+    }
+  }
+}
+
+const IDLE_TTL_MS = 6 * 60 * 60_000
+
+/** Check just the requested chat on access. Sweep the rest on the server timer. */
+export class ChatCache<T extends AgentChat> extends Map<string, T> {
+  getActive(key: string): T | undefined {
+    const chat = this.get(key)
+    if (!chat?.idleBefore(Date.now() - IDLE_TTL_MS)) return chat
+    this.delete(key)
+    return undefined
+  }
+
+  prune(): void {
+    const cutoff = Date.now() - IDLE_TTL_MS
+    for (const [key, chat] of this) {
+      if (chat.idleBefore(cutoff)) this.delete(key)
     }
   }
 }

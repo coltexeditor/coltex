@@ -1,7 +1,14 @@
-import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import {
+  Archive,
+  Bell,
   BookOpen,
+  FileArchive,
+  FilePlus2,
+  FolderKanban,
+  UsersRound,
+  type LucideIcon,
   ArrowLeft,
   ChevronsUpDown,
   LogOut,
@@ -28,6 +35,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
 import {
   Sidebar,
@@ -58,23 +66,23 @@ import { useAiAvailable } from '@/lib/ai'
 import { helpSection, helpSections, helpTitle, isHelpRoute } from '@/pages/help/nav'
 import { useTags } from '@/lib/tags'
 import { forgetTheme } from '@/lib/theme'
-import { inView, useProjects } from '@/pages/projects-data'
+import { ProjectList, useProjectList, useProjects } from '@/pages/projects-data'
 import { TagDialogHost, deleteTag, openTagDialog } from '@/components/tag-dialog'
-import { ProjectDialogs } from './project-dialogs'
+import { ProjectDialogs, openImportProject, openNewProject } from './project-dialogs'
 import { FilterInput } from './filter-input'
 import { ROLE_NAME } from '@/lib/roles'
 import { cn } from '@/lib/utils'
 
-type NavItem = { title: string; href: string; match: (route: string) => boolean; unread?: boolean }
+type NavItem = { icon: LucideIcon; title: string; href: string; match: (route: string) => boolean; unread?: boolean }
 
 // The same navigation for everyone; settings (and administration, for admins) open from the user menu.
 const WORKSPACE: NavItem[] = [
   // The workspace is the list of all projects (user's decision: one page, not two).
-  { title: tk('Workspace'), href: '#/', match: r => r === '/' || r === '/projects' },
-  { title: tk('Notifications'), href: '#/notifications', match: r => r === '/notifications', unread: true },
-  { title: tk('Shared with me'), href: '#/shared', match: r => r === '/shared' },
-  { title: tk('Archived'), href: '#/archived', match: r => r === '/archived' },
-  { title: tk('Trash'), href: '#/trash', match: r => r === '/trash' },
+  { icon: FolderKanban, title: tk('Workspace'), href: '#/', match: r => r === '/' || r === '/projects' },
+  { icon: Bell, title: tk('Notifications'), href: '#/notifications', match: r => r === '/notifications', unread: true },
+  { icon: UsersRound, title: tk('Shared with me'), href: '#/shared', match: r => r === '/shared' },
+  { icon: Archive, title: tk('Archived'), href: '#/archived', match: r => r === '/archived' },
+  { icon: Trash2, title: tk('Trash'), href: '#/trash', match: r => r === '/trash' },
 ]
 
 /** Breadcrumb trail for a route. */
@@ -101,7 +109,14 @@ function TagsGroup({ route }: { route: string }) {
   const tags = useTags()
   const { projects } = useProjects()
   // The same count as the tag's page shows (archived and trashed projects aren't in it).
-  const count = (tagId: string) => projects?.filter(p => inView(p, { kind: 'tag', tagId })).length ?? 0
+  const counts = useMemo(() => {
+    const totals = new Map<string, number>()
+    for (const project of projects ?? []) {
+      if (project.archived || project.trashed) continue
+      for (const id of project.tagIds) totals.set(id, (totals.get(id) ?? 0) + 1)
+    }
+    return totals
+  }, [projects])
   return (
     <SidebarGroup>
       <SidebarGroupLabel>{t('Tags')}</SidebarGroupLabel>
@@ -121,7 +136,7 @@ function TagsGroup({ route }: { route: string }) {
             </SidebarMenuButton>
             {/* The actions button takes the count's place whenever it shows (hover,
                 focus, its menu open, and always on narrow screens). */}
-            <SidebarMenuBadge className="group-focus-within/menu-item:opacity-0 group-hover/menu-item:opacity-0 group-has-[[aria-expanded=true]]/menu-item:opacity-0 max-md:hidden">{count(tag.id) || ''}</SidebarMenuBadge>
+            <SidebarMenuBadge className="group-focus-within/menu-item:opacity-0 group-hover/menu-item:opacity-0 group-has-[[aria-expanded=true]]/menu-item:opacity-0 max-md:hidden">{counts.get(tag.id) || ''}</SidebarMenuBadge>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <SidebarMenuAction showOnHover aria-label={t('Tag actions')}>
@@ -297,8 +312,9 @@ function AppSidebar({ user, route }: { user: SessionUser; route: string }) {
                 <SidebarMenu>
                   {WORKSPACE.map(item => (
                     <SidebarMenuItem key={item.href}>
-                      <SidebarMenuButton asChild isActive={item.match(route)}>
+                      <SidebarMenuButton asChild isActive={item.match(route)} className="h-10 gap-3 px-3">
                         <a href={item.href}>
+                          <item.icon className="size-4" />
                           <span>{t(item.title)}</span>
                         </a>
                       </SidebarMenuButton>
@@ -365,42 +381,60 @@ function AppSidebar({ user, route }: { user: SessionUser; route: string }) {
 export function AppShell({ user, route, children }: { user: SessionUser; route: string; children: ReactNode }) {
   const trail = crumbs(route, user)
   const pageKey = route
+  const inWorkspace = !isSettingsRoute(route, user) && !isHelpRoute(route)
+  const list = useProjectList(inWorkspace ? route : null)
+  const projectHeading = inWorkspace && route !== '/notifications' && !route.startsWith('/tag/')
+  const canCreate = projectHeading && trail.length === 1
 
   return (
-    <SidebarProvider className="h-full min-h-0">
-      <AppSidebar user={user} route={route} />
-      <SidebarInset className="min-h-0 min-w-0 overflow-hidden">
-        <header className="flex h-14 shrink-0 items-center gap-2 border-b px-4">
-          <SidebarTrigger className="-ml-1" />
-          <Separator orientation="vertical" className="mr-1 data-vertical:self-center data-[orientation=vertical]:h-4" />
-          <Breadcrumb>
-            <BreadcrumbList>
-              {trail.map((c, i) => (
-                <Fragment key={c.label}>
-                  {i > 0 && <BreadcrumbSeparator />}
-                  <BreadcrumbItem>
-                    {c.href && i < trail.length - 1 ? <BreadcrumbLink href={c.href}>{c.label}</BreadcrumbLink> : <BreadcrumbPage>{c.label}</BreadcrumbPage>}
-                  </BreadcrumbItem>
-                </Fragment>
-              ))}
-            </BreadcrumbList>
-          </Breadcrumb>
-        </header>
-        <div key={pageKey} className="min-h-0 flex-1 overflow-y-auto">
-          {/* Enter-only transition: the next page mounts at once (no waiting on an exit animation). */}
-          <motion.div
-            initial={{ opacity: 0, y: 4 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.16, ease: 'easeOut' }}
-            className="w-full px-4 py-6 md:px-6"
-          >
-            {children}
-          </motion.div>
-        </div>
-      </SidebarInset>
-      <ProjectDialogs />
-      <TagDialogHost />
-    </SidebarProvider>
+    <ProjectList value={list}>
+      <SidebarProvider className="h-full min-h-0">
+        <AppSidebar user={user} route={route} />
+        <SidebarInset className="min-h-0 min-w-0 overflow-hidden">
+          <header className="flex min-h-14 shrink-0 flex-wrap items-center gap-2 border-b bg-card px-3 py-2 sm:min-h-16 sm:px-6">
+            <SidebarTrigger className="-ml-1" />
+            <Separator orientation="vertical" className="mr-1 data-vertical:self-center data-[orientation=vertical]:h-4" />
+            {projectHeading ? (
+              <h1 className="truncate text-lg font-semibold tracking-tight sm:text-xl">{trail.at(-1)?.label}</h1>
+            ) : (
+              <Breadcrumb>
+                <BreadcrumbList>
+                  {trail.map((c, i) => (
+                    <Fragment key={c.label}>
+                      {i > 0 && <BreadcrumbSeparator />}
+                      <BreadcrumbItem>
+                        {c.href && i < trail.length - 1 ? <BreadcrumbLink href={c.href}>{c.label}</BreadcrumbLink> : <BreadcrumbPage>{c.label}</BreadcrumbPage>}
+                      </BreadcrumbItem>
+                    </Fragment>
+                  ))}
+                </BreadcrumbList>
+              </Breadcrumb>
+            )}
+            {canCreate && (
+              <div className="ml-auto flex items-center gap-2">
+                <Button variant="outline" onClick={openImportProject} aria-label={t('Import')} title={t('Import')}>
+                  <FileArchive /> <span className="max-sm:hidden">{t('Import')}</span>
+                </Button>
+                <Button onClick={openNewProject}><FilePlus2 /> {t('New project')}</Button>
+              </div>
+            )}
+          </header>
+          <div key={pageKey} className="min-h-0 flex-1 overflow-y-auto">
+            {/* Enter-only transition: the next page mounts at once (no waiting on an exit animation). */}
+            <motion.div
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.16, ease: 'easeOut' }}
+              className="w-full px-4 py-6 md:px-6"
+            >
+              {children}
+            </motion.div>
+          </div>
+        </SidebarInset>
+        <ProjectDialogs />
+        <TagDialogHost />
+      </SidebarProvider>
+    </ProjectList>
   )
 }
 

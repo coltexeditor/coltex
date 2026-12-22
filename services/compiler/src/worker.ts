@@ -9,7 +9,9 @@ import {
   CompileJob,
   OUTPUT,
   PAGE_QUEUE,
-  PageJob,
+  PAGE_TIMEOUT_MS,
+  PageTask,
+  pageImageKey,
   SYNCTEX_QUEUE,
   SynctexJob,
   TEXLIVE_QUEUE,
@@ -19,7 +21,7 @@ import {
   type WordResult,
   type CompileResult,
   type Diagnostic,
-  type PageResult,
+  type PageReply,
   type SynctexResult,
   type TexLookupResult,
 } from '@coltex/shared'
@@ -33,7 +35,7 @@ import { renderPage } from './page.ts'
 import { texLookup } from './texlive.ts'
 import { reportResources } from './resources.ts'
 import { writeOverlay } from './overlay.ts'
-import { killUser, ownWorkDir, parTmp, prepare, projectUser, shareOutputs, type User } from './sandbox.ts'
+import { killUser, ownWorkDir, parTmp, prepare, projectUser, shareBuild, type User } from './sandbox.ts'
 import { toWord } from './word.ts'
 import { Slots } from './slots.ts'
 
@@ -134,7 +136,7 @@ async function build(job: CompileJob, workDir: string, outDir: string, started: 
   if (job.overlay) await fs.writeFile(path.join(outDir, TRIAL_MARKER), '')
   const outputFiles = await collectOutputs(workDir, outDir, before, run.exitCode === 0 && !run.timedOut)
   await pruneBuilds(path.dirname(outDir), config.keepBuilds)
-  await shareOutputs(path.dirname(outDir), user)
+  await shareBuild(outDir, user)
 
   const diagnostics: Diagnostic[] = []
   const log = await readIfExists(path.join(outDir, OUTPUT.log))
@@ -172,7 +174,6 @@ const worker = new Worker<CompileJob, CompileResult>(
   },
   { connection, concurrency: await slots.initial() },
 )
-const stopSlots = slots.follow(worker)
 
 // SyncTeX lookups are quick and interactive, so they get their own queue and
 // never wait behind long compiles.
@@ -183,7 +184,19 @@ const synctexWorker = new Worker<SynctexJob, SynctexResult>(
 )
 
 // Pages of a build as images, for the AI agent to look at the layout.
-const pageWorker = new Worker<PageJob, PageResult>(PAGE_QUEUE, job => renderPage(PageJob.parse(job.data), { outputsDir: config.outputsDir }), { connection, concurrency: 2 })
+const pageWorker = new Worker<PageTask, PageReply>(
+  PAGE_QUEUE,
+  async job => {
+    const data = PageTask.parse(job.data)
+    const { pages, png } = await renderPage(data, { outputsDir: config.outputsDir })
+    if (!data.transfer || !png) return { pages, png: png?.toString('base64') ?? null }
+    // BullMQ copies return values into the event stream. Hand over the PNG
+    // separately so it disappears on delivery or if the caller goes away.
+    await connection.set(pageImageKey(job.id!), png, 'PX', 2 * PAGE_TIMEOUT_MS)
+    return { pages, png: null, transferred: true }
+  },
+  { connection, concurrency: 2 },
+)
 
 // The assistant's lookups in TeX Live (package sources and documentation).
 const texliveWorker = new Worker<TexLookupJob, TexLookupResult>(
@@ -216,7 +229,11 @@ const cleanupWorker = new Worker<CleanupJob>(
   { connection, concurrency: 2 },
 )
 
-const stopReporting = reportResources(connection, () => worker.concurrency)
+const stopReporting = reportResources(connection, memory => {
+  const next = slots.allowed(memory)
+  if (worker.concurrency !== next) worker.concurrency = next
+  return next
+})
 
 worker.on('ready', () => console.log(`[compiler] ready, ${slots.describe()}`))
 for (const w of [worker, synctexWorker, pageWorker, texliveWorker, wordWorker, cleanupWorker]) {
@@ -226,7 +243,6 @@ for (const w of [worker, synctexWorker, pageWorker, texliveWorker, wordWorker, c
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.on(signal, async () => {
     stopReporting()
-    stopSlots()
     await Promise.all([worker.close(), synctexWorker.close(), pageWorker.close(), texliveWorker.close(), wordWorker.close(), cleanupWorker.close()])
     await connection.quit()
     process.exit(0)

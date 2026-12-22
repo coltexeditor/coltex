@@ -95,7 +95,7 @@ const credentials = new DbCredentialStore(db, box)
 const ai = new AiService(db, credentials)
 await ai.init()
 const pi = new PiRuntimeManager({ ai, credentials, dir: path.join(config.cacheDir, 'pi'), publicKey: process.env.COLTEX_PI_PUBLIC_KEY })
-const monitor = new MonitorHistory(db, () => queue.stats().then(s => s.containers))
+const monitor = new MonitorHistory(db, () => queue.containers())
 queue.onBuild = (ms, status) => void monitor.recordBuild(ms, status)
 monitor.start()
 const backup = new BackupService(
@@ -127,6 +127,13 @@ const linkedFiles = new LinkedFileService({
 const references = new ReferenceService({ db, box, store, collab, history, projects })
 const aiSessions = new AiSessionManager({ ai, store, queue, collab, history, projects, references, linkedFiles, outputsDir: config.outputsDir, conversations: new ConversationStore(db), skills })
 const templates = new TemplateService(db, store, collab)
+// Expire idle state even when the last person using the feature has left.
+const idleSweep = setInterval(() => {
+  ai.pruneLogins()
+  aiSessions.prune()
+  skillChats.prune()
+}, 5 * 60_000).unref()
+
 const app = await buildApp(
   { db, auth, accounts, projects, store, outputsDir: config.outputsDir, queue, collab, ai, pi, aiSessions, skills, skillChats, history, review: new ReviewService({ db, collab, history, notifications }), convert: new ConvertService({ store, collab, projects, history, queue, templates }), word: new WordExport({ store, collab, queue, outputsDir: config.outputsDir }), groups: new GroupService(db, notifications, { closeUser: (projectId, userId) => collab.closeUser(projectId, userId) }), notifications, monitor, backup, references, gitBridge, templates, linkedFiles, builds, network, signIns, places },
   { handleUpgrade: (req, socket, head) => collab.handleUpgrade(req, socket, head) },
@@ -135,6 +142,7 @@ const app = await buildApp(
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.on(signal, async () => {
     // Record pending edits as a version before going down.
+    clearInterval(idleSweep)
     await history.flushAll()
     await network.dispose()
     await monitor.stop()

@@ -15,6 +15,7 @@ import {
   AiModelInfo,
   AiModelRef,
   AiSessionState,
+  type AiStreamEvent,
   AiCompactBody,
   AiConversation,
   AiRenameBody,
@@ -38,7 +39,7 @@ import type { FastifyRequest } from 'fastify'
 import { requireAdmin, requireUser } from '../auth/fastify.ts'
 import type { Deps } from '../deps.ts'
 import { ForbiddenError } from '../errors.ts'
-import { streamAiEvents } from './sse.ts'
+import { streamEvents } from './sse.ts'
 
 const IdParams = z.object({ id: ProjectId })
 const Ok = z.object({ ok: z.literal(true) })
@@ -97,7 +98,7 @@ export const aiRoutes: FastifyPluginAsyncZod<Deps> = async (app, { ai, pi, aiSes
   // Server-sent events: a snapshot first, then live updates.
   app.get('/projects/:id/ai/session/events', { schema: { params: IdParams } }, async (req, reply) => {
     const { session } = await sessionFor(req)
-    streamAiEvents(req, reply, send => session.subscribe(send))
+    streamEvents<AiStreamEvent>(reply, send => session.subscribe(send))
   })
 
   app.post(

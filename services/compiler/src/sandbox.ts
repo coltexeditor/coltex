@@ -96,6 +96,15 @@ export async function shareOutputs(dir: string, user: User): Promise<void> {
   await ownTree(dir, { uid: serverUser.uid, gid: user.gid }, { dir: 0o750, file: 0o640 })
 }
 
+/** Older builds were already shared at startup or when published. */
+export async function shareBuild(dir: string, user: User): Promise<void> {
+  if (!isolated) return
+  await shareOutputs(dir, user)
+  const parent = path.dirname(dir)
+  await fs.lchown(parent, serverUser.uid, user.gid)
+  await fs.chmod(parent, 0o750)
+}
+
 /**
  * Kill what is left of a user's processes (a build may start ones that leave
  * its process group). Run only when that project has nothing running.

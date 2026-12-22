@@ -1,10 +1,11 @@
-import type { FastifyReply, FastifyRequest } from 'fastify'
-import type { AiStreamEvent } from '@coltex/shared'
+import type { FastifyReply } from 'fastify'
 
-/** Server-sent events for an AI conversation: a snapshot first, then live updates. */
-export function streamAiEvents(req: FastifyRequest, reply: FastifyReply, subscribe: (send: (e: AiStreamEvent) => void) => () => void): void {
+/** Server-sent events: a snapshot first, then live updates. */
+export function streamEvents<T>(reply: FastifyReply, subscribe: (send: (e: T) => void) => () => void): void {
   reply.hijack()
   const res = reply.raw
+  // The client may have gone away during an asynchronous permission or data lookup.
+  if (res.destroyed || res.writableEnded) return
   res.writeHead(200, {
     'content-type': 'text/event-stream; charset=utf-8',
     'cache-control': 'no-store',
@@ -14,7 +15,9 @@ export function streamAiEvents(req: FastifyRequest, reply: FastifyReply, subscri
   })
   const unsubscribe = subscribe(e => res.write(`data: ${JSON.stringify(e)}\n\n`))
   const ping = setInterval(() => res.write(': ping\n\n'), 15_000)
-  req.raw.on('close', () => {
+  ping.unref()
+  // A GET request can finish long before its streaming response closes.
+  res.once('close', () => {
     clearInterval(ping)
     unsubscribe()
   })

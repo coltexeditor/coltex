@@ -342,7 +342,6 @@ const messages: Record<string, string> = {
   'Search by author, title, year or key': 'Cerca per autore, titolo, anno o chiave',
   '{n} of {total} entries.': '{n} di {total} voci.',
   'No .bib entries in this project yet.': 'Ancora nessuna voce .bib in questo progetto.',
-  'Showing the first {n}; refine the search to see the rest.': 'Vengono mostrate le prime {n}; affina la ricerca per vedere le altre.',
   'Add to': 'Aggiungi a',
   'The file is created.': 'Il file verrà creato.',
   'Added {key} to {path}': '{key} aggiunto a {path}',

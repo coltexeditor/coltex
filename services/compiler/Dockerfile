@@ -72,7 +72,9 @@ ARG TEXLIVE_YEAR
 ARG TEXLIVE_STANDARD
 ARG TEXLIVE_FULL
 LABEL org.coltex.texlive.year=${TEXLIVE_YEAR} org.coltex.texlive.standard=${TEXLIVE_STANDARD} org.coltex.texlive.full=${TEXLIVE_FULL}
-COPY --from=assembled --exclude=usr/local/texlive / /
+# The base image retains root's extracted Biber under /tmp. Compose mounts
+# tmpfs there. Builds use the read-only SYSTEM cache in /opt/biber-par.
+COPY --from=assembled --exclude=usr/local/texlive --exclude=tmp/par-* / /
 COPY --from=assembled --parents /usr/local/texlive/*/texmf-dist/fonts/type1 /usr/local/texlive/*/texmf-dist/fonts/afm /
 COPY --from=assembled --parents /usr/local/texlive/*/texmf-dist/fonts/tfm /usr/local/texlive/*/texmf-dist/fonts/vf /
 COPY --from=assembled --parents /usr/local/texlive/*/texmf-dist/fonts/opentype /usr/local/texlive/*/texmf-dist/fonts/truetype /

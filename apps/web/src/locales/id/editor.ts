@@ -341,7 +341,6 @@ const messages: Record<string, string> = {
   'Search by author, title, year or key': 'Cari berdasarkan penulis, judul, tahun, atau kunci',
   '{n} of {total} entries.': '{n} dari {total} entri.',
   'No .bib entries in this project yet.': 'Belum ada entri .bib di proyek ini.',
-  'Showing the first {n}; refine the search to see the rest.': 'Menampilkan {n} pertama; persempit pencarian untuk melihat sisanya.',
   'Add to': 'Tambahkan ke',
   'The file is created.': 'File akan dibuat.',
   'Added {key} to {path}': '{key} ditambahkan ke {path}',

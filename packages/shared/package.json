@@ -4,7 +4,10 @@
   "private": true,
   "license": "AGPL-3.0-only",
   "type": "module",
-  "exports": { ".": "./src/index.ts" },
+  "exports": {
+    ".": "./src/index.ts",
+    "./cgroup": "./src/cgroup.ts"
+  },
   "scripts": {
     "typecheck": "tsc -p ."
   },

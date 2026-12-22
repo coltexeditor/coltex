@@ -32,7 +32,6 @@ import {
 import { AnimatePresence, motion } from 'motion/react'
 import {
   OUTPUT,
-  type CompileResult,
   type Diagnostic,
   type FileEntry,
   type LinkedFile,
@@ -54,10 +53,10 @@ import { bindingsFor } from '../lib/shortcuts.ts'
 import { formatKeys } from '../lib/platform.ts'
 import type { ReviewFocus } from '../lib/review-extension.ts'
 import { useChat } from '../lib/chat.ts'
-import { useCompileSettings } from '../lib/compile-settings.ts'
+import { useProjectCompile } from '../lib/use-project-compile.ts'
 import { setOnScreen } from '../lib/notifications.ts'
 import { useProjectMetadata } from '../lib/use-project-metadata.ts'
-import { PING_MS, isPdfPopup, listenForPdfMessages, openPdfWindow, sendPdfMessage, type EditorMessage, type PdfWindowMessage } from '../lib/pdf-window.ts'
+import { usePdfWindow } from '../lib/use-pdf-window.ts'
 import { AiPanel } from './AiPanel.tsx'
 import { useDraftReview } from './AiReview.tsx'
 import { ChatPanel } from './ChatPanel.tsx'
@@ -135,10 +134,6 @@ function readPdfLayout(): PdfLayout {
 /** Graphics files the visual editor previews, tried in this order when \includegraphics omits the extension. */
 const FIGURE_EXTENSIONS = ['pdf', 'png', 'jpg', 'jpeg', 'gif', 'svg', 'webp']
 
-/** Auto compile: build this long after the last edit… */
-const AUTO_COMPILE_DELAY_MS = 2000
-/** …but no later than this after the first one, while typing goes on. */
-const AUTO_COMPILE_MAX_WAIT_MS = 8000
 /** Notifications open the editor at `#/project/<id>?chat` or `?thread=<id>`. */
 type LinkTarget = { chat: true } | { thread: string } | null
 function readLinkTarget(projectId: string): LinkTarget {
@@ -159,16 +154,11 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
   const [wordCountOpen, setWordCountOpen] = useState(false)
   const [files, setFiles] = useState<FileEntry[]>([])
   const [folders, setFolders] = useState<string[]>([])
-  const [compiling, setCompiling] = useState(false)
-  const [result, setResult] = useState<CompileResult>()
-  /** The latest build that produced a PDF: a failed build (e.g. stopped at the first error) keeps the last PDF on screen. */
-  const [pdfBuild, setPdfBuild] = useState<CompileResult>()
-  const [compileSettings, setCompileSettings] = useCompileSettings(projectId)
-  const compileSettingsRef = useRef(compileSettings)
-  compileSettingsRef.current = compileSettings
   const [buildPanel, setBuildPanel] = useState<BuildPanel>(null)
   const showLogs = buildPanel === 'logs'
   const [error, setError] = useState<string>()
+  const { compiling, result, pdfBuild, compileSettings, setCompileSettings, showBuild, compile, scheduleAutoCompile } =
+    useProjectCompile(projectId, setError, setBuildPanel)
   const [selection, setSelection] = useState<EditorSelection>()
   const { status: aiStatus, choose: chooseAiModel } = useAiStatus()
   /** What the left side panel shows (Overleaf's rail); null collapses it. */
@@ -204,7 +194,9 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
   const sidePanel = usePanelRef()
   // Keep the same panel registered, but give files and conversations independent widths.
   const widths = useRef(new Map<SidePanel, number>())
-  const sideWidth = (side && widths.current.get(side)) || (side === 'files' ? (window.innerWidth < 1150 ? 184 : 212) : side === 'ai' ? 380 : 320)
+  // A common desktop width keeps the editor and PDF still when switching tools.
+  const toolWidth = window.innerWidth >= 1250 ? 288 : side === 'files' ? 204 : 280
+  const sideWidth = (side && widths.current.get(side)) || (side === 'ai' ? 380 : toolWidth)
   const wideDiff = aiReviewing && aiOpen
   useEffect(() => {
     if (!side || compact) return
@@ -261,15 +253,17 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
   }, [])
 
   useEffect(() => {
+    let cancelled = false
     refresh()
       .then(data => {
+        if (cancelled) return
         // Like Overleaf, build on open so the PDF is there straight away.
-        void compileRef.current({ auto: true })
+        void compile({ auto: true })
         return open(data.project.rootFile)
       })
-      .catch(e => setError((e as Error).message))
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projectId])
+      .catch(e => { if (!cancelled) setError((e as Error).message) })
+    return () => { cancelled = true }
+  }, [refresh, compile, open])
 
   // Someone changed the file tree (create, rename, move, delete, upload): reload it.
   useEffect(() => {
@@ -339,66 +333,6 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
     if (before !== undefined && before !== content) scheduleAutoCompile()
   }
 
-  const showBuild = (r: CompileResult) => {
-    setResult(r)
-    if (r.outputFiles.includes(OUTPUT.pdf)) setPdfBuild(r)
-  }
-
-  const compilingRef = useRef(false)
-  /** Auto compile asked for a build while one was running: build again when it ends. */
-  const autoPending = useRef(false)
-  const autoTimer = useRef<number>(undefined)
-  const autoSince = useRef(0)
-
-  /**
-   * Builds when typing pauses, or at least every AUTO_COMPILE_MAX_WAIT_MS while
-   * it goes on. The server folds concurrent requests into one build per project.
-   */
-  const scheduleAutoCompile = useCallback(() => {
-    if (!compileSettingsRef.current.autoCompile) return
-    const now = Date.now()
-    if (!autoSince.current) autoSince.current = now
-    window.clearTimeout(autoTimer.current)
-    const delay = Math.max(0, Math.min(AUTO_COMPILE_DELAY_MS, autoSince.current + AUTO_COMPILE_MAX_WAIT_MS - now))
-    autoTimer.current = window.setTimeout(() => {
-      autoSince.current = 0
-      void compileRef.current({ auto: true })
-    }, delay)
-  }, [])
-  useEffect(() => () => window.clearTimeout(autoTimer.current), [])
-
-  /** `auto` builds (auto compile, opening the project) don't pull the logs over the PDF. */
-  const compile = useCallback(
-    async ({ clean = false, auto = false }: { clean?: boolean; auto?: boolean } = {}): Promise<CompileResult | undefined> => {
-      if (compilingRef.current) {
-        if (auto) autoPending.current = true
-        return
-      }
-      compilingRef.current = true
-      setCompiling(true)
-      if (!auto) setError(undefined)
-      try {
-        const { draft, stopOnFirstError } = compileSettingsRef.current
-        const r = await api.compile(projectId, { clean, draft, stopOnFirstError })
-        showBuild(r)
-        if (r.status !== 'success' && !auto) setBuildPanel('logs')
-        return r
-      } catch (e) {
-        setError((e as Error).message)
-      } finally {
-        compilingRef.current = false
-        setCompiling(false)
-        if (autoPending.current) {
-          autoPending.current = false
-          scheduleAutoCompile()
-        }
-      }
-    },
-    [projectId, scheduleAutoCompile],
-  )
-  const compileRef = useRef(compile)
-  compileRef.current = compile
-
   /** SyncTeX: show the editor's cursor position in the PDF (here, or in the PDF window). */
   const syncToPdf = async () => {
     const cursor = editor.current?.getCursor()
@@ -464,9 +398,16 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
     }), [run, projectId, refresh, loadLinked])
 
   // ---- The PDF in a window of its own (lib/pdf-window.ts) ----
-  const [pdfDetached, setPdfDetached] = useState(false)
-  const pdfDetachedRef = useRef(false)
-  pdfDetachedRef.current = pdfDetached
+  // The popup only needs to know which diagnostic links open real source files.
+  const diagnosticSources = useMemo(() => {
+    const paths = new Set(result?.diagnostics.map(d => d.file?.replace(/^\.\//, '')))
+    return new Set(files.filter(f => !f.binary && paths.has(f.path)).map(f => f.path))
+  }, [files, result])
+  const windowState = useMemo(() => ({
+    type: 'state' as const, diagnosticSources, name: project?.name ?? '', result, pdfBuild, compiling, error, ai: aiAvailable, canFix: canEdit,
+  }), [diagnosticSources, project?.name, result, pdfBuild, compiling, error, aiAvailable, canEdit])
+  const { pdfDetached, pdfDetachedRef, detachPdf, attachPdf, pdfWindowSend, pdfAi } =
+    usePdfWindow(projectId, windowState, { compile, syncToPdf, syncToCode, open }, setError)
   const [layoutPref, setLayoutPref] = useState<PdfLayout>(readPdfLayout)
   const changeLayout = useCallback((l: PdfLayout) => {
     setLayoutPref(l)
@@ -511,69 +452,6 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
     if (px === 0 && layoutRef.current === 'split') changeLayout(other)
     else if (px > 0 && layoutRef.current === other) changeLayout('split')
   }
-  const popup = useRef<Window | null>(null)
-  const detachPdf = () => {
-    if (popup.current && isPdfPopup(popup.current, projectId)) popup.current.focus()
-    else {
-      popup.current = openPdfWindow(projectId)
-      if (!popup.current) setError('Could not open the PDF window. Allow pop-ups for this site and try again.')
-    }
-  }
-  const pdfWindowSend = (message: EditorMessage) => sendPdfMessage(popup.current, projectId, message)
-  const pdfWindowActions = useRef({ compile, syncToPdf, syncToCode, open })
-  pdfWindowActions.current = { compile, syncToPdf, syncToCode, open }
-  const pdfAi = useRef<(message: PdfWindowMessage) => void>(undefined)
-  // The popup only needs to know which diagnostic links open real source files.
-  const diagnosticSources = useMemo(() => {
-    const paths = new Set(result?.diagnostics.map(d => d.file?.replace(/^\.\//, '')))
-    return new Set(files.filter(f => !f.binary && paths.has(f.path)).map(f => f.path))
-  }, [files, result])
-  const pdfWindowState = useRef<EditorMessage>(undefined)
-  pdfWindowState.current = { type: 'state', diagnosticSources, name: project?.name ?? '', result, pdfBuild, compiling, error, ai: aiAvailable, canFix: canEdit }
-  useEffect(() => {
-    const release = () => {
-      popup.current = null
-      setPdfDetached(false)
-    }
-    const stop = listenForPdfMessages<PdfWindowMessage>(projectId, (source, m) => {
-      if (m.type === 'bye') {
-        if (source === popup.current) release()
-        return
-      }
-      if (!isPdfPopup(source, projectId)) return
-      if (m.type === 'hello' || m.type === 'ping') {
-        if (popup.current && popup.current !== source && isPdfPopup(popup.current, projectId)) return
-        const reconnect = !popup.current
-        popup.current = source
-        setPdfDetached(true)
-        pdfWindowSend(m.type === 'hello' || reconnect ? pdfWindowState.current! : { type: 'pong' })
-        return
-      }
-      if (source !== popup.current) return
-      const actions = pdfWindowActions.current
-      if (m.type === 'compile') void actions.compile()
-      else if (m.type === 'sync-to-pdf') void actions.syncToPdf()
-      else if (m.type === 'sync-to-code') void actions.syncToCode(m.pos)
-      else if (m.type === 'open') void actions.open(m.file, m.line).catch(e => setError(e.message))
-      else if (m.type === 'ask-selection' || m.type === 'ask-log') pdfAi.current?.(m)
-    })
-    // Background windows can have their timers throttled. Check the actual window.
-    const timer = window.setInterval(() => {
-      if (popup.current && !isPdfPopup(popup.current, projectId)) release()
-    }, PING_MS)
-    const closing = () => pdfWindowSend({ type: 'closing' })
-    window.addEventListener('pagehide', closing)
-    return () => {
-      closing()
-      window.removeEventListener('pagehide', closing)
-      window.clearInterval(timer)
-      stop()
-    }
-  }, [projectId])
-  useEffect(() => {
-    if (pdfDetached) pdfWindowSend(pdfWindowState.current!)
-  }, [pdfDetached, diagnosticSources, project?.name, result, pdfBuild, compiling, error, aiAvailable, canEdit])
-
   // Keep the tree independent of keystrokes, save acknowledgements and compilation.
   const openEntry = useCallback((path: string, binary: boolean) => {
     if (compact) setSide(null)
@@ -969,11 +847,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
             variant="ghost"
             size="icon-sm"
             aria-label={t('Show the PDF here')}
-            onClick={() => {
-              pdfWindowSend({ type: 'close' })
-              popup.current = null
-              setPdfDetached(false)
-            }}
+            onClick={attachPdf}
           >
             <PanelRightOpen />
           </Button>
@@ -1337,7 +1211,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
 
   return (
     <div className="flex h-full flex-col bg-background">
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b bg-card px-3">
+      <header className="flex h-12 shrink-0 items-center gap-2 border-b bg-card px-2 sm:h-14 sm:px-4">
         <Tooltip>
           <TooltipTrigger asChild>
             <a href="#/" aria-label={t('Back to workspace')} className="flex shrink-0 items-center gap-2 rounded-md pr-1">
@@ -1348,7 +1222,8 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
           <TooltipContent>{t('Back to workspace')}</TooltipContent>
         </Tooltip>
 
-        <div className="flex min-w-0 flex-1 items-center gap-2 px-1 sm:justify-center sm:px-2">
+        <div className="flex min-w-0 flex-1 items-center gap-1 sm:gap-2">
+          <span aria-hidden="true" className="hidden select-none text-lg font-light text-muted-foreground/60 sm:inline">/</span>
           <ProjectName name={project?.name} canEdit={canEdit} onRename={name => run(() => update({ name }))} />
           {role === 'viewer' && <Badge variant="secondary" className="shrink-0">{t('Read only')}</Badge>}
           {role === 'reviewer' && (
@@ -1389,7 +1264,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
           >
             <HistoryIcon /> <span className="hidden sm:inline">{t('History')}</span>
           </Button>
-          <Button onClick={() => setSharing(true)} aria-label={t('Share')}>
+          <Button variant="outline" onClick={() => setSharing(true)} aria-label={t('Share')}>
             <UserPlus /> <span className="hidden sm:inline">{t('Share')}</span>
           </Button>
         </div>
@@ -1539,21 +1414,22 @@ function EditorRail({ items, bottom }: { items: RailItem[]; bottom: RailItem[] }
       type="button"
       onClick={item.onClick}
       aria-pressed={item.active}
-      className={`relative flex w-full flex-col items-center gap-1 rounded-md px-1 py-1.5 text-[11px] leading-none whitespace-nowrap transition-colors [&_svg]:size-[18px] ${
-        item.active ? 'bg-accent font-medium text-accent-foreground' : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+      title={item.label}
+      className={`relative flex w-full flex-col items-center gap-1 min-h-10 justify-center rounded-lg px-0.5 py-2 text-[11px] leading-3 transition-colors focus-visible:ring-2 focus-visible:ring-white/80 focus-visible:outline-none [&_svg]:size-[18px] ${
+        item.active ? 'bg-white/18 font-semibold text-white' : 'text-white/80 hover:bg-white/10 hover:text-white'
       }`}
     >
       <item.icon />
-      <span>{item.label}</span>
+      <span className="w-full truncate max-sm:sr-only">{item.label}</span>
       {!!item.count && (
-        <span className="absolute top-0.5 right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[11px] leading-none font-medium text-primary-foreground tabular-nums">
+        <span className="absolute top-0.5 right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-white px-1 text-[11px] leading-none font-semibold text-slate-900 tabular-nums">
           {item.count > 99 ? '99+' : item.count}
         </span>
       )}
     </button>
   )
   return (
-    <nav className="flex min-w-13 shrink-0 flex-col items-stretch gap-0.5 overflow-y-auto border-r bg-card p-1" aria-label={t('Panels')}>
+    <nav className="editor-rail flex w-12 shrink-0 flex-col items-stretch gap-1 overflow-y-auto px-1 py-2 sm:w-17 sm:px-1.5" aria-label={t('Panels')}>
       {items.map(button)}
       <div className="mt-auto" />
       {bottom.map(button)}
@@ -1657,8 +1533,8 @@ function SyncStatus({ connected, unsynced, hasDoc }: { connected: boolean; unsyn
   }
   if (!hasDoc) return null
   return (
-    <span className="flex shrink-0 items-center gap-1 text-sm whitespace-nowrap text-muted-foreground">
-      {unsynced > 0 ? <Spinner className="size-3" /> : <CloudCheck className="size-3.5" />}
+    <span className="flex shrink-0 items-center gap-1.5 text-xs whitespace-nowrap text-muted-foreground">
+      {unsynced > 0 ? <Spinner className="size-3" /> : <CloudCheck className="size-4 text-emerald-700 dark:text-emerald-400" />}
       <span className="hidden sm:inline">{unsynced > 0 ? t('Saving…') : t('Saved')}</span>
     </span>
   )

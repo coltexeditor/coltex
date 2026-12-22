@@ -94,6 +94,8 @@ export class CollabServer implements CollabHooks {
   readonly hocuspocus: Hocuspocus<Context>
   private readonly ws: ReturnType<typeof crossws>
   private readonly opts: CollabOptions
+  /** Cleared synchronously by any Yjs update, including review-only edits. */
+  private readonly saved = new WeakSet<Y.Doc>()
   private readonly locks = new Map<string, Promise<unknown>>()
 
   /** Serialise persistence and tree mutations per project. */
@@ -128,7 +130,7 @@ export class CollabServer implements CollabHooks {
         if (!session) throw new Error('Sign in required')
         const { role } = await projects.requireAccess(target.projectId, session.user.id, 'viewer')
         if (target.docId !== PROJECT_DOC) {
-          const row = await docs.get(target.docId)
+          const row = await docs.location(target.docId)
           if (!row || row.projectId !== target.projectId) throw new Error('Unknown document')
         }
         // Viewers may follow along but their updates are rejected by the server.
@@ -151,11 +153,13 @@ export class CollabServer implements CollabHooks {
         const row = await docs.get(target.docId)
         if (!row) return document
         if (row.state) Y.applyUpdate(document, row.state, SERVER_ORIGIN)
-        const disk = await store.readFile(target.projectId, row.path).then(b => b.toString('utf8'), () => '')
+        const disk = (await store.readFile(target.projectId, row.path)).toString('utf8')
         // The file may have changed while nobody had it open (upload, import, AI):
         // reconcile as edits so reconnecting clients merge instead of duplicating.
         const ytext = document.getText(TEXT_KEY)
         if (ytext.toString() !== disk) document.transact(() => applyTextDiff(ytext, disk), SERVER_ORIGIN)
+        else if (row.state) this.saved.add(document)
+        document.on('update', () => this.saved.delete(document))
         return document
       },
 
@@ -208,15 +212,25 @@ export class CollabServer implements CollabHooks {
   /** Write a document's text to disk (if changed) and save its Yjs state. Call under the project lock. */
   private async persist(projectId: string, docId: string, document: Y.Doc): Promise<void> {
     const { docs, store, projects } = this.opts
-    const row = await docs.get(docId)
-    if (!row) return // deleted while open
+    if (this.saved.has(document)) return
+    const row = await docs.location(docId)
+    if (!row || row.projectId !== projectId) return // deleted while open
+    // Take both snapshots together. While the project lock serialises writes,
+    // another edit can arrive at any await and invalidate this marker.
     const text = document.getText(TEXT_KEY).toString()
-    const disk = await store.readFile(projectId, row.path).then(b => b.toString('utf8'), () => undefined)
-    if (disk !== text) {
-      await store.writeFile(projectId, row.path, text)
-      await projects.touch(projectId)
+    const state = Y.encodeStateAsUpdate(document)
+    this.saved.add(document)
+    try {
+      const disk = (await store.readFile(projectId, row.path)).toString('utf8')
+      if (disk !== text) {
+        await store.writeFile(projectId, row.path, text)
+        await projects.touch(projectId)
+      }
+      await docs.saveState(docId, state)
+    } catch (err) {
+      this.saved.delete(document)
+      throw err
     }
-    await docs.saveState(docId, Y.encodeStateAsUpdate(document))
   }
 
   private openDocuments(projectId: string): [string, Document][] {
@@ -243,8 +257,8 @@ export class CollabServer implements CollabHooks {
 
   async afterWrite(projectId: string, path: string, text: string): Promise<void> {
     if (!isTextPath(path)) return
-    const row = (await this.opts.docs.list(projectId)).find(d => d.path === path)
-    const document = row && this.hocuspocus.documents.get(`${projectId}/${row.id}`)
+    const id = await this.opts.docs.findId(projectId, path)
+    const document = id && this.hocuspocus.documents.get(`${projectId}/${id}`)
     if (document) document.transact(() => applyTextDiff(document.getText(TEXT_KEY), text), SERVER_ORIGIN)
   }
 

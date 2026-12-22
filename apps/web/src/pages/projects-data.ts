@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import type { ProjectSummary } from '@coltex/shared'
 import { PROJECTS_CHANGED } from '@/components/shell/project-dialogs'
 import { api } from '@/lib/api'
 
 /** The user's projects, reloaded when one is created, imported or deleted. */
-export function useProjects() {
+export function useProjectList(route: string | null) {
   const [projects, setProjects] = useState<ProjectSummary[]>()
   const [error, setError] = useState<string>()
 
@@ -23,12 +23,25 @@ export function useProjects() {
   }, [])
 
   useEffect(() => {
+    if (route === null) return
     reload()
     window.addEventListener(PROJECTS_CHANGED, reload)
-    return () => window.removeEventListener(PROJECTS_CHANGED, reload)
-  }, [reload])
+    return () => {
+      ++generation.current
+      window.removeEventListener(PROJECTS_CHANGED, reload)
+    }
+  }, [reload, route])
 
   return { projects, error, reload }
+}
+
+/** The sidebar counts and the table must reflect the same response. */
+export const ProjectList = createContext<ReturnType<typeof useProjectList> | null>(null)
+
+export function useProjects() {
+  const list = useContext(ProjectList)
+  if (!list) throw new Error('Missing project list provider')
+  return list
 }
 
 /** Which part of the user's list a page shows (Overleaf's sidebar filters). */

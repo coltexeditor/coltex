@@ -16,13 +16,30 @@ export class DocService {
     this.db = db
   }
 
+  async findId(projectId: string, path: string): Promise<string | undefined> {
+    const [row] = await this.db.select({ id: projectDocs.id }).from(projectDocs)
+      .where(and(eq(projectDocs.projectId, projectId), eq(projectDocs.path, path)))
+    return row?.id
+  }
+
   async resolve(projectId: string, path: string): Promise<string> {
+    // Reopening a file should not create a new row version (or rewrite
+    // the path index). Keep the upsert for concurrent first opens.
+    const existing = await this.findId(projectId, path)
+    if (existing) return existing
     const [row] = await this.db
       .insert(projectDocs)
       .values({ id: newDocId(), projectId, path })
       .onConflictDoUpdate({ target: [projectDocs.projectId, projectDocs.path], set: { path } })
       .returning({ id: projectDocs.id })
     return row!.id
+  }
+
+  /** Resolve the current location without loading the entire encoded Yjs state. */
+  async location(docId: string) {
+    const [row] = await this.db.select({ projectId: projectDocs.projectId, path: projectDocs.path })
+      .from(projectDocs).where(eq(projectDocs.id, docId))
+    return row
   }
 
   async get(docId: string) {

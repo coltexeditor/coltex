@@ -19,7 +19,20 @@ import { duplicateEntries, filterEntries, parseBib, type BibEntry } from './bib'
 
 const NEW_FILE = 'references.bib'
 const WHOLE_LIBRARY = '__all__'
-const SHOWN = 300
+const PAGE_SIZE = 80
+
+type BibSources = { path: string; content: string }[]
+// The metadata hook retains the same immutable snapshot until a .bib changes.
+// Closing and opening the sidebar should not parse thousands of entries again.
+const libraries = new WeakMap<BibSources, { entries: BibEntry[]; duplicates: ReturnType<typeof duplicateEntries> }>()
+function libraryFor(sources: BibSources) {
+  const cached = libraries.get(sources)
+  if (cached) return cached
+  const entries = sources.flatMap(s => parseBib(s.path, s.content))
+  const library = { entries, duplicates: duplicateEntries(entries) }
+  libraries.set(sources, library)
+  return library
+}
 
 type Tab = 'cite' | 'add' | 'zotero'
 
@@ -59,7 +72,7 @@ export function ReferencesPanel({
   /** May insert citations (editors, and reviewers as suggestions). */
   canType: boolean
   bibPaths: string[]
-  bibSources: { path: string; content: string }[]
+  bibSources: BibSources
   getView: () => EditorView | null | undefined
   bblBuild?: string
   onJump: (file: string, line: number) => void
@@ -103,16 +116,18 @@ function CiteTab({
   projectId: string
   bblBuild?: string
   onJump: (file: string, line: number) => void
-  bibSources: { path: string; content: string }[]
+  bibSources: BibSources
   canType: boolean
   getView: () => EditorView | null | undefined
 }) {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<'key' | 'doi'>()
-  const entries = useMemo(() => bibSources.flatMap(s => parseBib(s.path, s.content)), [bibSources])
-  const duplicates = useMemo(() => duplicateEntries(entries), [entries])
+  const { entries, duplicates } = libraryFor(bibSources)
+  const [limit, setLimit] = useState(PAGE_SIZE)
   const active = filter && duplicates[filter].size ? filter : undefined
   const shown = useMemo(() => filterEntries(active ? [...duplicates[active]] : entries, query), [entries, active, duplicates, query])
+
+  useEffect(() => setLimit(PAGE_SIZE), [shown])
 
   const pick = (entry: BibEntry) => {
     const view = getView()
@@ -126,7 +141,7 @@ function CiteTab({
         <Input value={query} onChange={e => setQuery(e.target.value)} placeholder={t('Search by author, title, year or key')} className="h-8" autoFocus />
         <div className="flex flex-wrap items-center justify-between gap-1 text-xs text-muted-foreground">
           {entries.length
-            ? t('{n} of {total} entries.', { n: shown.length, total: entries.length })
+            ? t('{n} of {total} entries.', { n: Math.min(shown.length, limit), total: entries.length })
             : t('No .bib entries in this project yet.')}
           {bblBuild && <BibliographyOutput projectId={projectId} buildId={bblBuild} />}
         </div>
@@ -142,7 +157,7 @@ function CiteTab({
         )}
       </div>
       <ul className="min-h-0 flex-1 overflow-y-auto pb-2">
-        {shown.slice(0, SHOWN).map(e => (
+        {shown.slice(0, limit).map(e => (
           <li key={`${e.path}:${e.offset}`} className="border-b border-border/50 pb-1.5">
             <button
               type="button"
@@ -162,8 +177,8 @@ function CiteTab({
               title={`${e.path}:${e.line}`} onClick={() => onJump(e.path, e.line)}>{e.path}:{e.line}</button>
           </li>
         ))}
-        {shown.length > SHOWN && (
-          <li className="px-3 py-1 text-xs text-muted-foreground">{t('Showing the first {n}; refine the search to see the rest.', { n: SHOWN })}</li>
+        {shown.length > limit && (
+          <li><Button variant="ghost" size="sm" className="w-full" onClick={() => setLimit(n => n + PAGE_SIZE)}>{t('Load more')}</Button></li>
         )}
       </ul>
     </div>

@@ -342,7 +342,6 @@ const messages: Record<string, string> = {
   'Search by author, title, year or key': '저자, 제목, 연도 또는 키로 검색',
   '{n} of {total} entries.': '항목 {total}개 중 {n}개.',
   'No .bib entries in this project yet.': '이 프로젝트에는 아직 .bib 항목이 없습니다.',
-  'Showing the first {n}; refine the search to see the rest.': '처음 {n}개만 표시합니다. 나머지를 보려면 검색 범위를 좁히세요.',
   'Add to': '추가할 위치',
   'The file is created.': '파일이 새로 만들어집니다.',
   'Added {key} to {path}': '{path}에 {key}을(를) 추가했습니다',

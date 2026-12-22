@@ -342,7 +342,6 @@ const messages: Record<string, string> = {
   'Search by author, title, year or key': '依作者、標題、年份或鍵搜尋',
   '{n} of {total} entries.': '共 {total} 筆，顯示 {n} 筆。',
   'No .bib entries in this project yet.': '專案中還沒有 .bib 文獻條目。',
-  'Showing the first {n}; refine the search to see the rest.': '只顯示前 {n} 筆，請縮小搜尋範圍。',
   'Add to': '新增到',
   'The file is created.': '將建立這個檔案。',
   'Added {key} to {path}': '已將 {key} 新增到 {path}',

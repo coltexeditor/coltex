@@ -85,8 +85,8 @@ export function FileTabs({ tabs, active, files, visible, onOpen, onClose, onMove
             onMove(e.dataTransfer.getData(tabType), path)
             setDrop(undefined)
           }} onAuxClick={e => { if (e.button === 1) onClose(path) }}
-            className={cn('group flex max-w-52 shrink-0 items-center gap-1 border-r px-1.5 text-muted-foreground hover:bg-accent',
-              path === active && 'bg-card text-foreground shadow-[inset_0_-2px_var(--primary)]', drop === path && 'bg-accent ring-1 ring-inset ring-primary')}>
+            className={cn('group flex max-w-52 shrink-0 items-center gap-1 border-r border-border/60 px-2 text-muted-foreground hover:bg-accent',
+              path === active && 'bg-card font-semibold text-accent-foreground shadow-[inset_0_-2px_var(--primary)]', drop === path && 'bg-accent ring-1 ring-inset ring-primary')}>
             <button type="button" ref={path === active ? selected : undefined} className="h-full truncate px-1" title={path} aria-pressed={path === active}
               onClick={() => onOpen(path, !docId)}>{duplicates.has(basename(path)) ? path : basename(path)}</button>
             <button type="button" className={cn('rounded p-1 hover:bg-muted-foreground/15', path !== active && 'pointer-fine:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100')}

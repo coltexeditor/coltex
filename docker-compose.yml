@@ -81,6 +81,8 @@ services:
     init: true
     security_opt: ["no-new-privileges:true"]
     pids_limit: 512
+    # Optional CPU quota for this compiler only. Zero keeps the host default.
+    cpus: ${COMPILER_CPUS:-0}
     mem_limit: ${COMPILER_MEMORY:-4g}
     depends_on: [valkey]
 

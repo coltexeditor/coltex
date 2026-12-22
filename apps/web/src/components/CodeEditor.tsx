@@ -136,6 +136,7 @@ const LANGUAGES: Record<ReturnType<typeof languageFor>, () => Extension> = {
 // The --editor-* variables are set by a colour theme (lib/editor-themes.ts).
 const coltexTheme = EditorView.theme({
   '&': { backgroundColor: 'var(--editor-bg, var(--card))' },
+  '.cm-line': { padding: '0 0.65em' },
   '.cm-gutters': {
     backgroundColor: 'var(--editor-bg, var(--card))',
     color: 'var(--editor-gutter, var(--muted-foreground))',

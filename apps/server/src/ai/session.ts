@@ -30,7 +30,7 @@ import type { ReferenceService } from '../references/service.ts'
 import { cleanPath } from '../storage/paths.ts'
 import type { ProjectStore } from '../storage/types.ts'
 import { Changeset, type TurnFile } from './changeset.ts'
-import { AgentChat, shortId, STEP_LIMIT_NOTICE, stepLimit } from './chat.ts'
+import { AgentChat, ChatCache, shortId, STEP_LIMIT_NOTICE, stepLimit } from './chat.ts'
 import { COMPACT_SYSTEM_PROMPT, compactedTranscript, estimateTokens, renderTranscript } from './compact.ts'
 import { conversationTitle, type ConversationStore, type SavedConversation } from './conversations.ts'
 import { languageNote, permissionNote, systemPrompt, userMessage, webNote } from './prompt.ts'
@@ -46,7 +46,6 @@ const MAX_COMPILES = 5
 const MAX_WEB_CALLS = 20
 /** Page images per message: each is a thousand tokens or more. */
 const MAX_PAGE_VIEWS = 8
-const IDLE_TTL_MS = 6 * 60 * 60_000
 
 export type AiDeps = {
   ai: AiService
@@ -679,7 +678,7 @@ function compileNote(result: CompileResult): string {
  */
 export class AiSessionManager {
   private readonly deps: AiDeps
-  private readonly sessions = new Map<string, AiSession>()
+  private readonly sessions = new ChatCache<AiSession>()
 
   constructor(deps: AiDeps) {
     this.deps = deps
@@ -690,9 +689,8 @@ export class AiSessionManager {
   }
 
   async get(user: SessionUser, project: ProjectMeta, create = true, canEdit = true): Promise<AiSession | undefined> {
-    this.prune()
     const key = `${user.id}:${project.id}`
-    let session = this.sessions.get(key)
+    let session = this.sessions.getActive(key)
     // The person's role changed since the conversation started: its tools no longer fit.
     if (session && session.canEdit !== canEdit) {
       session.abort()
@@ -756,10 +754,7 @@ export class AiSessionManager {
     }
   }
 
-  private prune(): void {
-    const cutoff = Date.now() - IDLE_TTL_MS
-    for (const [key, s] of this.sessions) {
-      if (!s.isRunning && s.lastActive < cutoff) this.sessions.delete(key)
-    }
+  prune(): void {
+    this.sessions.prune()
   }
 }

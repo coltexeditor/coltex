@@ -1,5 +1,4 @@
-import type { Worker } from 'bullmq'
-import { containerCpus, containerMemory } from './resources.ts'
+import { containerCpus, containerMemory, type ContainerMemory } from '@coltex/shared/cgroup'
 
 const GiB = 1024 ** 3
 /** At most this many builds at once, however large the machine. */
@@ -8,7 +7,6 @@ const MAX_SLOTS = 8
 const PER_BUILD = GiB
 /** Below this much free memory no new build starts until one finishes. */
 const LOW_MEMORY = 768 * 1024 ** 2
-const CHECK_MS = 5000
 
 /**
  * How many builds this worker runs at once. A fixed COMPILE_CONCURRENCY is
@@ -40,19 +38,11 @@ export class Slots {
     return fn().finally(() => this.active--)
   }
 
-  /** Re-check free memory every few seconds (not with a fixed number). */
-  follow(worker: Worker): () => void {
-    if (this.fixed) return () => {}
-    const check = async () => {
-      const memory = await containerMemory()
-      if (!memory?.limit) return
-      const low = memory.limit - memory.used < LOW_MEMORY
-      const next = low ? Math.max(1, Math.min(this.ceiling, this.active)) : this.ceiling
-      if (worker.concurrency !== next) worker.concurrency = next
-    }
-    const timer = setInterval(() => void check().catch(() => {}), CHECK_MS)
-    timer.unref()
-    return () => clearInterval(timer)
+  /** Re-evaluate from the same cgroup sample used for reporting. */
+  allowed(memory: ContainerMemory): number {
+    if (this.fixed) return this.fixed
+    if (!memory.limit || memory.limit - memory.used >= LOW_MEMORY) return this.ceiling
+    return Math.max(1, Math.min(this.ceiling, this.active))
   }
 
   describe(): string {

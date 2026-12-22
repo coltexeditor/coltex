@@ -342,7 +342,6 @@ const messages: Record<string, string> = {
   'Search by author, title, year or key': '著者、タイトル、年、キーで検索',
   '{n} of {total} entries.': '{total} 件中 {n} 件のエントリ。',
   'No .bib entries in this project yet.': 'このプロジェクトにはまだ .bib のエントリがありません。',
-  'Showing the first {n}; refine the search to see the rest.': '最初の {n} 件を表示しています。残りを見るには検索条件を絞り込んでください。',
   'Add to': '追加先',
   'The file is created.': 'ファイルが新規作成されます。',
   'Added {key} to {path}': '{key} を {path} に追加しました',

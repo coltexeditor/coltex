@@ -1,10 +1,10 @@
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod'
 import { z } from 'zod'
-import { ProjectId, ProjectSources, ReplaceBody, ReplaceResult, SourcesQuery } from '@coltex/shared'
+import { eachLimit, METADATA_BATCH_BYTES, METADATA_BATCH_FILES, METADATA_SOURCE, ProjectId, ProjectSources, ReplaceBody, ReplaceResult, SourcesQuery } from '@coltex/shared'
 import { TEXT_KEY } from '../collab/server.ts'
 import { requireUser } from '../auth/fastify.ts'
 import type { Deps } from '../deps.ts'
-import { BadRequestError } from '../errors.ts'
+import { BadRequestError, NotFoundError } from '../errors.ts'
 import { cleanPath, isTextPath } from '../storage/paths.ts'
 
 const IdParams = z.object({ id: ProjectId })
@@ -70,18 +70,50 @@ export const fileRoutes: FastifyPluginAsyncZod<Deps> = async (app, { projects, s
     },
   )
 
+  // Same persisted text as GET /files/*, without a flush or tree walk for every batch.
+  app.post('/projects/:id/sources/batch', {
+    schema: {
+      params: IdParams,
+      body: z.object({ paths: z.array(z.string().min(1)).min(1).max(METADATA_BATCH_FILES) }),
+      response: { 200: ProjectSources },
+    },
+  }, async (req, reply) => {
+    const { id } = req.params
+    await projects.requireAccess(id, requireUser(req).id, 'viewer')
+    const paths = [...new Set(req.body.paths.map(cleanPath))]
+    if (paths.some(path => !METADATA_SOURCE.test(path))) throw new BadRequestError('Expected LaTeX or bibliography sources')
+    const files: ProjectSources['files'] = []
+    let remaining = METADATA_BATCH_BYTES
+    await eachLimit(paths, 3, async (path, index) => {
+      if (reply.raw.destroyed || remaining <= 0) return
+      try {
+        const bytes = await store.readFile(id, path)
+        // Sizes can change after the client has grouped the files.
+        if (bytes.length > remaining) return
+        remaining -= bytes.length
+        files[index] = { path, content: bytes.toString('utf8') }
+      } catch (err) {
+        if (!(err instanceof NotFoundError)) throw err
+      }
+    })
+    reply.header('cache-control', 'no-store')
+    return { files: files.filter(Boolean) }
+  })
+
   // The LaTeX sources as collaborators see them right now, for the word count
   // (which parses them in the browser and follows \input/\include itself).
-  app.get('/projects/:id/sources', { schema: { params: IdParams, querystring: SourcesQuery, response: { 200: ProjectSources } } }, async req => {
+  app.get('/projects/:id/sources', { schema: { params: IdParams, querystring: SourcesQuery, response: { 200: ProjectSources } } }, async (req, reply) => {
     const { id } = req.params
     await projects.requireAccess(id, requireUser(req).id, 'viewer')
     await collab.flushProject(id)
     const { files } = await store.listTree(id)
     const pattern = req.query.include === 'text' ? SEARCHABLE_FILE : SOURCE_FILE
     const wanted = files.filter(f => !f.binary && pattern.test(f.path) && f.size <= MAX_SOURCE_BYTES)
-    return {
-      files: await Promise.all(wanted.map(async f => ({ path: f.path, content: (await store.readFile(id, f.path)).toString('utf8') }))),
-    }
+    const sources: ProjectSources['files'] = []
+    await eachLimit(wanted, 6, async ({ path }, index) => {
+      if (!reply.raw.destroyed) sources[index] = { path, content: (await store.readFile(id, path)).toString('utf8') }
+    })
+    return { files: sources }
   })
 
   // Project-wide replace. The edits go into each file's live document (so open

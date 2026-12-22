@@ -9,6 +9,9 @@ type Position = { anchor: number; head: number; top: number; left: number }
 
 export function useFileTabs(projectId: string, socket: Parameters<typeof useCollabDoc>[0], me: CollabUser, editor: RefObject<CodeEditorHandle | null>) {
   const [tabs, setTabs] = useState(emptyTabs)
+  // Reconcile keeps these IDs current on moves and drops deleted documents.
+  const openTabs = useRef(tabs.open)
+  openTabs.current = tabs.open
   const active = activeTab(tabs)
   const doc = active?.docId ? { path: active.path, docId: active.docId } : undefined
   const binaryPath = doc ? undefined : active?.path
@@ -21,10 +24,10 @@ export function useFileTabs(projectId: string, socket: Parameters<typeof useColl
   const open = useCallback(async (path: string, line?: number, binary = false, range?: { from: number; to: number }) => {
     const request = ++sequence.current
     setTarget(undefined)
-    const docId = binary ? undefined : doc?.path === path ? doc.docId : (await api.resolveDoc(projectId, path)).docId
+    const docId = binary ? undefined : openTabs.current.find(tab => tab.path === path)?.docId ?? (await api.resolveDoc(projectId, path)).docId
     // A slow resolve must not undo a later click or jump.
     if (request === sequence.current) setTarget({ file: { path, docId }, line, range })
-  }, [projectId, doc?.path, doc?.docId])
+  }, [projectId])
 
   const close = (path: string) => {
     ++sequence.current

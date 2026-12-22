@@ -1,5 +1,4 @@
 import { useMemo, useRef, useState } from 'react'
-import { motion } from 'motion/react'
 import { ChevronDown, ChevronUp, CircleCheck, CircleX, ExternalLink, FileWarning, Info, Lightbulb, Maximize2, Minimize2, Sparkles, TriangleAlert, X } from 'lucide-react'
 import { OUTPUT, TEXT_OUTPUT, type CompileResult, type Diagnostic } from '@coltex/shared'
 import { api } from '../lib/api.ts'
@@ -37,7 +36,7 @@ export function LogPanel({ panel, onChange, ...props }: Props & { panel: BuildPa
   const [expanded, setExpanded] = useState(false)
   const hasFiles = Object.values(TEXT_OUTPUT).some(name => result.outputFiles.includes(name))
   const target = panel && typeof panel === 'object' && panel.buildId === result.buildId ? panel : undefined
-  const files = (panel === 'files' || !!target) && hasFiles
+  const files = !!panel && panel !== 'logs' && hasFiles
   const ok = result.status === 'success'
   const status = ok ? t('Compiled') : result.status === 'timeout' ? t('Timed out') : t('Build failed')
   return (
@@ -45,7 +44,7 @@ export function LogPanel({ panel, onChange, ...props }: Props & { panel: BuildPa
       {panel && (
         <section aria-label={files ? t('Build files') : t('Logs')} className={`flex min-h-0 shrink-0 flex-col border-t bg-card ${expanded ? 'h-[78%]' : 'h-[43%]'}`}
           onKeyDown={e => { if (e.key === 'Escape' && !e.nativeEvent.isComposing) onChange(null) }}>
-          {files ? <BuildFiles key={result.buildId} projectId={projectId} result={result} target={target} />
+          {files ? <BuildFiles projectId={projectId} result={result} target={target} />
             : <Diagnostics {...props} onOutput={onChange} />}
         </section>
       )}
@@ -114,7 +113,7 @@ function Diagnostics({ result, diagnosticSources, onJump, onOutput, onAskAi, can
     }
     return map
   }, [items, diagnosticSources, result.outputFiles])
-  const targets = shown.filter(d => destinations.has(d))
+  const targets = useMemo(() => shown.filter(d => destinations.has(d)), [shown, destinations])
   const current = selected ? targets.indexOf(selected) : -1
   const jump = (d: Diagnostic) => {
     const dest = destinations.get(d)
@@ -136,7 +135,7 @@ function Diagnostics({ result, diagnosticSources, onJump, onOutput, onAskAi, can
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex shrink-0 flex-wrap items-center gap-1 bg-card px-2 py-1">
+      <div className="flex shrink-0 flex-wrap items-center gap-1.5 bg-card px-2 py-1.5">
         <ToggleGroup type="single" size="sm" value={level} onValueChange={v => {
           if (v) { setFilter(v as Filter); setSelected(undefined) }
         }}>
@@ -177,7 +176,7 @@ function Diagnostics({ result, diagnosticSources, onJump, onOutput, onAskAi, can
             disabled={!targets.length} onClick={() => move(1)}><ChevronDown /></Button>
         </div>
       )}
-      <div ref={list} className="min-h-0 flex-1 space-y-2 overflow-auto p-3">
+      <div ref={list} className="min-h-0 flex-1 space-y-2 overflow-auto border-t bg-muted/30 p-2.5">
         {result.message && <pre className="whitespace-pre-wrap rounded-lg bg-muted p-3 font-mono text-sm">{result.message}</pre>}
         {items.length > 0 && !shown.length && <p className="py-4 text-center text-sm text-muted-foreground">{t('No results')}</p>}
         {ok && items.length === 0 && (
@@ -189,13 +188,10 @@ function Diagnostics({ result, diagnosticSources, onJump, onOutput, onAskAi, can
         {shown.map((d, i) => {
           const L = LEVEL[d.level]
           return (
-            <motion.div
+            <div
               data-diagnostic={i} aria-current={selected === d || undefined}
               key={`${d.level}-${d.file}-${d.line}-${i}`}
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: Math.min(i, 12) * 0.025 }}
-              className={`rounded-lg border border-l-4 bg-card p-3 shadow-xs wrap-anywhere aria-current:ring-2 aria-current:ring-primary/50 ${L.accent}`}
+              className={`rounded-md border border-l-[3px] bg-card px-3 py-2.5 wrap-anywhere aria-current:ring-2 aria-current:ring-primary/50 ${L.accent}`}
             >
               <div className="flex items-start gap-2">
                 <L.icon className={`mt-0.5 size-4 shrink-0 ${L.iconColor}`} />
@@ -239,7 +235,7 @@ function Diagnostics({ result, diagnosticSources, onJump, onOutput, onAskAi, can
                   </span>
                 </div>
               )}
-            </motion.div>
+            </div>
           )
         })}
       </div>

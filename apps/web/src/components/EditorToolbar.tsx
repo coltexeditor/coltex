@@ -4,6 +4,8 @@ import {
   Bold,
   BookMarked,
   ChevronDown,
+  Code2,
+  TextCursorInput,
   Heading,
   Image,
   IndentDecrease,
@@ -53,6 +55,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuShortcut,
   DropdownMenuSub,
   DropdownMenuSubContent,
@@ -71,8 +74,8 @@ const mod = (key: string) => (isMac ? `⌘${key}` : `Ctrl+${key}`)
  */
 const BUTTON = 34
 const DIVIDER = 11
-type Group = 'heading' | 'format' | 'maths' | 'insert' | 'lists'
-const GROUP_ORDER: Group[] = ['heading', 'format', 'maths', 'insert', 'lists']
+type Group = 'history' | 'heading' | 'format' | 'maths' | 'insert' | 'lists'
+const GROUP_ORDER: Group[] = ['history', 'heading', 'format', 'maths', 'insert', 'lists']
 
 /** The toolbar's width, and the width of its parts that vary (mode switch, trailing buttons). */
 function useFit() {
@@ -163,6 +166,7 @@ export function EditorToolbar({
   const currentLevel = LEVELS.find(l => l.level === heading?.level)
   const { ref, fixedRef, trailingRef, size } = useFit()
   const groupWidth: Record<Group, number> = {
+    history: 2 * BUTTON + DIVIDER,
     heading: 128 + DIVIDER,
     format: 2 * BUTTON + DIVIDER,
     maths: 46 + BUTTON + DIVIDER,
@@ -170,7 +174,7 @@ export function EditorToolbar({
     lists: (listDepth >= 1 ? 4 : 2) * BUTTON + DIVIDER,
   }
   // Everything fits, or the groups that fit in order with room left for the "more" button.
-  const room = size.width - size.fixed - size.trailing
+  const room = size.width - size.fixed - size.trailing - 8
   const shown = new Set<Group>()
   if (GROUP_ORDER.reduce((sum, g) => sum + groupWidth[g], 0) <= room) GROUP_ORDER.forEach(g => shown.add(g))
   else {
@@ -204,21 +208,21 @@ export function EditorToolbar({
   )
 
   return (
-    <div ref={ref} className="flex h-11 shrink-0 items-center gap-0.5 overflow-hidden border-b bg-card px-2 [&_svg]:size-[18px]" role="toolbar" aria-label={t('Editor toolbar')}>
+    <div ref={ref} className="@container/tools flex h-11 shrink-0 items-center gap-0.5 overflow-hidden border-b bg-card px-2 [&_svg]:size-[18px]" role="toolbar" aria-label={t('Editor toolbar')}>
       <div ref={fixedRef} className="flex shrink-0 items-center gap-0.5">
         {latex && <ModeSwitch visual={visual} onChange={onVisualChange} />}
-        {latex && editable && <Divider />}
-        {editable && (
-          <>
-            <ToolButton label={t('Undo')} shortcut={mod('Z')} onClick={run(undo)} disabled={!view}>
-              <Undo2 />
-            </ToolButton>
-            <ToolButton label={t('Redo')} shortcut={isMac ? '⇧⌘Z' : 'Ctrl+Y'} onClick={run(redo)} disabled={!view}>
-              <Redo2 />
-            </ToolButton>
-          </>
-        )}
       </div>
+      {editable && (!latex || shown.has('history')) && (
+        <>
+          {latex && <Divider />}
+          <ToolButton label={t('Undo')} shortcut={mod('Z')} onClick={run(undo)} disabled={!view}>
+            <Undo2 />
+          </ToolButton>
+          <ToolButton label={t('Redo')} shortcut={isMac ? '⇧⌘Z' : 'Ctrl+Y'} onClick={run(redo)} disabled={!view}>
+            <Redo2 />
+          </ToolButton>
+        </>
+      )}
       {latex && editable && (
         <>
           {shown.has('heading') && (
@@ -336,6 +340,13 @@ export function EditorToolbar({
                 <TooltipContent>{t('More')}</TooltipContent>
               </Tooltip>
               <DropdownMenuContent align="start" className="w-56" onCloseAutoFocus={e => (e.preventDefault(), view?.focus())}>
+                {!shown.has('history') && (
+                  <>
+                    <DropdownMenuItem onSelect={run(undo)}><Undo2 /> {t('Undo')}</DropdownMenuItem>
+                    <DropdownMenuItem onSelect={run(redo)}><Redo2 /> {t('Redo')}</DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                  </>
+                )}
                 {!shown.has('heading') && (
                   <DropdownMenuSub>
                     <DropdownMenuSubTrigger>
@@ -428,15 +439,17 @@ function ModeSwitch({ visual, onChange }: { visual: boolean; onChange: (visual: 
           key={String(v)}
           type="button"
           role="radio"
+          title={v ? t('Visual') : t('Code')}
           aria-checked={visual === v}
           onMouseDown={e => e.preventDefault()}
           onClick={() => onChange(v)}
           className={cn(
-            'h-7 rounded-[5px] px-2.5 font-medium text-muted-foreground transition-colors hover:text-foreground',
+            'h-7 rounded-[5px] px-2.5 @max-[23rem]/tools:px-1.5 @max-[23rem]/tools:text-xs font-medium text-muted-foreground transition-colors hover:text-foreground',
             visual === v && 'bg-background text-foreground shadow-sm',
           )}
         >
-          {v ? t('Visual') : t('Code')}
+          <span className="@max-[19rem]/tools:sr-only">{v ? t('Visual') : t('Code')}</span>
+          {v ? <TextCursorInput className="@[19rem]/tools:hidden" /> : <Code2 className="@[19rem]/tools:hidden" />}
         </button>
       ))}
     </div>

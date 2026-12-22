@@ -737,7 +737,7 @@ export class AiService {
     return session.state()
   }
 
-  private pruneLogins(): void {
+  pruneLogins(): void {
     for (const [id, s] of this.logins) {
       if (Date.now() - s.startedAt > LOGIN_TTL_MS) {
         s.cancel()

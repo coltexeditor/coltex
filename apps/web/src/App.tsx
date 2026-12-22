@@ -172,7 +172,7 @@ function Routes() {
   // Console pages are matched without their query (`#/admin/sign-ins?user=…`); a page that takes one reads it itself.
   const page = route.split('?')[0]!
   return (
-    <AppShell user={user} route={page}>
+    <AppShell key={user.id} user={user} route={page}>
       <Suspense fallback={<Loading />}>{consolePage(page, user)}</Suspense>
     </AppShell>
   )

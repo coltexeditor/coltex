@@ -281,6 +281,9 @@ export const api = {
   compile: (id: string, options: Partial<CompileRequest> = {}) =>
     request<CompileResult>(`/api/projects/${id}/compile`, json('POST', options)),
 
+  readSources: (id: string, paths: string[], signal: AbortSignal) =>
+    request<ProjectSources>(`/api/projects/${id}/sources/batch`, { ...json('POST', { paths }), signal }),
+
   /** Current text of the project's .tex files, after flushing live edits (for the word count). */
   projectSources: (id: string, include: 'tex' | 'text' = 'tex', signal?: AbortSignal) =>
     request<ProjectSources>(`/api/projects/${id}/sources${include === 'text' ? '?include=text' : ''}`, { signal }),

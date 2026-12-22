@@ -341,7 +341,6 @@ const messages: Record<string, string> = {
   'Search by author, title, year or key': 'Yazar, başlık, yıl veya anahtara göre arayın',
   '{n} of {total} entries.': '{total} girdiden {n} tanesi.',
   'No .bib entries in this project yet.': 'Bu projede henüz .bib girdisi yok.',
-  'Showing the first {n}; refine the search to see the rest.': 'İlk {n} tanesi gösteriliyor; geri kalanı görmek için aramayı daraltın.',
   'Add to': 'Şuraya ekle',
   'The file is created.': 'Dosya oluşturulur.',
   'Added {key} to {path}': 'Eklendi: {key} → {path}',

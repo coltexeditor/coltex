@@ -327,6 +327,15 @@
   transition: none !important;
 }
 
+/* Keep the tool rail distinct from both the document and the file tree. */
+.editor-rail {
+  background: color-mix(in oklch, var(--primary) 36%, oklch(0.165 0.014 255));
+  scrollbar-width: none;
+}
+.dark .editor-rail {
+  background: color-mix(in oklch, var(--primary) 12%, oklch(0.145 0.012 255));
+}
+
 .cm-editor {
   height: 100%;
   font-size: 15px;

@@ -46,6 +46,7 @@ export class MonitorHistory {
   private readonly compilers: () => Promise<CompilerContainer[]>
   private readonly boot = new Date()
   private timer: ReturnType<typeof setInterval> | undefined
+  private sampling = false
   private lastCpu = { usage: process.cpuUsage(), at: Date.now() }
   /** This minute's samples, written when the minute is over. */
   private pending: { minute: number; samples: ResourceSample[] } | undefined
@@ -58,12 +59,19 @@ export class MonitorHistory {
   }
 
   start(): void {
-    this.timer = setInterval(() => void this.tick().catch(() => {}), TICK_MS)
+    if (this.timer) return
+    this.timer = setInterval(() => {
+      // Don't accumulate pending samples if a database or queue stalls.
+      if (this.sampling) return
+      this.sampling = true
+      void this.tick().catch(() => {}).finally(() => { this.sampling = false })
+    }, TICK_MS)
     this.timer.unref()
   }
 
   async stop(): Promise<void> {
     clearInterval(this.timer)
+    this.timer = undefined
     if (this.pending) await this.flush(this.pending).catch(() => {})
     this.pending = undefined
   }

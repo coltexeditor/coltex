@@ -806,6 +806,23 @@ export const CompileRequest = z.object({
 })
 export type CompileRequest = z.infer<typeof CompileRequest>
 
+/** Run `fn` over `items`, at most `limit` at a time. */
+export async function eachLimit<T>(items: readonly T[], limit: number, fn: (item: T, index: number) => Promise<void>): Promise<void> {
+  let next = 0
+  const worker = async () => {
+    while (next < items.length) {
+      const index = next++
+      await fn(items[index]!, index)
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
+}
+
+/** Automatic project indexing. Larger sources are still available individually. */
+export const METADATA_SOURCE = /\.(tex|sty|cls|ltx|bib)$/i
+export const METADATA_BATCH_FILES = 32
+export const METADATA_BATCH_BYTES = 512 * 1024
+
 /** The project's LaTeX sources as collaborators currently see them (for the word count). */
 export const ProjectSources = z.object({
   files: z.array(z.object({ path: z.string(), content: z.string() })),
@@ -946,6 +963,14 @@ export type PageJob = z.infer<typeof PageJob>
 /** `png` (base64) is null when the build has no PDF or no such page. */
 export const PageResult = z.object({ pages: z.number().int(), png: z.string().nullable() })
 export type PageResult = z.infer<typeof PageResult>
+
+/** Queue-only handshake. Old producers and workers still use inline base64. */
+export const PageTask = PageJob.extend({ transfer: z.literal(true).optional() })
+export type PageTask = z.infer<typeof PageTask>
+export const PageReply = PageResult.extend({ transferred: z.literal(true).optional() })
+export type PageReply = z.infer<typeof PageReply>
+export const PAGE_TIMEOUT_MS = 30_000
+export const pageImageKey = (jobId: string) => `coltex:page-image:${jobId}`
 
 // ---------------------------------------------------------------------------
 // Cleanup: a deleted project's compile directory and build outputs, removed by

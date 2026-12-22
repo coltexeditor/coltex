@@ -5,7 +5,7 @@ import type { SessionUser } from '../auth/auth.ts'
 import type { Db } from '../db/client.ts'
 import { aiSkillChats } from '../db/schema.ts'
 import { ConflictError, ForbiddenError } from '../errors.ts'
-import { AgentChat, shortId, STEP_LIMIT_NOTICE, stepLimit, type SavedChat } from './chat.ts'
+import { AgentChat, ChatCache, shortId, STEP_LIMIT_NOTICE, stepLimit, type SavedChat } from './chat.ts'
 import { languageNote, workshopPrompt } from './prompt.ts'
 import type { Tier } from './routing.ts'
 import { modelInfo, type AiService } from './service.ts'
@@ -13,7 +13,6 @@ import { saveDraftedSkill, type SkillStore } from './skills.ts'
 import { skillTools } from './tools.ts'
 
 const MAX_TOOL_CALLS = 30
-const IDLE_TTL_MS = 6 * 60 * 60_000
 const NO_CHANGES = { files: [], trial: null, turn: null }
 
 /** The skills chat each person has (`ai_skill_chats`, one row each). */
@@ -162,15 +161,14 @@ export class SkillWorkshop extends AgentChat {
 /** Everyone's skills chat, reopened from the database after a restart or idle time. */
 export class SkillWorkshops {
   private readonly deps: WorkshopDeps
-  private readonly chats = new Map<string, SkillWorkshop>()
+  private readonly chats = new ChatCache<SkillWorkshop>()
 
   constructor(deps: WorkshopDeps) {
     this.deps = deps
   }
 
   async get(userId: string): Promise<SkillWorkshop> {
-    this.prune()
-    let chat = this.chats.get(userId)
+    let chat = this.chats.getActive(userId)
     if (!chat) {
       chat = new SkillWorkshop(this.deps, userId, await this.deps.chats.load(userId))
       // Another request may have opened it meanwhile; keep the first.
@@ -190,10 +188,7 @@ export class SkillWorkshops {
     return chat
   }
 
-  private prune(): void {
-    const cutoff = Date.now() - IDLE_TTL_MS
-    for (const [id, chat] of this.chats) {
-      if (!chat.isRunning && chat.lastActive < cutoff) this.chats.delete(id)
-    }
+  prune(): void {
+    this.chats.prune()
   }
 }

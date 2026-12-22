@@ -341,7 +341,6 @@ const messages: Record<string, string> = {
   'Search by author, title, year or key': 'Tìm theo tác giả, tiêu đề, năm hoặc khóa',
   '{n} of {total} entries.': '{n} / {total} mục.',
   'No .bib entries in this project yet.': 'Dự án này chưa có mục .bib nào.',
-  'Showing the first {n}; refine the search to see the rest.': 'Đang hiện {n} mục đầu tiên; hãy thu hẹp tìm kiếm để xem phần còn lại.',
   'Add to': 'Thêm vào',
   'The file is created.': 'Tệp sẽ được tạo.',
   'Added {key} to {path}': 'Đã thêm {key} vào {path}',

@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { ProjectId, type FileEntry, type ProjectTree } from '@coltex/shared'
+import { eachLimit, ProjectId, type FileEntry, type ProjectTree } from '@coltex/shared'
 import { BadRequestError, ConflictError, NotFoundError } from '../errors.ts'
 import { cleanPath, isTextPath } from './paths.ts'
 import type { S3Client, S3Object } from './s3-client.ts'
@@ -9,15 +9,6 @@ import type { ProjectStore } from './types.ts'
 const TMP_SUFFIX = '.coltex-tmp'
 /** Marks a folder. A `path/` object would be the usual way, but S3 servers built on a filesystem (SeaweedFS, rclone…) don't list those. */
 export const FOLDER_MARKER = '.coltex-folder'
-
-/** Run `fn` over `items`, at most `limit` at a time. */
-async function eachLimit<T>(items: readonly T[], limit: number, fn: (item: T) => Promise<void>): Promise<void> {
-  let next = 0
-  const worker = async () => {
-    while (next < items.length) await fn(items[next++]!)
-  }
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
-}
 
 function parentOf(p: string): string {
   const dir = path.posix.dirname(p)

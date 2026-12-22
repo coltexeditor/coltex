@@ -342,7 +342,6 @@ const messages: Record<string, string> = {
   'Search by author, title, year or key': 'Поиск по автору, названию, году или ключу',
   '{n} of {total} entries.': 'Показано записей: {n} из {total}.',
   'No .bib entries in this project yet.': 'В этом проекте пока нет записей .bib.',
-  'Showing the first {n}; refine the search to see the rest.': 'Показаны первые {n}; уточните поиск, чтобы увидеть остальные.',
   'Add to': 'Добавить в',
   'The file is created.': 'Файл будет создан.',
   'Added {key} to {path}': '{key} добавлен в {path}',

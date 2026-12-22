@@ -1,7 +1,7 @@
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod'
 import type { FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
-import { AiMessageBody, AiSaveProposedSkill, AiSessionState, AiSkill, AiSkillBody, AiSkillImportResult, AiSkillSummary } from '@coltex/shared'
+import { AiMessageBody, AiSaveProposedSkill, AiSessionState, type AiStreamEvent, AiSkill, AiSkillBody, AiSkillImportResult, AiSkillSummary } from '@coltex/shared'
 import { requireUser } from '../auth/fastify.ts'
 import type { Deps } from '../deps.ts'
 import { BadRequestError, ForbiddenError, NotFoundError } from '../errors.ts'
@@ -16,7 +16,7 @@ import {
   type ParsedSkill,
 } from '../ai/skills.ts'
 import { attachment } from './archive.ts'
-import { streamAiEvents } from './sse.ts'
+import { streamEvents } from './sse.ts'
 
 const Ok = z.object({ ok: z.literal(true) })
 const NameParams = z.object({ name: z.string().min(1).max(64) })
@@ -142,7 +142,7 @@ export const skillRoutes: FastifyPluginAsyncZod<Deps> = async (app, { ai, skills
 
   app.get('/me/ai/skill-chat/events', async (req, reply) => {
     const chat = await skillChats.get((await withAi(req)).id)
-    streamAiEvents(req, reply, send => chat.subscribe(send))
+    streamEvents<AiStreamEvent>(reply, send => chat.subscribe(send))
   })
 
   app.post('/me/ai/skill-chat/messages', { schema: { body: AiMessageBody, response: { 202: Ok } } }, async (req, reply) => {

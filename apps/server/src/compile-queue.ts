@@ -1,4 +1,4 @@
-import { Queue, QueueEvents } from 'bullmq'
+import { type Job, Queue, QueueEvents } from 'bullmq'
 import { Redis } from 'ioredis'
 import { customAlphabet } from 'nanoid'
 import {
@@ -7,8 +7,12 @@ import {
   COMPILER_RESOURCES_KEY,
   CompileResult,
   PAGE_QUEUE,
-  PageJob,
-  PageResult,
+  PAGE_TIMEOUT_MS,
+  type PageJob,
+  type PageResult,
+  PageTask,
+  PageReply,
+  pageImageKey,
   SYNCTEX_QUEUE,
   SynctexResult,
   TEXLIVE_QUEUE,
@@ -27,11 +31,40 @@ import { ServiceUnavailableError } from './errors.ts'
 
 const buildSuffix = customAlphabet('0123456789abcdefghijklmnopqrstuvwxyz', 6)
 const SYNCTEX_TIMEOUT_MS = 15_000
-const PAGE_TIMEOUT_MS = 30_000
 /** Converting a large PDF manual to text the first time takes a while. */
 const TEXLIVE_TIMEOUT_MS = 90_000
 /** The compiler stops pandoc after two minutes; this covers the copy and the queue. */
 const WORD_TIMEOUT_MS = 180_000
+
+/** Stop waiting immediately and release the listener when either side wins. */
+async function withAbort<T>(result: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return result
+  let abort: () => void
+  const stopped = new Promise<never>((_, reject) => {
+    abort = () => reject(signal.reason)
+    if (signal.aborted) abort()
+    else signal.addEventListener('abort', abort, { once: true })
+  })
+  try {
+    return await Promise.race([result, stopped])
+  } finally {
+    signal.removeEventListener('abort', abort!)
+  }
+}
+
+// Keep a small fallback for jobs that finish before their event listeners
+// attach. The caller removes the job after reading it. BullMQ reaps orphans.
+const transient = { removeOnComplete: { count: 64, age: 300 }, removeOnFail: 100 }
+
+async function consume<T>(job: Job<unknown, T>, events: QueueEvents, timeout: number, signal?: AbortSignal): Promise<T> {
+  try {
+    return await withAbort(job.waitUntilFinished(events, timeout), signal)
+  } finally {
+    // A timed-out job may still be running. Never block delivery or
+    // cancellation on another round trip to an unavailable queue.
+    void job.remove().catch(() => {})
+  }
+}
 
 export type CompilerContainer = { name: string; used: number; limit: number | null; cpu: number | null; cpus: number | null }
 
@@ -51,12 +84,11 @@ export type QueueStats = {
 /** Producer side of the queues served by the compiler worker. */
 export class CompileQueue {
   private readonly connection: Redis
-  private readonly eventsConnection: Redis
   private readonly compileQueue: Queue<CompileJob, CompileResult>
   private readonly synctexQueue: Queue<SynctexJob, SynctexResult>
   private readonly compileEvents: QueueEvents
   private readonly synctexEvents: QueueEvents
-  private readonly pageQueue: Queue<PageJob, PageResult>
+  private readonly pageQueue: Queue<PageTask, PageReply>
   private readonly pageEvents: QueueEvents
   private readonly texliveQueue: Queue<TexLookupJob, TexLookupResult>
   private readonly texliveEvents: QueueEvents
@@ -72,18 +104,21 @@ export class CompileQueue {
 
   constructor(redisUrl: string) {
     this.connection = new Redis(redisUrl, { maxRetriesPerRequest: null })
-    this.eventsConnection = new Redis(redisUrl, { maxRetriesPerRequest: null })
-    this.compileQueue = new Queue(COMPILE_QUEUE, { connection: this.connection })
-    this.synctexQueue = new Queue(SYNCTEX_QUEUE, { connection: this.connection })
-    this.compileEvents = new QueueEvents(COMPILE_QUEUE, { connection: this.eventsConnection })
-    this.synctexEvents = new QueueEvents(SYNCTEX_QUEUE, { connection: this.eventsConnection.duplicate() })
-    this.pageQueue = new Queue(PAGE_QUEUE, { connection: this.connection })
-    this.pageEvents = new QueueEvents(PAGE_QUEUE, { connection: this.eventsConnection.duplicate() })
-    this.texliveQueue = new Queue(TEXLIVE_QUEUE, { connection: this.connection })
-    this.texliveEvents = new QueueEvents(TEXLIVE_QUEUE, { connection: this.eventsConnection.duplicate() })
-    this.cleanupQueue = new Queue(CLEANUP_QUEUE, { connection: this.connection })
-    this.wordQueue = new Queue(WORD_QUEUE, { connection: this.connection })
-    this.wordEvents = new QueueEvents(WORD_QUEUE, { connection: this.eventsConnection.duplicate() })
+    // QueueEvents duplicates an ioredis connection internally for blocking
+    // reads. Supplying another duplicate here leaks its original socket.
+    const connection = this.connection
+    const options = { connection, streams: { events: { maxLen: 512 } } }
+    this.compileQueue = new Queue(COMPILE_QUEUE, options)
+    this.synctexQueue = new Queue(SYNCTEX_QUEUE, options)
+    this.pageQueue = new Queue(PAGE_QUEUE, options)
+    this.texliveQueue = new Queue(TEXLIVE_QUEUE, options)
+    this.cleanupQueue = new Queue(CLEANUP_QUEUE, options)
+    this.wordQueue = new Queue(WORD_QUEUE, options)
+    this.compileEvents = new QueueEvents(COMPILE_QUEUE, { connection })
+    this.synctexEvents = new QueueEvents(SYNCTEX_QUEUE, { connection })
+    this.pageEvents = new QueueEvents(PAGE_QUEUE, { connection })
+    this.texliveEvents = new QueueEvents(TEXLIVE_QUEUE, { connection })
+    this.wordEvents = new QueueEvents(WORD_QUEUE, { connection })
   }
 
   /**
@@ -116,7 +151,7 @@ export class CompileQueue {
     result.then(settled, settled)
     if (!signal) return result
     // Stopped while an earlier job of the project runs: answer now; run() then skips it.
-    return Promise.race([result, new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }))])
+    return withAbort(result, signal)
   }
 
   /** Turn a project into a .docx (pandoc, in the compiler); the file is in the outputs directory. */
@@ -128,13 +163,8 @@ export class CompileQueue {
       await this.beforeCompile?.(input.projectId)
       await this.wordEvents.waitUntilReady()
       const exportId = `${Date.now().toString(36)}-${buildSuffix()}`
-      const job = await this.wordQueue.add('word', WordJob.parse({ ...input, exportId }), { removeOnComplete: true, removeOnFail: 100 })
-      try {
-        return WordResult.parse(await job.waitUntilFinished(this.wordEvents, WORD_TIMEOUT_MS))
-      } catch (err) {
-        await job.remove().catch(() => {})
-        throw err
-      }
+      const job = await this.wordQueue.add('word', WordJob.parse({ ...input, exportId }), transient)
+      return WordResult.parse(await consume(job, this.wordEvents, WORD_TIMEOUT_MS))
     })
   }
 
@@ -145,28 +175,18 @@ export class CompileQueue {
     }
     await this.beforeCompile?.(input.projectId)
     const buildId = `${Date.now().toString(36)}-${buildSuffix()}`
-    // Listen before adding: a job that finishes (and is removed) first would never be seen.
     await this.compileEvents.waitUntilReady()
-    const job = await this.compileQueue.add('compile', CompileJob.parse({ ...input, buildId }), { removeOnComplete: 200, removeOnFail: 200 })
+    signal?.throwIfAborted()
+    const job = await this.compileQueue.add('compile', CompileJob.parse({ ...input, buildId }), transient)
     const started = Date.now()
-    let onAbort: (() => void) | undefined
     try {
       // Allow some slack on top of the compiler's own timeout for queueing/sync.
-      const finished = job.waitUntilFinished(this.compileEvents, config.compileTimeoutMs + 60_000)
-      const aborted = new Promise<never>((_, reject) => {
-        onAbort = () => reject(signal!.reason)
-        signal?.addEventListener('abort', onAbort, { once: true })
-      })
-      const result = CompileResult.parse(await Promise.race([finished, aborted]))
+      const result = CompileResult.parse(await consume(job, this.compileEvents, config.compileTimeoutMs + 60_000, signal))
       this.sample(started, result.status)
       return result
     } catch (err) {
-      // Nobody waits for it any more: a job that hasn't started yet shouldn't take a slot later.
-      await job.remove().catch(() => {})
       this.sample(started, 'error')
       throw err
-    } finally {
-      if (onAbort) signal?.removeEventListener('abort', onAbort)
     }
   }
 
@@ -179,8 +199,8 @@ export class CompileQueue {
       throw new ServiceUnavailableError('No compiler worker is running')
     }
     await this.synctexEvents.waitUntilReady()
-    const job = await this.synctexQueue.add('synctex', input, { removeOnComplete: true, removeOnFail: 100 })
-    return SynctexResult.parse(await job.waitUntilFinished(this.synctexEvents, SYNCTEX_TIMEOUT_MS))
+    const job = await this.synctexQueue.add('synctex', input, transient)
+    return SynctexResult.parse(await consume(job, this.synctexEvents, SYNCTEX_TIMEOUT_MS))
   }
 
   /** A page of a build as a PNG (for the AI agent to look at the layout). */
@@ -189,8 +209,12 @@ export class CompileQueue {
       throw new ServiceUnavailableError('No compiler worker is running')
     }
     await this.pageEvents.waitUntilReady()
-    const job = await this.pageQueue.add('page', PageJob.parse(input), { removeOnComplete: true, removeOnFail: 100 })
-    return PageResult.parse(await job.waitUntilFinished(this.pageEvents, PAGE_TIMEOUT_MS))
+    const job = await this.pageQueue.add('page', PageTask.parse({ ...input, transfer: true }), transient)
+    const result = PageReply.parse(await consume(job, this.pageEvents, PAGE_TIMEOUT_MS))
+    if (!result.transferred) return result
+    const png = await this.connection.getdelBuffer(pageImageKey(job.id!))
+    if (!png) throw new ServiceUnavailableError('Rendered page expired')
+    return { pages: result.pages, png: png.toString('base64') }
   }
 
   /** Read or search an installed TeX Live file or package documentation (for the assistant). */
@@ -199,8 +223,8 @@ export class CompileQueue {
       throw new ServiceUnavailableError('No compiler worker is running')
     }
     await this.texliveEvents.waitUntilReady()
-    const job = await this.texliveQueue.add('lookup', input, { removeOnComplete: true, removeOnFail: 100 })
-    return TexLookupResult.parse(await job.waitUntilFinished(this.texliveEvents, TEXLIVE_TIMEOUT_MS))
+    const job = await this.texliveQueue.add('lookup', input, transient)
+    return TexLookupResult.parse(await consume(job, this.texliveEvents, TEXLIVE_TIMEOUT_MS))
   }
 
   /**
@@ -219,6 +243,12 @@ export class CompileQueue {
     })
   }
 
+  /** Monitoring history only needs heartbeats, not a client list and job counts. */
+  async containers(): Promise<CompilerContainer[]> {
+    if (this.connection.status !== 'ready') return []
+    return (await this.resources()).containers
+  }
+
   /** Workers online, jobs by state, Valkey latency and the workers' resources, for the admin overview. */
   async stats(): Promise<QueueStats> {
     const pinged = Date.now()
@@ -227,11 +257,16 @@ export class CompileQueue {
       new Promise<null>(r => setTimeout(() => r(null), 2000).unref()),
     ]).catch(() => null)
     if (valkeyMs === null) return { workers: 0, slots: 0, waiting: 0, active: 0, failed: 0, valkeyMs, containers: [] }
-    const [workers, counts, reports] = await Promise.all([
+    const [workers, counts, resources] = await Promise.all([
       this.compileQueue.getWorkersCount(),
       this.compileQueue.getJobCounts('waiting', 'active', 'failed'),
-      this.connection.hgetall(COMPILER_RESOURCES_KEY),
+      this.resources(),
     ])
+    return { workers, ...resources, waiting: counts.waiting ?? 0, active: counts.active ?? 0, failed: counts.failed ?? 0, valkeyMs }
+  }
+
+  private async resources() {
+    const reports = await this.connection.hgetall(COMPILER_RESOURCES_KEY)
     let slots = 0
     const containers = Object.entries(reports).flatMap(([name, json]) => {
       try {
@@ -243,13 +278,12 @@ export class CompileQueue {
         return []
       }
     })
-    return { workers, slots, waiting: counts.waiting ?? 0, active: counts.active ?? 0, failed: counts.failed ?? 0, valkeyMs, containers }
+    return { slots, containers }
   }
 
   async close(): Promise<void> {
     await Promise.all([this.compileEvents.close(), this.synctexEvents.close(), this.pageEvents.close(), this.texliveEvents.close(), this.wordEvents.close()])
     await Promise.all([this.compileQueue.close(), this.synctexQueue.close(), this.pageQueue.close(), this.texliveQueue.close(), this.cleanupQueue.close(), this.wordQueue.close()])
     this.connection.disconnect()
-    this.eventsConnection.disconnect()
   }
 }

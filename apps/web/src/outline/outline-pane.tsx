@@ -123,7 +123,7 @@ export function OutlinePane({ editor, isTexFile }: { editor: CodeEditorHandle | 
     <div className={cn('flex min-h-0 flex-col border-t', isOpen ? 'max-h-[45%]' : 'shrink-0')}>
       <button
         type="button"
-        className="flex h-9 shrink-0 items-center gap-1 px-2 text-sm font-medium whitespace-nowrap text-sidebar-foreground disabled:opacity-50"
+        className="flex h-10 shrink-0 items-center gap-1.5 px-3 text-sm font-semibold whitespace-nowrap text-sidebar-foreground disabled:opacity-50"
         disabled={!isTexFile}
         onClick={toggle}
         aria-label={expanded ? t('Hide file outline') : t('Show file outline')}
@@ -137,7 +137,7 @@ export function OutlinePane({ editor, isTexFile }: { editor: CodeEditorHandle | 
         )}
       </button>
       {isOpen && (
-        <div className="min-h-0 overflow-y-auto pb-2">
+        <div className="min-h-0 overflow-y-auto px-1.5 pb-2">
           {outline.length ? (
             <OutlineList
               outline={outline}
@@ -251,7 +251,7 @@ const OutlineItem = memo(function OutlineItem({
           type="button"
           ref={titleElementRef}
           className={cn(
-            'min-w-0 flex-1 truncate rounded px-1.5 py-0.5 text-left text-sm hover:bg-sidebar-accent',
+            'min-w-0 flex-1 truncate rounded-md px-2 py-1 text-left text-sm hover:bg-sidebar-accent',
             isHighlighted && 'bg-sidebar-accent font-medium text-sidebar-accent-foreground',
           )}
           title={outlineItem.title}

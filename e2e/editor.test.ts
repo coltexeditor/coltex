@@ -164,6 +164,12 @@ test('compact quick open finds translated commands and keeps focus inside dialog
   await page.setViewportSize({ width: 360, height: 720 })
   await page.goto(url)
   await page.locator('.cm-content').first().waitFor()
+  // Even at phone width the last control must remain inside the toolbar.
+  await button(page, '视图').click()
+  await page.getByRole('menuitemradio', { name: '仅 PDF' }).waitFor()
+  await page.keyboard.press('Escape')
+  const view = await button(page, '视图').boundingBox()
+  assert.ok(view && view.x + view.width <= page.viewportSize()!.width)
   await button(page, '打开文件').click()
   const dialog = page.getByRole('dialog')
   const input = dialog.getByRole('combobox')

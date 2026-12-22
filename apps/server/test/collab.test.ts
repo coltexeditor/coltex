@@ -113,6 +113,17 @@ describe('real-time collaboration', () => {
     })
     assert.equal(res.statusCode, 200)
     assert.ok((await readFile('main.tex')).startsWith('% just typed'), 'disk had the edit at compile time')
+    // A repeated compile, search or reopen should not rewrite the persisted Yjs state.
+    const revision = async () => (await t.db.$client.query('select xmin::text as rev from project_docs where id = $1', [docId])).rows[0].rev
+    const saved = await revision()
+    assert.equal(await t.collab.resolveDoc(projectId, 'main.tex'), docId)
+    await t.collab.flushProject(projectId)
+    assert.equal(await revision(), saved)
+    a.text.insert(0, '% second edit\n')
+    await waitFor(() => a.provider.unsyncedChanges === 0, 'second ack')
+    await t.collab.flushProject(projectId)
+    assert.notEqual(await revision(), saved)
+    assert.ok((await readFile('main.tex')).startsWith('% second edit'))
     a.provider.destroy()
   })
 

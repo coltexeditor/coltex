@@ -107,6 +107,24 @@ describe('compile options, sources, spelling', () => {
     assert.equal((await t.app.inject({ method: 'GET', url: `/api/projects/${id}/sources`, headers: { cookie: bob } })).statusCode, 404)
   })
 
+  test('metadata batches enforce access, paths and read budgets, and tolerate stale trees', async () => {
+    const batch = (paths: string[], cookie = admin) =>
+      t.app.inject({ method: 'POST', url: `/api/projects/${id}/sources/batch`, headers: { cookie }, payload: { paths } })
+    const paths = ['chapters/intro.tex', 'missing.tex', 'refs.bib', 'refs.bib']
+    assert.equal((await batch(paths, bob)).statusCode, 404)
+    assert.equal((await batch(['../other.tex'])).statusCode, 400)
+    assert.equal((await batch(['image.png'])).statusCode, 400)
+    assert.equal((await batch(Array(33).fill('main.tex'))).statusCode, 400)
+    assert.deepEqual((await batch(paths)).json().files, [
+      { path: 'chapters/intro.tex', content: 'Hello world' }, { path: 'refs.bib', content: '@article{x,}' },
+    ])
+    const url = `/api/projects/${id}/files/big.bib`
+    const res = await t.app.inject({ method: 'PUT', url, headers: { cookie: admin, 'content-type': 'text/plain' }, payload: 'x'.repeat(524289) })
+    assert.equal(res.statusCode, 204)
+    assert.deepEqual((await batch(['big.bib', 'refs.bib'])).json().files, [{ path: 'refs.bib', content: '@article{x,}' }])
+    await t.app.inject({ method: 'DELETE', url, headers: { cookie: admin } })
+  })
+
   test('sources can include every searchable text file', async () => {
     const res = await t.app.inject({ method: 'GET', url: `/api/projects/${id}/sources?include=text`, headers: { cookie: admin } })
     const paths = (res.json().files as { path: string }[]).map(f => f.path).sort()

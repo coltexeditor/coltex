@@ -1,12 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { motion } from 'motion/react'
 import {
   Archive,
   ArchiveRestore,
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
-  FileArchive,
   FilePlus2,
   FileText,
   FolderKanban,
@@ -20,7 +18,7 @@ import {
   UsersRound,
   X,
 } from 'lucide-react'
-import type { ProjectSummary, Tag } from '@coltex/shared'
+import type { ProjectSummary } from '@coltex/shared'
 import { ProjectTags, ProjectActions, ProjectContextMenu, TagMenuItems, deleteOrLeave, setArchived, setTrashed } from '@/components/project-actions'
 import { ProjectCard, ProjectCheckbox, ROLE_LABEL, type Selection } from '@/components/project-card'
 import { FilterInput } from '@/components/shell/filter-input'
@@ -28,7 +26,7 @@ import { filterProjects, projectOrder, selectRange, type ProjectOrder } from '@/
 import { PageHeader } from '@/components/shell/app-shell'
 import { COLUMN } from '@/lib/table'
 import { cn } from '@/lib/utils'
-import { openImportProject, openNewProject, openRenameProject } from '@/components/shell/project-dialogs'
+import { openNewProject, openRenameProject } from '@/components/shell/project-dialogs'
 import { deleteTag, openTagDialog } from '@/components/tag-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -168,43 +166,36 @@ export function ProjectsPage({ view }: { view: ListView }) {
     else return
     e.preventDefault()
   }
-  const { title, empty } = viewText(view, tag)
+  const empty = emptyView(view)
 
   return (
     <div className="@container" ref={results} onKeyDown={navigateResults}>
-      <PageHeader
-        title={
-          tag ? (
-            <span className="flex items-center gap-2">
-              <span className="size-3 rounded-full" style={{ background: tag.color }} />
-              {tag.name}
-            </span>
-          ) : (
-            title
-          )
-        }
-        actions={
-          tag ? (
-            <>
-              <Button variant="outline" onClick={() => openTagDialog({ tag })}>
-                <Pencil /> {t('Edit tag')}
-              </Button>
-              <Button variant="outline" onClick={() => void deleteTag(tag)}>
-                <Trash2 /> {t('Delete tag')}
-              </Button>
-            </>
-          ) : view.kind === 'all' ? (
-            <>
-              <Button variant="outline" onClick={openImportProject}>
-                <FileArchive /> {t('Import')}
-              </Button>
-              <Button onClick={openNewProject}>
-                <FilePlus2 /> {t('New project')}
-              </Button>
-            </>
-          ) : undefined
-        }
-      />
+      {view.kind === 'tag' && (
+        <PageHeader
+          title={
+            tag ? (
+              <span className="flex items-center gap-2">
+                <span className="size-3 rounded-full" style={{ background: tag.color }} />
+                {tag.name}
+              </span>
+            ) : (
+              t('Tag')
+            )
+          }
+          actions={
+            tag ? (
+              <>
+                <Button variant="outline" onClick={() => openTagDialog({ tag })}>
+                  <Pencil /> {t('Edit tag')}
+                </Button>
+                <Button variant="outline" onClick={() => void deleteTag(tag)}>
+                  <Trash2 /> {t('Delete tag')}
+                </Button>
+              </>
+            ) : undefined
+          }
+        />
+      )}
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <div className="w-full @xl:w-auto @xl:min-w-48 @xl:max-w-80 @xl:flex-1">
@@ -212,14 +203,14 @@ export function ProjectsPage({ view }: { view: ListView }) {
         </div>
         {withFilter && (
           <Tabs className="min-w-0 max-w-full" value={filter} onValueChange={v => setFilter(v as Filter)}>
-            <TabsList className="max-w-full @max-xs:[&>button]:text-xs">
+            <TabsList className="max-w-full @max-sm:[&>button]:px-1.5 @max-sm:[&>button]:text-xs">
               <TabsTrigger value="all">{t('All')}</TabsTrigger>
               <TabsTrigger value="owned">{t('Owned by me')}</TabsTrigger>
               <TabsTrigger value="shared">{t('Shared')}</TabsTrigger>
             </TabsList>
           </Tabs>
         )}
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex items-center gap-2 @max-sm:gap-1">
           <SortMenu order={order} change={changeOrder} />
           <ToggleGroup
             type="single"
@@ -294,18 +285,18 @@ export function ProjectsPage({ view }: { view: ListView }) {
   )
 }
 
-function viewText(view: ListView, tag: Tag | undefined): { title: string; empty: { icon: ReactNode; title: string } } {
+function emptyView(view: ListView): { icon: ReactNode; title: string } {
   switch (view.kind) {
     case 'shared':
-      return { title: t('Shared with me'), empty: { icon: <UsersRound />, title: t('Nothing shared with you yet') } }
+      return { icon: <UsersRound />, title: t('Nothing shared with you yet') }
     case 'archived':
-      return { title: t('Archived'), empty: { icon: <Archive />, title: t('Nothing archived') } }
+      return { icon: <Archive />, title: t('Nothing archived') }
     case 'trash':
-      return { title: t('Trash'), empty: { icon: <Trash2 />, title: t('The trash is empty') } }
+      return { icon: <Trash2 />, title: t('The trash is empty') }
     case 'tag':
-      return { title: tag?.name ?? t('Tag'), empty: { icon: <TagIcon />, title: t('No projects with this tag') } }
+      return { icon: <TagIcon />, title: t('No projects with this tag') }
     default:
-      return { title: t('Workspace'), empty: { icon: <FolderKanban />, title: t('No projects yet') } }
+      return { icon: <FolderKanban />, title: t('No projects yet') }
   }
 }
 
@@ -363,6 +354,7 @@ function ProjectTable({
   order: ProjectOrder
   changeOrder: (next: ProjectOrder) => void
 }) {
+  const hasTags = projects.some(p => p.tagIds.length > 0)
   const heading = (field: ProjectOrder['field'], className: string) => {
     const active = order.field === field
     const Icon = !active ? ArrowUpDown : order.descending ? ArrowDown : ArrowUp
@@ -383,24 +375,20 @@ function ProjectTable({
     <Card className="@container gap-0 overflow-hidden py-0">
       <Table className="table-fixed">
         <TableHeader>
-          <TableRow className="bg-muted/40 hover:bg-muted/40">
+          <TableRow className="bg-sidebar text-xs hover:bg-sidebar [&_th]:text-muted-foreground">
             <TableHead className="w-10 pl-4">{checkAll}</TableHead>
             {heading('name', 'w-auto')}
             {heading('ownerName', cn(COLUMN.gap, 'w-44 @max-2xl:hidden'))}
             <TableHead className={cn(COLUMN.gap, 'w-44 @max-5xl:hidden')}>{t('Access')}</TableHead>
-            <TableHead className={cn(COLUMN.gap, 'w-56 @max-4xl:hidden')}>{t('Tags')}</TableHead>
+            {hasTags && <TableHead className={cn(COLUMN.gap, 'w-48 @max-4xl:hidden')}>{t('Tags')}</TableHead>}
             {heading('updatedAt', cn(COLUMN.gap, 'w-48 @max-xl:hidden'))}
             <TableHead className="w-12" />
           </TableRow>
         </TableHeader>
         <TableBody>
-          {projects.map((p, i) => (
+          {projects.map(p => (
               <ProjectContextMenu key={p.id} project={p}>
-                <motion.tr
-                  layout="position"
-                  initial={{ opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: Math.min(i, 6) * 0.02, duration: 0.16 }}
+                <tr
                   onClick={e => {
                     if (e.ctrlKey || e.metaKey || e.shiftKey) window.open(`#/project/${p.id}`, '_blank', 'noopener')
                     else navigate(`/project/${p.id}`)
@@ -414,8 +402,8 @@ function ProjectTable({
                   {/* Takes the free width, so a long name truncates instead of pushing the actions out of view. */}
                   <TableCell>
                     <div className="flex items-center gap-3">
-                      <FileText className="size-4 shrink-0 text-muted-foreground @max-sm:hidden" />
-                      <div className="min-w-0 flex-1">
+                      <FileText className="size-8 shrink-0 rounded-lg bg-accent p-1.5 text-accent-foreground @max-sm:hidden" />
+                      <div className="min-w-0 flex-1 space-y-0.5 py-1">
                         <a
                           href={`#/project/${p.id}`} data-project={p.id} title={p.name}
                           className="block truncate rounded-sm font-medium hover:text-primary focus-visible:ring-2 focus-visible:ring-ring"
@@ -427,7 +415,7 @@ function ProjectTable({
                             {p.role !== 'owner' && <span className="@2xl:hidden"> · {p.ownerName}</span>}
                             <span className="@xl:hidden"> · {timeAgo(p.updatedAt)}</span>
                           </span>
-                          <ProjectTags project={p} className="min-h-5 @4xl:hidden" />
+                          {p.tagIds.length > 0 && <ProjectTags project={p} className="min-h-5 @4xl:hidden" />}
                         </div>
                       </div>
                     </div>
@@ -448,16 +436,18 @@ function ProjectTable({
                       )}
                     </div>
                   </TableCell>
-                  <TableCell className={cn(COLUMN.gap, '@max-4xl:hidden')} onClick={e => e.stopPropagation()}>
-                    <ProjectTags project={p} />
-                  </TableCell>
+                  {hasTags && (
+                    <TableCell className={cn(COLUMN.gap, '@max-4xl:hidden')} onClick={e => e.stopPropagation()}>
+                      <ProjectTags project={p} />
+                    </TableCell>
+                  )}
                   <TableCell className={cn(COLUMN.gap, 'text-sm whitespace-normal text-muted-foreground @max-xl:hidden')} title={new Date(p.updatedAt).toLocaleString(intlLocale())}>
                     {timeAgo(p.updatedAt)}
                   </TableCell>
                   <TableCell onClick={e => e.stopPropagation()}>
                     <ProjectActions project={p} />
                   </TableCell>
-                </motion.tr>
+                </tr>
               </ProjectContextMenu>
           ))}
         </TableBody>
