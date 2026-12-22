@@ -76,7 +76,7 @@ export async function buildApp(
   // Serves build outputs (sendFile) and, in production, the built web app.
   const hasWeb = !!config.webDist && fs.existsSync(config.webDist)
   await app.register(fastifyStatic, {
-    root: hasWeb ? config.webDist! : config.outputsDir,
+    root: hasWeb ? config.webDist! : deps.outputsDir,
     serve: hasWeb,
     wildcard: false,
   })

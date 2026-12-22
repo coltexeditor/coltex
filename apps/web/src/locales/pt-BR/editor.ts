@@ -66,6 +66,8 @@ const messages: Record<string, string> = {
   'Fix with AI': 'Corrigir com IA',
   'Explain with AI': 'Explicar com IA',
   'Raw log': 'Log bruto',
+  'Build files': 'Arquivos de compilação',
+  'This file is too large to preview.': 'Este arquivo é grande demais para a pré-visualização.',
   'No errors or warnings.': 'Nenhum erro ou aviso.',
   'Learn more': 'Saiba mais',
 

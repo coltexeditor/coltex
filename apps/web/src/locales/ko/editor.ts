@@ -66,6 +66,8 @@ const messages: Record<string, string> = {
   'Fix with AI': 'AI로 수정',
   'Explain with AI': 'AI로 설명',
   'Raw log': '원본 로그',
+  'Build files': '빌드 파일',
+  'This file is too large to preview.': '파일이 너무 커서 미리 볼 수 없습니다.',
   'No errors or warnings.': '오류나 경고가 없습니다.',
   'Learn more': '자세히 알아보기',
 

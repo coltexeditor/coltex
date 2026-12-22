@@ -16,11 +16,15 @@ export async function copyText(text: string): Promise<boolean> {
   area.setAttribute('readonly', '')
   area.style.position = 'fixed'
   area.style.opacity = '0'
-  document.body.append(area)
+  // A modal's focus trap won't let a textarea outside it keep the selection.
+  const focused = document.activeElement
+  const parent = focused?.closest('[role="dialog"], [role="alertdialog"]') ?? document.body
+  parent.append(area)
   area.select()
   try {
     return document.execCommand('copy')
   } finally {
     area.remove()
+    if (focused instanceof HTMLElement) focused.focus({ preventScroll: true })
   }
 }

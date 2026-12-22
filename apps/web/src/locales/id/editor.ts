@@ -66,6 +66,8 @@ const messages: Record<string, string> = {
   'Fix with AI': 'Perbaiki dengan AI',
   'Explain with AI': 'Jelaskan dengan AI',
   'Raw log': 'Log mentah',
+  'Build files': 'Berkas kompilasi',
+  'This file is too large to preview.': 'Berkas terlalu besar untuk dipratinjau.',
   'No errors or warnings.': 'Tidak ada galat atau peringatan.',
   'Learn more': 'Pelajari lebih lanjut',
 

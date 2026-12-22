@@ -41,6 +41,8 @@ export function runLatexmk(
     '-interaction=nonstopmode',
     '-file-line-error',
     '-synctex=1',
+    // The final pass records which cached auxiliary files the document still uses.
+    '-recorder',
     '-jobname=output',
     // Here, whatever a project's latexmkrc says ($out_dir = 'build' from VS Code's LaTeX
     // Workshop): the command line is read after the rc files, and the worker looks here.

@@ -66,6 +66,8 @@ const messages: Record<string, string> = {
   'Fix with AI': 'YZ ile düzelt',
   'Explain with AI': 'YZ ile açıkla',
   'Raw log': 'Ham günlük',
+  'Build files': 'Derleme dosyaları',
+  'This file is too large to preview.': 'Bu dosya önizleme için çok büyük.',
   'No errors or warnings.': 'Hata veya uyarı yok.',
   'Learn more': 'Daha fazla bilgi',
 

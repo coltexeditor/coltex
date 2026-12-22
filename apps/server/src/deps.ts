@@ -33,6 +33,7 @@ export type Deps = {
   accounts: AccountService
   projects: ProjectService
   store: ProjectStore
+  outputsDir: string
   queue: Pick<CompileQueue, 'compile' | 'synctex' | 'stats' | 'texLookup' | 'renderPage'>
   collab: CollabHooks
   ai: AiService

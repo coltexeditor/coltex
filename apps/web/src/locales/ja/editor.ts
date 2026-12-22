@@ -66,6 +66,8 @@ const messages: Record<string, string> = {
   'Fix with AI': 'AI で修正',
   'Explain with AI': 'AI で説明',
   'Raw log': '生ログ',
+  'Build files': '出力ファイル',
+  'This file is too large to preview.': 'ファイルが大きすぎるためプレビューできません。',
   'No errors or warnings.': 'エラーや警告はありません。',
   'Learn more': '詳細',
 

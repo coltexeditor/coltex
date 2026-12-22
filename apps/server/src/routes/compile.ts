@@ -3,17 +3,14 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod'
 import { z } from 'zod'
 import { CodePosition, CompileRequest, CompileResult, OUTPUT, PdfPosition, ProjectId } from '@coltex/shared'
 import { requireUser } from '../auth/fastify.ts'
-import { config } from '../config.ts'
 import type { Deps } from '../deps.ts'
 import { engineFor } from '../projects/engine.ts'
 import { cleanPath } from '../storage/paths.ts'
 
 const BuildParams = z.object({ id: ProjectId, buildId: z.string().regex(/^[a-z0-9]+-[a-z0-9]+$/) })
 
-const OUTPUT_TYPES: Record<string, string> = {
+const BINARY_TYPES: Record<string, string> = {
   [OUTPUT.pdf]: 'application/pdf',
-  [OUTPUT.log]: 'text/plain; charset=utf-8',
-  [OUTPUT.blg]: 'text/plain; charset=utf-8',
   [OUTPUT.synctex]: 'application/gzip',
 }
 
@@ -138,20 +135,22 @@ export const compileRoutes: FastifyPluginAsyncZod<Deps> = async (app, deps) => {
     '/projects/:id/builds/:buildId/:name',
     {
       schema: {
-        params: z.object({
-          id: ProjectId,
-          buildId: z.string().regex(/^[a-z0-9]+-[a-z0-9]+$/),
-          name: z.enum(Object.values(OUTPUT) as [string, ...string[]]),
-        }),
+        params: BuildParams.extend({ name: z.enum(Object.values(OUTPUT)) }),
+      },
+      // sendFile guesses a type from the extension. Override it only for a
+      // file, not the JSON error when a build has already been pruned.
+      onSend: async (req, reply, payload) => {
+        if (reply.statusCode === 200 || reply.statusCode === 206) {
+          reply.type(BINARY_TYPES[req.params.name] ?? 'text/plain; charset=utf-8')
+          reply.header('cache-control', 'private, max-age=31536000, immutable')
+        }
+        return payload
       },
     },
     async (req, reply) => {
       const { id, buildId, name } = req.params
       await projects.requireAccess(id, requireUser(req).id, 'viewer')
-      return reply
-        .type(OUTPUT_TYPES[name] ?? 'application/octet-stream')
-        .header('cache-control', 'private, max-age=31536000, immutable')
-        .sendFile(path.join(id, buildId, name), config.outputsDir)
+      return reply.sendFile(path.join(id, buildId, name), deps.outputsDir)
     },
   )
 }

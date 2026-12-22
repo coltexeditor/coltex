@@ -5,6 +5,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { runLatexmk } from '../src/latexmk.ts'
+import { collectOutputs, outputTimes } from '../src/outputs.ts'
 
 // Needs TeX Live: runs in the compiler image, skipped elsewhere.
 const hasLatexmk = (() => {
@@ -54,6 +55,29 @@ test('outputs stay in the build directory whatever latexmkrc says', { skip: !has
   assert.equal(await fs.readFile(path.join(dir, 'build/output.pdf'), 'utf8'), 'stale')
   assert.match(execFileSync('pdftotext', [path.join(dir, 'output.pdf'), '-'], { encoding: 'utf8' }), /from the custom rule/)
   await fs.rm(dir, { recursive: true, force: true })
+})
+
+test('BibTeX outputs survive incremental builds but disappear when the bibliography is removed', { skip: !hasLatexmk }, async t => {
+  const dir = await project({
+    'main.tex': MAIN.replace('\\input{data.bar}', String.raw`\cite{work}\bibliographystyle{plain}\bibliography{refs}`),
+    'refs.bib': '@book{work, author={Ada Author}, title={A Book}, publisher={Press}, year={2026}}',
+  })
+  t.after(() => fs.rm(dir, { recursive: true, force: true }))
+  const build = async () => {
+    const before = await outputTimes(dir)
+    const run = await runLatexmk(dir, 'main.tex', 'pdflatex', 60_000)
+    assert.equal(run.exitCode, 0, run.output)
+    const dest = await fs.mkdtemp(path.join(dir, 'build-'))
+    return collectOutputs(dir, dest, before, true)
+  }
+  for (const files of [await build(), await build()]) {
+    for (const name of ['output.bbl', 'output.aux', 'output.blg']) assert.ok(files.includes(name), name)
+  }
+  await fs.writeFile(path.join(dir, 'main.tex'), MAIN.replace('\\input{data.bar}', 'No bibliography.'))
+  const files = await build()
+  assert.ok(files.includes('output.aux'))
+  assert.ok(!files.includes('output.bbl'))
+  assert.ok(!files.includes('output.blg'))
 })
 
 test('projects without a latexmkrc build as before', { skip: !hasLatexmk }, async () => {

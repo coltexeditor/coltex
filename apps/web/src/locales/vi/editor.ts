@@ -66,6 +66,8 @@ const messages: Record<string, string> = {
   'Fix with AI': 'Sửa bằng AI',
   'Explain with AI': 'Giải thích bằng AI',
   'Raw log': 'Nhật ký gốc',
+  'Build files': 'Tệp biên dịch',
+  'This file is too large to preview.': 'Tệp quá lớn để xem trước.',
   'No errors or warnings.': 'Không có lỗi hay cảnh báo.',
   'Learn more': 'Tìm hiểu thêm',
 

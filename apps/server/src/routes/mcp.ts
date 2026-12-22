@@ -8,7 +8,7 @@ import { McpService, type JsonRpcResponse } from '../mcp/service.ts'
  * person's projects), signed in with a personal token (made for MCP) as a Bearer token.
  */
 export const mcpRoutes: FastifyPluginAsyncZod<Deps> = async (app, deps) => {
-  const mcp = new McpService({ ...deps, outputsDir: config.outputsDir, version: config.version })
+  const mcp = new McpService({ ...deps, version: config.version })
 
   // No server-initiated stream and no sessions: every request is a POST answered with JSON.
   app.route({

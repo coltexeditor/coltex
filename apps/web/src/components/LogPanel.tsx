@@ -1,7 +1,9 @@
 import { useMemo, useState } from 'react'
 import { motion } from 'motion/react'
 import { CircleCheck, CircleX, ExternalLink, FileWarning, Info, Lightbulb, Sparkles, TriangleAlert } from 'lucide-react'
-import type { CompileResult, Diagnostic } from '@coltex/shared'
+import { OUTPUT, type CompileResult, type Diagnostic } from '@coltex/shared'
+import { api } from '../lib/api.ts'
+import { BuildFiles } from './build-files.tsx'
 import { t, tk, translateServerMessage } from '../lib/i18n.ts'
 import { Badge } from './ui/badge.tsx'
 import { Button } from './ui/button.tsx'
@@ -17,7 +19,7 @@ type Filter = 'all' | Diagnostic['level']
 
 type Props = {
   result: CompileResult
-  rawLogUrl?: string
+  projectId: string
   onJump: (file: string, line: number) => void
   /** Hand the build's errors to the AI assistant. Absent when AI is unavailable. */
   onAskAi?: () => void
@@ -25,7 +27,7 @@ type Props = {
   canFix?: boolean
 }
 
-export function LogPanel({ result, rawLogUrl, onJump, onAskAi, canFix = true }: Props) {
+export function LogPanel({ result, projectId, onJump, onAskAi, canFix = true }: Props) {
   const [filter, setFilter] = useState<Filter>('all')
   const order = { error: 0, warning: 1, typesetting: 2 }
   const items = useMemo(() => [...result.diagnostics].sort((a, b) => order[a.level] - order[b.level]), [result.diagnostics])
@@ -55,15 +57,16 @@ export function LogPanel({ result, rawLogUrl, onJump, onAskAi, canFix = true }: 
             )
           })}
         </ToggleGroup>
-        <div className="ml-auto flex items-center gap-1">
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-1">
           {onAskAi && (counts.error > 0 || !ok) && (
             <Button size="sm" onClick={() => onAskAi()}>
               <Sparkles /> {canFix ? t('Fix with AI') : t('Explain with AI')}
             </Button>
           )}
-          {rawLogUrl && (
+          <BuildFiles result={result} projectId={projectId} />
+          {result.outputFiles.includes(OUTPUT.log) && (
             <Button variant="ghost" size="sm" asChild>
-              <a href={rawLogUrl} target="_blank" rel="noreferrer">
+              <a href={api.buildUrl(projectId, result.buildId, OUTPUT.log)} target="_blank" rel="noreferrer">
                 {t('Raw log')} <ExternalLink />
               </a>
             </Button>

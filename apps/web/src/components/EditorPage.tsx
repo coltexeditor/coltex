@@ -547,11 +547,12 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
       editorPanel.current?.expand()
       previewPanel.current?.expand()
       // A pane squeezed while the window was narrow comes back at half the room.
-      requestAnimationFrame(() => {
+      const frame = requestAnimationFrame(() => {
         const e = editorPanel.current?.getSize().inPixels ?? 0
         const p = previewPanel.current?.getSize().inPixels ?? 0
         if (e < 280 || p < 280) previewPanel.current?.resize((e + p) / 2)
       })
+      return () => cancelAnimationFrame(frame)
     } else if (layout === 'editor') {
       editorPanel.current?.expand()
       previewPanel.current?.collapse()
@@ -677,8 +678,6 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
   }
 
   const pdfUrl = pdfBuild ? api.buildUrl(projectId, pdfBuild.buildId, OUTPUT.pdf) : undefined
-  const logUrl =
-    result && result.outputFiles.includes(OUTPUT.log) ? api.buildUrl(projectId, result.buildId, OUTPUT.log) : undefined
   const errorCount = result?.diagnostics.filter(d => d.level === 'error').length ?? 0
   /** The last build's log entries in the open file, for its editor's gutter (as in Overleaf). */
   const annotations = useMemo<Annotation[]>(() => {
@@ -1095,6 +1094,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
           size="sm"
           disabled={!result}
           onClick={() => setShowLogs(v => !v)}
+          aria-label={compact ? t('Logs') : undefined}
           aria-pressed={showLogs && !!result}
           className={showLogs && result ? 'bg-accent text-accent-foreground hover:bg-accent' : ''}
         >
@@ -1141,7 +1141,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
             >
               <LogPanel
                 result={result}
-                rawLogUrl={logUrl}
+                projectId={projectId}
                 onJump={(file, line) => void open(file, line)}
                 onAskAi={aiAvailable ? askAiAbout : undefined}
                 canFix={canEdit}
@@ -1444,16 +1444,13 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
                 {editorPane}
               </div>
             </ResizablePanel>
-            {!pdfDetached && (
-              <>
-                <ResizableHandle withHandle disabled={narrow} className={narrow ? 'hidden' : undefined} />
-                <ResizablePanel id="preview" panelRef={previewPanel} minSize={280} collapsible collapsedSize={0} onResize={size => paneResized('pdf', size.inPixels)}>
-                  <div className="h-full" inert={layout === 'editor'}>
-                    {previewPane}
-                  </div>
-                </ResizablePanel>
-              </>
-            )}
+            {/* Keep the panel registered while detached: expand() needs its constraints as soon as the window closes. */}
+            <ResizableHandle withHandle disabled={narrow || pdfDetached} className={narrow || pdfDetached ? 'hidden' : undefined} />
+            <ResizablePanel id="preview" panelRef={previewPanel} minSize={280} collapsible collapsedSize={0} onResize={size => paneResized('pdf', size.inPixels)}>
+              <div className="h-full" inert={layout === 'editor'}>
+                {previewPane}
+              </div>
+            </ResizablePanel>
           </ResizablePanelGroup>
           {sidePane && compact && <div className={cn('absolute inset-0 z-20 flex flex-col bg-card', sidePane.props.className)}>{sidePane.node}</div>}
         </div>

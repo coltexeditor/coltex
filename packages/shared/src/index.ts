@@ -875,12 +875,26 @@ export const CompileResult = z.object({
 })
 export type CompileResult = z.infer<typeof CompileResult>
 
+/** Text files offered in the log panel, in display order. */
+export const TEXT_OUTPUT = {
+  bbl: 'output.bbl',
+  aux: 'output.aux',
+  log: 'output.log',
+  blg: 'output.blg',
+  toc: 'output.toc',
+  lof: 'output.lof',
+  lot: 'output.lot',
+  out: 'output.out',
+  idx: 'output.idx',
+  ind: 'output.ind',
+  ilg: 'output.ilg',
+} as const
+
 /** Fixed names of build artifacts, independent of the root file name. */
 export const OUTPUT = {
   pdf: 'output.pdf',
-  log: 'output.log',
   synctex: 'output.synctex.gz',
-  blg: 'output.blg',
+  ...TEXT_OUTPUT,
 } as const
 
 // ---------------------------------------------------------------------------

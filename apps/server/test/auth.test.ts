@@ -107,6 +107,33 @@ describe('accounts and project permissions', () => {
     assert.equal(file.statusCode, 404)
   })
 
+  test('build files are private to the project and limited to known outputs', async () => {
+    const dir = path.join(t.outputsDir, projectId, 'abc-123')
+    await fs.mkdir(dir, { recursive: true })
+    const url = `/api/projects/${projectId}/builds/abc-123`
+    const get = (name: string, cookie: string) => t.app.inject({ url: `${url}/${name}`, headers: { cookie } })
+    for (const name of ['output.bbl', 'output.aux', 'output.blg', 'output.ind']) {
+      await fs.writeFile(path.join(dir, name), `Éclair <b>${name}</b>\n`)
+      assert.equal((await get(name, aliceCookie)).statusCode, 404)
+      const res = await get(name, adminCookie)
+      assert.equal(res.statusCode, 200)
+      assert.match(res.headers['content-type']!, /^text\/plain; charset=utf-8/i)
+      assert.equal(res.body, `Éclair <b>${name}</b>\n`)
+    }
+    for (const [name, type] of [['output.pdf', 'application/pdf'], ['output.synctex.gz', 'application/gzip']] as const) {
+      await fs.writeFile(path.join(dir, name), 'artifact')
+      const res = await t.app.inject({ url: `${url}/${name}`, headers: { cookie: adminCookie, range: 'bytes=0-2' } })
+      assert.equal(res.statusCode, 206)
+      assert.equal(res.headers['content-type'], type)
+      assert.match(String(res.headers['cache-control']), /private/)
+      assert.equal(res.body, 'art')
+    }
+    assert.equal((await t.app.inject({ url: `${url}/output.bbl` })).statusCode, 401)
+    assert.equal((await get('output.toc', adminCookie)).statusCode, 404)
+    assert.equal((await get('output.fls', adminCookie)).statusCode, 400)
+    assert.equal((await get('main.bbl', adminCookie)).statusCode, 400)
+  })
+
   test('viewers can read and compile but not write; editors can write', async () => {
     const added = await t.app.inject({
       method: 'POST',
@@ -127,6 +154,7 @@ describe('accounts and project permissions', () => {
 
     assert.equal((await t.app.inject({ url: `/api/projects/${projectId}/files/main.tex`, headers: { cookie: aliceCookie } })).statusCode, 200)
     assert.equal((await write()).statusCode, 403)
+    assert.equal((await t.app.inject({ url: `/api/projects/${projectId}/builds/abc-123/output.bbl`, headers: { cookie: aliceCookie } })).statusCode, 200)
     const compile = await t.app.inject({
       method: 'POST',
       url: `/api/projects/${projectId}/compile`,

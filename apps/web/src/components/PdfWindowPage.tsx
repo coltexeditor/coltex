@@ -77,7 +77,6 @@ export function PdfWindowPage({ projectId }: { projectId: string }) {
 
   const result: CompileResult | undefined = state?.result
   const pdfUrl = state?.pdfBuild ? api.buildUrl(projectId, state.pdfBuild.buildId, OUTPUT.pdf) : undefined
-  const logUrl = result?.outputFiles.includes(OUTPUT.log) ? api.buildUrl(projectId, result.buildId, OUTPUT.log) : undefined
   const errorCount = result?.diagnostics.filter(d => d.level === 'error').length ?? 0
   const compiling = !!state?.compiling
 
@@ -158,7 +157,7 @@ export function PdfWindowPage({ projectId }: { projectId: string }) {
               transition={{ duration: 0.15 }}
               className="absolute inset-0 bg-background"
             >
-              <LogPanel result={result} rawLogUrl={logUrl} onJump={(file, line) => send({ type: 'open', file, line })} />
+              <LogPanel result={result} projectId={projectId} onJump={(file, line) => send({ type: 'open', file, line })} />
             </motion.div>
           )}
         </AnimatePresence>

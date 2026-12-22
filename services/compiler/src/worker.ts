@@ -27,6 +27,7 @@ import { parseBibLog, parseLatexLog } from '@coltex/log-parser'
 import { config } from './config.ts'
 import { syncProject } from './sync.ts'
 import { runLatexmk } from './latexmk.ts'
+import { collectOutputs, outputTimes } from './outputs.ts'
 import { synctex } from './synctex.ts'
 import { renderPage } from './page.ts'
 import { texLookup } from './texlive.ts'
@@ -57,10 +58,6 @@ async function readIfExists(file: string): Promise<string | undefined> {
   } catch {
     return undefined
   }
-}
-
-async function mtime(file: string): Promise<number | undefined> {
-  return fs.stat(file).then(st => st.mtimeMs, () => undefined)
 }
 
 /** The options of the last build in a compile directory (see build()). */
@@ -123,7 +120,7 @@ async function build(job: CompileJob, workDir: string, outDir: string, started: 
   const options = JSON.stringify({ engine: job.engine, draft: job.draft, stopOnFirstError: job.stopOnFirstError })
   const optionsFile = path.join(workDir, OPTIONS_FILE)
   const force = (await readIfExists(optionsFile)) !== options
-  const pdfBefore = await mtime(path.join(workDir, OUTPUT.pdf))
+  const before = await outputTimes(workDir)
   const run = await runLatexmk(workDir, job.rootFile, job.engine, config.timeoutMs, {
     draft: job.draft,
     stopOnFirstError: job.stopOnFirstError,
@@ -135,24 +132,14 @@ async function build(job: CompileJob, workDir: string, outDir: string, started: 
 
   await fs.mkdir(outDir, { recursive: true })
   if (job.overlay) await fs.writeFile(path.join(outDir, TRIAL_MARKER), '')
-  const outputFiles: string[] = []
-  // A run that stopped before writing a PDF (e.g. at the first error) leaves the
-  // previous one behind; it only counts if this run wrote it or nothing needed rebuilding.
-  const pdfFresh = run.exitCode === 0 || (await mtime(path.join(workDir, OUTPUT.pdf))) !== pdfBefore
-  for (const name of Object.values(OUTPUT)) {
-    if (name === OUTPUT.pdf && !pdfFresh) continue
-    try {
-      await fs.copyFile(path.join(workDir, name), path.join(outDir, name))
-      outputFiles.push(name)
-    } catch {}
-  }
+  const outputFiles = await collectOutputs(workDir, outDir, before, run.exitCode === 0 && !run.timedOut)
   await pruneBuilds(path.dirname(outDir), config.keepBuilds)
   await shareOutputs(path.dirname(outDir), user)
 
   const diagnostics: Diagnostic[] = []
-  const log = await readIfExists(path.join(workDir, OUTPUT.log))
+  const log = await readIfExists(path.join(outDir, OUTPUT.log))
   if (log) diagnostics.push(...parseLatexLog(log, workDir))
-  const blg = await readIfExists(path.join(workDir, OUTPUT.blg))
+  const blg = await readIfExists(path.join(outDir, OUTPUT.blg))
   if (blg) diagnostics.push(...parseBibLog(blg, workDir))
 
   const hasPdf = outputFiles.includes(OUTPUT.pdf)
