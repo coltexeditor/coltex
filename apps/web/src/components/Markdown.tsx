@@ -1,4 +1,4 @@
-import { memo, useMemo, type ComponentProps } from 'react'
+import { memo, useMemo, type ComponentProps, type ReactNode } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
@@ -26,7 +26,9 @@ export function normalizeMathDelimiters(text: string): string {
     .join('')
 }
 
-function components(katex: KatexModule | undefined): Components {
+export type InlineReference = (code: string) => ReactNode
+
+function components(katex: KatexModule | undefined, reference?: InlineReference): Components {
   const math = (tex: string, display: boolean) =>
     katex ? (
       <span className={display ? 'my-2 block overflow-x-auto py-1' : undefined} dangerouslySetInnerHTML={{ __html: renderMath(katex, tex, display) }} />
@@ -46,7 +48,7 @@ function components(katex: KatexModule | undefined): Components {
         </code>
       ) : (
         <code className="rounded bg-muted px-1 font-mono text-[0.85em]" {...rest}>
-          {children}
+          {reference?.(text) ?? children}
         </code>
       )
     },
@@ -89,10 +91,10 @@ function components(katex: KatexModule | undefined): Components {
  * Assistant replies: Markdown (GitHub flavour) with LaTeX maths typeset by
  * KaTeX. Raw HTML in the text is never rendered.
  */
-export const Markdown = memo(function Markdown({ text, className }: { text: string; className?: string }) {
+export const Markdown = memo(function Markdown({ text, className, reference }: { text: string; className?: string; reference?: InlineReference }) {
   const katex = useKatex(HAS_MATH.test(text))
   const source = useMemo(() => normalizeMathDelimiters(text), [text])
-  const parts = useMemo(() => components(katex), [katex])
+  const parts = useMemo(() => components(katex, reference), [katex, reference])
   return (
     <div className={cn('space-y-2 break-words leading-relaxed [&_li>p]:my-0', className)}>
       <ReactMarkdown remarkPlugins={[remarkGfm, [remarkMath, { singleDollarTextMath: true }]]} components={parts}>

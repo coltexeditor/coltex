@@ -1,5 +1,7 @@
 // Portuguese (Brazil) messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'Previous item': 'Item anterior',
+  'Next item': 'Próximo item',
   // Review panel
   Review: 'Revisão',
   'This file': 'Este arquivo',

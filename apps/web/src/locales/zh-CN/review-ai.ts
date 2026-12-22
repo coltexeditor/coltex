@@ -1,5 +1,7 @@
 // Chinese (Simplified) messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'Previous item': '上一处',
+  'Next item': '下一处',
   // Review panel
   Review: '审阅',
   'This file': '此文件',

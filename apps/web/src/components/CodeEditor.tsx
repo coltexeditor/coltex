@@ -56,6 +56,7 @@ import { withoutOwnSessions, type CollabDoc } from '../lib/collab.ts'
 import { editorThemeVariables } from '../lib/editor-themes.ts'
 import { LINE_HEIGHTS, getEditorSettings, useEditorSettings, type EditorSettings } from '../lib/editor-settings.ts'
 import { t } from '../lib/i18n.ts'
+import { draftPreview, showDraft, type DraftPreview } from '../lib/ai-preview.ts'
 import { reviewEffects, reviewExtension, type ReviewConfig } from '../lib/review-extension.ts'
 import { SHORTCUT_COMMANDS, bindingsFor, type CustomShortcuts, type ShortcutCommand } from '../lib/shortcuts.ts'
 import { setSpellCheckLanguage, spelling as spellingExtension, type HunspellManager } from '../spelling/index.ts'
@@ -106,6 +107,7 @@ type Props = {
   onSelectionChange?: (selection: EditorSelection | undefined) => void
   /** Comments and tracked changes. */
   review?: EditorReview
+  proposal?: DraftPreview
   /** Spell checking (LaTeX files the user can type in only). */
   spelling?: EditorSpelling
   /** Overleaf's visual (rich text) mode, for LaTeX files; switching doesn't rebuild the editor. */
@@ -357,7 +359,7 @@ const diagnosticsTheme = EditorView.theme({
 })
 
 export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEditor(
-  { docKey, path, collab, readOnly = false, metadata, onChange, onSave, onFind, onSelectionChange, review, spelling, visual = false, visualFiles, annotations },
+  { docKey, path, collab, readOnly = false, metadata, onChange, onSave, onFind, onSelectionChange, review, proposal, spelling, visual = false, visualFiles, annotations },
   ref,
 ) {
   const host = useRef<HTMLDivElement>(null)
@@ -412,6 +414,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
           colorOf: id => r().colorOf(id),
           isHidden: id => r().isHidden(id),
           onAddComment: (from, to) => r().onAddComment(from, to),
+          get onAskAi() { return r().onAskAi },
           onFocus: focus => r().onFocus(focus),
           onResolved: review => r().onResolved(review),
         })
@@ -477,6 +480,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
         yCollab(ytext, withoutOwnSessions(provider.awareness!), { undoManager }),
         // After yCollab, whose sync config (facet) it reads.
         reviewExt,
+        draftPreview,
         spellingExt,
         EditorView.updateListener.of(u => {
           if (u.docChanged || u.selectionSet || u.focusChanged) for (const l of listeners.current) l()
@@ -505,6 +509,10 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
     // `path` only matters through the language, which is part of `docKey`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [docKey, collab, readOnly])
+
+  useEffect(() => {
+    view.current?.dispatch({ effects: showDraft.of(visual ? null : proposal ?? null) })
+  }, [docKey, collab, readOnly, proposal, visual])
 
   useEffect(() => {
     if (metadata) view.current?.dispatch(setMetadata(metadata))

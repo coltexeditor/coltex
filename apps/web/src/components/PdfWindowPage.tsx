@@ -79,6 +79,7 @@ export function PdfWindowPage({ projectId }: { projectId: string }) {
   const pdfUrl = state?.pdfBuild ? api.buildUrl(projectId, state.pdfBuild.buildId, OUTPUT.pdf) : undefined
   const errorCount = result?.diagnostics.filter(d => d.level === 'error').length ?? 0
   const compiling = !!state?.compiling
+  const recipient = connected && state?.ai
 
   if (!active) {
     return (
@@ -148,10 +149,18 @@ export function PdfWindowPage({ projectId }: { projectId: string }) {
       </div>
       {state?.error && <p className="border-b bg-destructive/10 px-3 py-1.5 text-sm text-destructive">{state.error}</p>}
       <div className="relative min-h-0 flex-1">
-        <PdfViewer ref={pdf} url={pdfUrl} compiling={compiling} onSyncToCode={pos => send({ type: 'sync-to-code', pos })} />
+        <PdfViewer ref={pdf} url={pdfUrl} compiling={compiling} onSyncToCode={pos => send({ type: 'sync-to-code', pos })}
+          onAskAi={recipient ? selection => {
+            send({ type: 'ask-selection', recipient, selection })
+            window.opener?.focus()
+          } : undefined} />
       </div>
       {result && <LogPanel panel={buildPanel} onChange={setBuildPanel} result={result} projectId={projectId}
-        onJump={(file, line) => send({ type: 'open', file, line })} />}
+        onJump={(file, line) => send({ type: 'open', file, line })} canFix={state?.canFix}
+        onAskAi={recipient ? d => {
+          send({ type: 'ask-log', recipient, buildId: result.buildId, index: d && result.diagnostics.indexOf(d) })
+          window.opener?.focus()
+        } : undefined} />}
     </section>
   )
 }

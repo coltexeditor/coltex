@@ -1,5 +1,7 @@
 // Japanese messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'Previous item': '前の項目',
+  'Next item': '次の項目',
   // Review panel
   Review: 'レビュー',
   'This file': 'このファイル',

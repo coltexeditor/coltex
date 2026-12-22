@@ -21,7 +21,7 @@ type Props = {
   projectId: string
   onJump: (file: string, line: number) => void
   /** Hand the build's errors to the AI assistant. Absent when AI is unavailable. */
-  onAskAi?: () => void
+  onAskAi?: (diagnostic?: Diagnostic) => void
   /** Editors get "Fix with AI"; others can only have errors explained. */
   canFix?: boolean
 }
@@ -138,6 +138,10 @@ function Diagnostics({ result, onJump, onAskAi, canFix = true }: Props) {
                     </button>
                   )}
                 </div>
+                {onAskAi && d.level === 'error' && counts.error > 1 && (
+                  <Button size="icon-sm" variant="ghost" aria-label={canFix ? t('Fix with AI') : t('Explain with AI')}
+                    title={canFix ? t('Fix with AI') : t('Explain with AI')} onClick={() => onAskAi(d)}><Sparkles /></Button>
+                )}
               </div>
               {d.content && (
                 <pre className="mt-2 overflow-x-auto whitespace-pre-wrap rounded-md bg-muted/70 p-2 font-mono text-sm text-muted-foreground">

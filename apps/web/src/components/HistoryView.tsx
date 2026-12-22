@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { ArrowLeft, Download, FileText, GitCommitHorizontal, Loader2, RotateCcw, Tag, Undo2, X } from 'lucide-react'
 import type { HistoryFile, HistoryFileChange, HistoryVersion } from '@coltex/shared'
 import { api } from '../lib/api.ts'
@@ -8,7 +8,7 @@ import { intlLocale, plural, t, tk, translateServerMessage } from '../lib/i18n.t
 import { useMediaQuery } from '../lib/use-media-query.ts'
 import { cn } from '../lib/utils.ts'
 import { confirmDialog } from './confirm.tsx'
-import { HunkList } from './DiffView.tsx'
+import { HunkList, ReviewNavigator } from './DiffView.tsx'
 import { Badge } from './ui/badge.tsx'
 import { Button } from './ui/button.tsx'
 import { Checkbox } from './ui/checkbox.tsx'
@@ -537,11 +537,14 @@ function FileDiff({ projectId, range, change }: { projectId: string; range: [str
   const [from, to] = range
   const [files, setFiles] = useState<{ before?: HistoryFile; after?: HistoryFile }>()
   const [whole, setWhole] = useState(false)
+  const [index, setIndex] = useState(-1)
+  const list = useRef<HTMLDivElement>(null)
   const basePath = change.from ?? change.path
 
   useEffect(() => {
     let stale = false
     setFiles(undefined)
+    setIndex(-1)
     const missing = (path: string): HistoryFile => ({ path, exists: false, binary: false, size: 0 })
     Promise.all([
       from && change.status !== 'added' ? api.historyFile(projectId, from, basePath) : Promise.resolve(missing(basePath)),
@@ -586,10 +589,14 @@ function FileDiff({ projectId, range, change }: { projectId: string; range: [str
     return <p className="p-4 text-sm text-muted-foreground">{change.status === 'renamed' ? t('Renamed without content changes.') : t('No text changes.')}</p>
   }
   return (
-    <div>
-      <div className="flex justify-end border-b border-border px-3 py-1 text-[13px]">
+    <div ref={list}>
+      <div className="sticky top-0 z-10 flex flex-wrap items-center justify-end gap-3 border-b bg-card px-3 py-1 text-xs">
+        <ReviewNavigator index={index} count={hunks.length} onMove={i => {
+          setIndex(i)
+          list.current?.querySelectorAll('[data-hunk]')[i]?.scrollIntoView({ block: 'center' })
+        }} />
         <label className="flex cursor-pointer items-center gap-1.5 text-muted-foreground">
-          <Checkbox checked={whole} onCheckedChange={v => setWhole(v === true)} /> {t('Show whole file')}
+          <Checkbox checked={whole} onCheckedChange={v => { setIndex(-1); setWhole(v === true) }} /> {t('Show whole file')}
         </label>
       </div>
       <HunkList hunks={hunks} />

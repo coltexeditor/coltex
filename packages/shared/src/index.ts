@@ -1477,6 +1477,13 @@ export const AiSelection = z.object({
 })
 export type AiSelection = z.infer<typeof AiSelection>
 
+export const AiPdfSelection = z.object({
+  fromPage: z.number().int().positive(),
+  toPage: z.number().int().positive(),
+  text: z.string().trim().min(1).max(50_000),
+}).refine(s => s.toPage >= s.fromPage)
+export type AiPdfSelection = z.infer<typeof AiPdfSelection>
+
 export const AiMessageBody = z.object({
   /** May be empty when a skill is invoked on its own. */
   text: z.string().max(20_000),
@@ -1487,6 +1494,7 @@ export const AiMessageBody = z.object({
   /** The open file and cursor line. */
   openFile: z.object({ path: z.string(), line: z.number().int().min(1).optional() }).optional(),
   selection: AiSelection.optional(),
+  pdfSelection: AiPdfSelection.optional(),
   /** The model and thinking level picked in the panel; the saved preference otherwise. */
   preference: AiPreference.optional(),
   /** The interface language (a BCP 47 tag such as zh-CN), which the agent answers in. */

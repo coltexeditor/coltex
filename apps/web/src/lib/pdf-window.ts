@@ -1,4 +1,4 @@
-import type { CompileResult, PdfPosition } from '@coltex/shared'
+import type { AiPdfSelection, CompileResult, PdfPosition } from '@coltex/shared'
 
 /**
  * The PDF in a window of its own (Overleaf's "Open PDF in separate tab"),
@@ -8,7 +8,7 @@ import type { CompileResult, PdfPosition } from '@coltex/shared'
 
 /** Editor → PDF window. */
 export type EditorMessage =
-  | { type: 'state'; name: string; result?: CompileResult; pdfBuild?: CompileResult; compiling: boolean; error?: string }
+  | { type: 'state'; name: string; result?: CompileResult; pdfBuild?: CompileResult; compiling: boolean; error?: string; ai?: string; canFix: boolean }
   | { type: 'positions'; positions: PdfPosition[] }
   | { type: 'pong' }
   /** The editor window is going away. */
@@ -22,6 +22,8 @@ export type PdfWindowMessage =
   | { type: 'ping' }
   | { type: 'bye' }
   | { type: 'compile' }
+  | { type: 'ask-selection'; recipient: string; selection: AiPdfSelection }
+  | { type: 'ask-log'; recipient: string; buildId: string; index?: number }
   | { type: 'sync-to-pdf' }
   | { type: 'sync-to-code'; pos: { page: number; h: number; v: number } }
   | { type: 'open'; file: string; line: number }

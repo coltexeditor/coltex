@@ -3,8 +3,8 @@ import * as pdfjs from 'pdfjs-dist'
 import { EventBus, LinkTarget, PDFFindController, PDFLinkService, PDFViewer } from 'pdfjs-dist/web/pdf_viewer.mjs'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import 'pdfjs-dist/web/pdf_viewer.css'
-import { FileText, FileWarning } from 'lucide-react'
-import type { PdfPosition } from '@coltex/shared'
+import { FileText, FileWarning, Sparkles } from 'lucide-react'
+import type { AiPdfSelection, PdfPosition } from '@coltex/shared'
 import { t } from '../lib/i18n.ts'
 import { PdfControls } from './pdf-controls.tsx'
 
@@ -33,18 +33,41 @@ export type PdfViewerHandle = {
 
 type Props = {
   url?: string
+  onAskAi?: (selection: AiPdfSelection) => void
   /** A compile is running: show progress over the current PDF. */
   compiling?: boolean
   /** Double-click on the PDF: page (1-based) and point in big points from the page's top-left. */
   onSyncToCode?: (pos: { page: number; h: number; v: number }) => void
 }
 
-export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({ url, compiling, onSyncToCode }, ref) {
+export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({ url, compiling, onSyncToCode, onAskAi }, ref) {
   const container = useRef<HTMLDivElement>(null)
   const viewer = useRef<PDFViewer>(null)
   const links = useRef<PDFLinkService>(null)
   const [failed, setFailed] = useState<string | null>(null)
   const [documentId, setDocumentId] = useState(0)
+  const [quote, setQuote] = useState<AiPdfSelection>()
+  const enabled = !!onAskAi
+  useEffect(() => {
+    setQuote(undefined)
+    if (!enabled) return
+    const page = (node: Node) => {
+      const element = node instanceof Element ? node : node.parentElement
+      return Number(element?.closest<HTMLElement>('.page[data-page-number]')?.dataset.pageNumber)
+    }
+    const read = () => {
+      const selection = window.getSelection()
+      if (!selection?.rangeCount || selection.isCollapsed) return setQuote(undefined)
+      const range = selection.getRangeAt(0)
+      if (!container.current?.contains(range.commonAncestorContainer)) return setQuote(undefined)
+      const fromPage = page(range.startContainer)
+      const toPage = page(range.endContainer)
+      const text = selection.toString().trim().slice(0, 50_000)
+      setQuote(fromPage && toPage && text ? { fromPage, toPage, text } : undefined)
+    }
+    document.addEventListener('selectionchange', read)
+    return () => document.removeEventListener('selectionchange', read)
+  }, [enabled, documentId, url])
   const scale = useRef('page-width')
   const loadingTask = useRef<pdfjs.PDFDocumentLoadingTask>(null)
   const onSync = useRef(onSyncToCode)
@@ -185,6 +208,14 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({
         <div ref={container} className="absolute inset-0 overflow-auto bg-muted">
           <div className="pdfViewer" />
         </div>
+        {quote && onAskAi && (
+          <button type="button" onMouseDown={e => e.preventDefault()} onClick={() => {
+            onAskAi(quote)
+            window.getSelection()?.removeAllRanges()
+          }} className="absolute bottom-4 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full border bg-popover px-3 py-1.5 text-xs text-popover-foreground shadow-md hover:bg-accent">
+            <Sparkles className="size-4" /> {t('AI agent')}
+          </button>
+        )}
         {(!url || failed) && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-muted p-6 text-center text-sm text-muted-foreground">
             {failed ? <FileWarning className="size-8 text-amber-600 dark:text-amber-400" /> : <FileText className="size-8 text-primary/60" />}

@@ -1,60 +1,92 @@
-import { useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, Loader2 } from 'lucide-react'
 import type { AiChanges } from '@coltex/shared'
 import { applyHunks, computeHunks } from '../lib/hunks.ts'
-import { HunkList } from './DiffView.tsx'
+import type { DraftPreview } from '../lib/ai-preview.ts'
+import { HunkList, ReviewNavigator } from './DiffView.tsx'
 import { plural, t } from '../lib/i18n.ts'
+import { Button } from './ui/button.tsx'
+import { Checkbox } from './ui/checkbox.tsx'
 import { Tabs, TabsList, TabsTrigger } from './ui/tabs.tsx'
 
 export type ReviewScope = 'all' | 'turn'
+type File = AiChanges['files'][number]
+type Decision = { base: string; proposed: string; rejected: Set<number> }
+const empty = new Set<number>()
+
+/** The panel and the source preview share decisions. Switching panels or opening a
+ * file on a phone must not silently put a rejected change back into the draft. */
+export function useDraftReview(changes: AiChanges | undefined, active: boolean, path: string | undefined, busy: boolean) {
+  const [scope, setScope] = useState<ReviewScope>('all')
+  const [decisions, setDecisions] = useState(new Map<string, Decision>())
+  const turn = scope === 'turn' ? changes?.turn?.base : undefined
+  const files = useMemo(() => {
+    if (!active || !changes) return []
+    return changes.files.filter(f => !turn || Object.hasOwn(turn, f.path)).map(f => {
+      const base = turn ? turn[f.path] ?? '' : f.base
+      return { ...f, created: turn ? turn[f.path] === null : f.kind === 'created', ...computeHunks(base, f.proposed, 0) }
+    })
+  }, [active, changes?.files, turn])
+  const rejected = useCallback((file: File) => {
+    const d = decisions.get(file.path)
+    return d && d.base === file.base && d.proposed === file.proposed ? d.rejected : empty
+  }, [decisions])
+  useEffect(() => {
+    setDecisions(prev => {
+      if (!prev.size) return prev
+      const next = new Map(prev)
+      for (const [path, d] of prev) {
+        const file = changes?.files.find(f => f.path === path)
+        if (file?.base !== d.base || file.proposed !== d.proposed) next.delete(path)
+      }
+      return next.size === prev.size ? prev : next
+    })
+  }, [changes?.files])
+  const toggle = useCallback((file: File, id: number) => {
+    const next = new Set(rejected(file))
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    setDecisions(prev => new Map(prev).set(file.path, { base: file.base, proposed: file.proposed, rejected: next }))
+  }, [rejected])
+  const preview = useMemo<DraftPreview | undefined>(() => {
+    const file = files.find(f => f.path === path)
+    if (!file || turn || file.created) return
+    return { base: file.base, hunks: file.hunks, rejected: rejected(file), toggle: id => toggle(file, id), busy }
+  }, [files, path, turn, rejected, toggle, busy])
+  return { files, rejected, toggle, preview, setScope, turn }
+}
+export type DraftReview = ReturnType<typeof useDraftReview>
 
 type Props = {
   changes: AiChanges
-  /** The whole draft, or only what the latest turn changed (when the server knows). */
-  scope: ReviewScope
-  onScopeChange: (scope: ReviewScope) => void
+  draft: DraftReview
   busy: boolean
   error?: string
   onBack: () => void
   onDiscard: () => void
+  onOpenFile: (path: string, line: number) => void
   onApply: (files: { path: string; content: string }[]) => Promise<void>
 }
 
-/** Review the assistant's draft hunk by hunk and apply what the author accepts. */
-export function AiReview({ changes, scope: wanted, onScopeChange, busy, error, onBack, onDiscard, onApply }: Props) {
-  const files = useMemo(
-    () => changes.files.map(f => ({ ...f, ...computeHunks(f.base, f.proposed) })),
-    [changes.files],
-  )
-  const turnBase = changes.turn?.base
-  const scope = turnBase ? wanted : 'all'
-  // "This turn": each file the latest turn touched, from its text before the turn. Read only:
-  // choosing what to apply happens on the whole draft.
-  const turnFiles = useMemo(
-    () =>
-      turnBase
-        ? changes.files.filter(f => f.path in turnBase).map(f => ({ ...f, created: turnBase[f.path] === null, ...computeHunks(turnBase[f.path] ?? '', f.proposed) }))
-        : [],
-    [changes.files, turnBase],
-  )
-  // Rejected hunks per file (everything starts accepted).
-  const [rejected, setRejected] = useState<Record<string, Set<number>>>({})
-  const isAccepted = (path: string, id: number) => !rejected[path]?.has(id)
-  const toggle = (path: string, id: number) =>
-    setRejected(prev => {
-      const set = new Set(prev[path])
-      if (set.has(id)) set.delete(id)
-      else set.add(id)
-      return { ...prev, [path]: set }
-    })
-
-  const total = files.reduce((n, f) => n + f.hunks.length, 0)
-  const acceptedCount = files.reduce((n, f) => n + f.hunks.filter(h => isAccepted(f.path, h.id)).length, 0)
+export function AiReview({ changes, draft, busy, error, onBack, onDiscard, onOpenFile, onApply }: Props) {
+  const { files, rejected, toggle, turn } = draft
+  const list = useRef<HTMLDivElement>(null)
+  const [index, setIndex] = useState(-1)
+  const entries = files.flatMap(file => file.hunks.map(hunk => ({ file, hunk })))
+  const total = entries.length
+  const acceptedCount = entries.filter(({ file, hunk }) => !rejected(file).has(hunk.id)).length
   const trial = changes.trial
-
+  const jump = (i: number) => {
+    const entry = entries[i]
+    if (!entry) return
+    setIndex(i)
+    list.current?.querySelectorAll('[data-hunk]')[i]?.scrollIntoView({ block: 'nearest' })
+    if (!turn && !entry.file.created) onOpenFile(entry.file.path, entry.hunk.oldStart)
+  }
   const apply = () => {
+    if (turn || busy) return
     const out = files.flatMap(f => {
-      const accepted = new Set(f.hunks.filter(h => isAccepted(f.path, h.id)).map(h => h.id))
+      const accepted = new Set(f.hunks.filter(h => !rejected(f).has(h.id)).map(h => h.id))
       if (accepted.size === 0) return []
       return [{ path: f.path, content: accepted.size === f.hunks.length ? f.proposed : applyHunks(f.ops, accepted) }]
     })
@@ -62,100 +94,61 @@ export function AiReview({ changes, scope: wanted, onScopeChange, busy, error, o
   }
 
   return (
-    <div className="flex h-full flex-col">
-      <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-2 text-sm">
-        <button onClick={onBack} className="flex items-center gap-1 rounded px-1.5 py-1 hover:bg-muted">
-          <ArrowLeft className="size-3.5" /> {t('Conversation')}
-        </button>
-        <span className="whitespace-nowrap font-medium">{t('Review changes')}</span>
+    <div className="flex h-full flex-col text-sm">
+      <div className="flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-1 border-b px-2 py-1">
+        <Button variant="ghost" size="sm" onClick={onBack}><ArrowLeft /> {t('Conversation')}</Button>
+        <ReviewNavigator index={index} count={total} onMove={jump} />
         {trial ? (
-          <span
-            className={`ml-auto flex items-center gap-1 rounded-full px-2 py-0.5 text-[13px] font-medium ${
-              trial.errors ? 'bg-destructive/10 text-destructive' : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
-            }`}
-            title={t('Test build of the project with all proposed changes')}
-          >
-            <span className={`size-1.5 rounded-full ${trial.errors ? 'bg-destructive' : 'bg-emerald-500'}`} />
+          <span className={`rounded-full px-2 py-0.5 text-xs ${trial.errors ? 'bg-destructive/10 text-destructive' : 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'}`}
+            title={t('Test build of the project with all proposed changes')}>
             {trial.errors ? plural(trial.errors, 'Test build: {n} error', 'Test build: {n} errors') : t('Test build: passes')}
           </span>
-        ) : (
-          <span className="ml-auto text-[13px] text-muted-foreground">{t('Not test-compiled')}</span>
-        )}
+        ) : <span className="text-xs text-muted-foreground">{t('Not test-compiled')}</span>}
       </div>
-
-      {turnBase && (
-        <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-2">
-          <Tabs value={scope} onValueChange={v => onScopeChange(v as ReviewScope)}>
+      {changes.turn && (
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-2">
+          <Tabs value={turn ? 'turn' : 'all'} onValueChange={v => { setIndex(-1); draft.setScope(v as ReviewScope) }}>
             <TabsList className="h-8">
-              <TabsTrigger value="turn" className="px-3 text-sm">
-                {t('Latest turn')}
-              </TabsTrigger>
-              <TabsTrigger value="all" className="px-3 text-sm">
-                {t('Whole draft')}
-              </TabsTrigger>
+              <TabsTrigger value="turn">{t('Latest turn')}</TabsTrigger>
+              <TabsTrigger value="all">{t('Whole draft')}</TabsTrigger>
             </TabsList>
           </Tabs>
-          {scope === 'turn' && <span className="text-sm text-muted-foreground">{t('Pick what to apply under “Whole draft”.')}</span>}
         </div>
       )}
-
-      <div className="min-h-0 flex-1 space-y-4 overflow-auto p-3">
-        {scope === 'turn' &&
-          turnFiles.map(f => (
-            <section key={f.path} className="overflow-hidden rounded border border-border">
-              <header className="flex items-center gap-2 border-b border-border bg-muted px-2 py-1 text-sm">
-                <span className="font-mono font-medium">{f.path}</span>
-                {f.created && <span className="rounded bg-emerald-100 px-1.5 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">{t('new file')}</span>}
-              </header>
-              <HunkList
-                hunks={f.hunks}
-                header={h => <div className="bg-muted/50 px-2 py-0.5 text-[13px] text-muted-foreground">{t('Line {line}', { line: h.oldStart })}</div>}
-              />
-            </section>
-          ))}
-        {scope === 'all' && files.map(f => (
-          <section key={f.path} className="overflow-hidden rounded border border-border">
-            <header className="flex items-center gap-2 border-b border-border bg-muted px-2 py-1 text-sm">
-              <span className="font-mono font-medium">{f.path}</span>
-              {f.kind === 'created' && <span className="rounded bg-emerald-100 px-1.5 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">{t('new file')}</span>}
+      <div ref={list} className="min-h-0 flex-1 space-y-4 overflow-auto p-3">
+        {files.map(f => (
+          <section key={f.path} className="overflow-hidden rounded-lg border">
+            <header className="flex items-center gap-2 border-b bg-muted px-2 py-1.5">
+              <span className="truncate font-mono font-medium" title={f.path}>{f.path}</span>
+              {f.created && <span className="shrink-0 text-xs text-emerald-700 dark:text-emerald-300">{t('new file')}</span>}
             </header>
-            <HunkList
-              hunks={f.hunks}
-              dimmed={h => !isAccepted(f.path, h.id)}
-              header={h => {
-                const on = isAccepted(f.path, h.id)
-                return (
-                  <label className="flex cursor-pointer items-center gap-2 bg-muted/50 px-2 py-0.5 text-[13px] text-muted-foreground">
-                    <input type="checkbox" checked={on} onChange={() => toggle(f.path, h.id)} />
-                    {t('Line {line}', { line: h.oldStart })}
-                    {on ? '' : ` · ${t('will be left out')}`}
-                  </label>
-                )
-              }}
-            />
+            <HunkList hunks={f.hunks} dimmed={h => !turn && rejected(f).has(h.id)} header={h => {
+              const included = !rejected(f).has(h.id)
+              const label = t('Line {line}', { line: h.oldStart })
+              return (
+                <div className={`flex items-center gap-2 px-2 py-1 text-xs ${entries[index]?.hunk === h ? 'bg-accent' : 'bg-muted/50'}`}>
+                  {!turn && <Checkbox checked={included} disabled={busy} aria-label={`${included ? t('Reject') : t('Accept')} · ${label}`} onCheckedChange={() => toggle(f, h.id)} />}
+                  {turn || f.created ? label : (
+                    <button title={t('Go to line')} className="text-primary hover:underline" onClick={() => jump(entries.findIndex(e => e.hunk === h))}>{label}</button>
+                  )}
+                  {!turn && !included && <span className="text-muted-foreground">{t('will be left out')}</span>}
+                </div>
+              )
+            }} />
           </section>
         ))}
       </div>
-
-      {error && (
-        <div className="border-t border-red-100 bg-red-50 px-3 py-1.5 text-sm text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300">{error}</div>
-      )}
-      <div className="flex shrink-0 items-center gap-2 border-t border-border p-2 text-sm">
-        <span className="text-muted-foreground">
-          {plural(total, '{accepted} of {n} change selected', '{accepted} of {n} changes selected', { accepted: acceptedCount })}
-        </span>
-        <button onClick={onDiscard} disabled={busy} className="ml-auto rounded px-2.5 py-1.5 hover:bg-muted disabled:opacity-50">
-          {t('Discard all')}
-        </button>
-        <button
-          onClick={apply}
-          disabled={busy || acceptedCount === 0}
-          className="flex items-center gap-1.5 rounded bg-primary px-3 py-1.5 font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
-          title={t('Snapshot the project, apply, and recompile. Changes that make the build worse are rolled back.')}
-        >
-          {busy && <Loader2 className="size-3.5 animate-spin" />}
-          {busy ? t('Applying and compiling…') : t('Apply selected')}
-        </button>
+      {error && <div role="alert" className="border-t px-3 py-1.5 text-destructive">{error}</div>}
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-t p-2">
+        {turn ? <Button className="ml-auto" onClick={() => { setIndex(-1); draft.setScope('all') }}>{t('Review changes')}</Button> : (
+          <>
+            <span className="text-xs text-muted-foreground">{plural(total, '{accepted} of {n} change selected', '{accepted} of {n} changes selected', { accepted: acceptedCount })}</span>
+            <Button variant="ghost" size="sm" disabled={busy} onClick={onDiscard} className="ml-auto">{t('Discard all')}</Button>
+            <Button size="sm" onClick={apply} disabled={busy || !acceptedCount} title={t('Snapshot the project, apply, and recompile. Changes that make the build worse are rolled back.')}>
+              {busy && <Loader2 className="animate-spin" />}{busy ? t('Applying and compiling…') : t('Apply selected')}
+            </Button>
+          </>
+        )}
       </div>
     </div>
   )

@@ -1,5 +1,7 @@
 // German messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'Previous item': 'Vorheriger Eintrag',
+  'Next item': 'Nächster Eintrag',
   // Review panel
   Review: 'Prüfen',
   'This file': 'Diese Datei',

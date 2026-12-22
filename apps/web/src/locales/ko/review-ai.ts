@@ -1,5 +1,7 @@
 // Korean messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'Previous item': '이전 항목',
+  'Next item': '다음 항목',
   // Review panel
   Review: '검토',
   'This file': '이 파일',

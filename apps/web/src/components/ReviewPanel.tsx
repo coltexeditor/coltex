@@ -25,6 +25,7 @@ import type { ReviewFocus } from '../lib/review-extension.ts'
 import { cn } from '../lib/utils.ts'
 import { confirmDialog } from './confirm.tsx'
 import { MentionText, MentionTextarea, mentionPreview } from './mentions.tsx'
+import { ReviewNavigator } from './DiffView.tsx'
 import { Button } from './ui/button.tsx'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from './ui/collapsible.tsx'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from './ui/dropdown-menu.tsx'
@@ -180,8 +181,18 @@ export function ReviewPanel(props: Props) {
   const focused = new Set([...focus.threadIds, ...focus.changeIds])
   const isFocused = (e: Entry) => (e.kind === 'thread' ? focused.has(e.thread.id) : e.ids.some(id => focused.has(id)))
 
-  // Bring the card for the text under the cursor into view.
   const focusKey = [...focused].join()
+  const [current, setCurrent] = useState<{ key: string; focus: string }>()
+  const activeIndex = fileEntries.findIndex(e => e.key === current?.key && (isFocused(e) || current.focus === focusKey))
+  const jump = (index: number) => {
+    const entry = fileEntries[index]
+    if (!entry) return
+    setCurrent({ key: entry.key, focus: focusKey })
+    if (entry.from !== Number.MAX_SAFE_INTEGER) props.onSelect(entry.from, entry.to, entry.kind === 'change' ? entry.ids[0]! : entry.thread.id)
+    listRef.current?.querySelectorAll('[data-focused]')[index]?.scrollIntoView({ block: 'nearest' })
+  }
+
+  // Bring the card for the text under the cursor into view.
   useEffect(() => {
     if (!focusKey) return
     listRef.current?.querySelector('[data-focused="true"]')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
@@ -248,7 +259,8 @@ export function ReviewPanel(props: Props) {
   return (
     <MentionContext.Provider value={mentions}>
       <div className="flex h-full flex-col">
-        <header className="flex h-11 shrink-0 items-center justify-center gap-2 border-b px-3">
+        <header className="flex min-h-11 shrink-0 flex-wrap items-center justify-center gap-2 border-b px-2 py-1">
+          {tab === 'file' && <ReviewNavigator index={activeIndex < 0 ? fileEntries.findIndex(isFocused) : activeIndex} count={fileEntries.length} onMove={jump} />}
           <TrackChangesMenu
             projectId={projectId}
             canEdit={canEdit}

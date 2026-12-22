@@ -42,7 +42,7 @@ import {
 import { relPos, type ResolvedReview } from '@coltex/review'
 import { ADD_COMMENT_EVENT, type Annotation, type VisualOptions } from '@coltex/latex-language'
 import { loadPdfFigure } from '../lib/pdf-figures.ts'
-import type { ReviewState } from '@coltex/shared'
+import type { AiPdfSelection, AiSelection, ReviewState } from '@coltex/shared'
 import { aiPick, useAiSession, useAiStatus } from '../lib/ai.ts'
 import { api } from '../lib/api.ts'
 import type { SessionUser } from '../lib/auth.ts'
@@ -56,6 +56,7 @@ import { setOnScreen } from '../lib/notifications.ts'
 import { useProjectMetadata } from '../lib/use-project-metadata.ts'
 import { PING_TIMEOUT_MS, openPdfWindow, pdfChannel, type EditorMessage, type PdfWindowMessage } from '../lib/pdf-window.ts'
 import { AiPanel } from './AiPanel.tsx'
+import { useDraftReview } from './AiReview.tsx'
 import { ChatPanel } from './ChatPanel.tsx'
 import { EditorToolbar } from './EditorToolbar.tsx'
 import { SymbolPalette } from './SymbolPalette.tsx'
@@ -182,6 +183,9 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
   const aiOpen = side === 'ai'
   /** Stay subscribed to the assistant once it has been opened, so work in progress keeps streaming. */
   const [aiStarted, setAiStarted] = useState(false)
+  const aiAvailable = !!aiStatus?.available
+  const canEdit = role === 'owner' || role === 'editor'
+  const [quote, setQuote] = useState<AiSelection | AiPdfSelection>()
   const [aiReviewing, setAiReviewing] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
   const reviewOpen = side === 'review'
@@ -506,8 +510,12 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
   /** What the PDF window asks for, with this render's state. */
   const pdfWindowActions = useRef({ compile, syncToPdf, syncToCode, open })
   pdfWindowActions.current = { compile, syncToPdf, syncToCode, open }
+  // Only the editor that supplied the displayed state should handle the request;
+  // the project channel may have several editor tabs listening to it.
+  const [pdfRecipient] = useState(() => crypto.getRandomValues(new Uint32Array(4)).join('-'))
+  const pdfAi = useRef<(message: PdfWindowMessage) => void>(undefined)
   const pdfWindowState = useRef<EditorMessage>(undefined)
-  pdfWindowState.current = { type: 'state', name: project?.name ?? '', result, pdfBuild, compiling, error }
+  pdfWindowState.current = { type: 'state', name: project?.name ?? '', result, pdfBuild, compiling, error, ai: aiAvailable ? pdfRecipient : undefined, canFix: canEdit }
   useEffect(() => {
     const ch = pdfChannel(projectId)
     pdfChannelRef.current = ch
@@ -528,6 +536,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
       else if (m.type === 'sync-to-pdf') void actions.syncToPdf()
       else if (m.type === 'sync-to-code') void actions.syncToCode(m.pos)
       else if (m.type === 'open') void actions.open(m.file, m.line)
+      else if ((m.type === 'ask-selection' || m.type === 'ask-log') && m.recipient === pdfRecipient) pdfAi.current?.(m)
     }
     // A PDF window that closed without saying so (crash, killed) gives the pane back.
     const timer = window.setInterval(() => {
@@ -548,7 +557,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
   }, [projectId])
   useEffect(() => {
     if (pdfDetached) pdfWindowSend(pdfWindowState.current!)
-  }, [pdfDetached, project?.name, result, pdfBuild, compiling, error])
+  }, [pdfDetached, project?.name, result, pdfBuild, compiling, error, aiAvailable, canEdit])
 
   const createEntry = (type: 'file' | 'folder', path: string) =>
     run(async () => {
@@ -666,7 +675,6 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
     const all = spellLanguageOptions()
     return [...all.filter(l => l.code.startsWith('en_')), ...all.filter(l => !l.code.startsWith('en_'))]
   }, [])
-  const canEdit = role === 'owner' || role === 'editor'
   /** Reviewers type too, but only as tracked suggestions (the server refuses anything else). */
   const canType = canEdit || role === 'reviewer'
   const tracking =
@@ -737,6 +745,10 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
   const editorReview: EditorReview = {
     userId: user.id,
     canComment: true,
+    onAskAi: aiAvailable ? () => {
+      const selected = editor.current?.getSelection()
+      if (doc && selected) askWithQuote({ ...selected, path: doc.path, text: selected.text.slice(0, 50_000) })
+    } : undefined,
     isTracking: () => trackingRef.current,
     colorOf: userColor,
     isHidden: id => resolvedIds.has(id),
@@ -775,19 +787,27 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
     editor.current?.setCommentDraft(null)
   }
   // Every member can ask the assistant; only editors can apply what it proposes.
-  const aiAvailable = !!aiStatus?.available
   const ai = useAiSession(projectId, aiAvailable && aiStarted, showBuild)
+  const aiDraft = useDraftReview(ai.state?.changes, wideDiff && aiAvailable, doc?.path, ai.busy)
 
   const openAi = () => {
     setAiStarted(true)
     setSide('ai')
   }
 
+  // Capture the highlighted text even if the author switches files before sending.
+  const askWithQuote = (selection: AiSelection | AiPdfSelection) => {
+    setQuote(selection)
+    setAiReviewing(false)
+    openAi()
+  }
+
   /** Send a message with the editor context the author chose to attach. */
   const sendToAi = (text: string, include: { errors: boolean; selection: boolean }, only?: Diagnostic, build = result, skill?: string) => {
     openAi()
     const cursor = editor.current?.getCursor()
-    const selected = include.selection ? editor.current?.getSelection() : undefined
+    const selected = include.selection && !quote ? editor.current?.getSelection() : undefined
+    const pinned = include.selection ? quote : undefined
     void ai.send({
       text,
       skill,
@@ -796,7 +816,8 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
           ? { buildId: build.buildId, status: build.status, diagnostics: (only ? [only] : build.diagnostics).slice(0, 200) }
           : undefined,
       openFile: doc ? { path: doc.path, line: cursor?.line } : undefined,
-      selection: selected && doc ? { path: doc.path, ...selected, text: selected.text.slice(0, 50_000) } : undefined,
+      selection: pinned && 'path' in pinned ? pinned : selected && doc ? { path: doc.path, ...selected, text: selected.text.slice(0, 50_000) } : undefined,
+      pdfSelection: pinned && 'fromPage' in pinned ? pinned : undefined,
       preference: aiPick(aiStatus),
     })
   }
@@ -825,8 +846,19 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
 
   // Non-editors can't apply fixes, so they ask for an explanation instead.
   // The request is written in the interface language, so the assistant answers in it too.
-  const askAiAbout = () =>
-    sendToAi(canEdit ? t('Fix the compile errors.') : t('Explain the compile errors and how to fix them.'), { errors: true, selection: false })
+  const askAiAbout = (only?: Diagnostic) => {
+    setAiReviewing(false)
+    sendToAi(canEdit ? t('Fix the compile errors.') : t('Explain the compile errors and how to fix them.'), { errors: true, selection: false }, only)
+  }
+  pdfAi.current = message => {
+    if (!aiAvailable) return
+    if (message.type === 'ask-selection') askWithQuote(message.selection)
+    if (message.type === 'ask-log' && result && message.buildId === result.buildId && !ai.state?.running) {
+      if (message.index === undefined) askAiAbout()
+      else if (result.diagnostics[message.index]?.level === 'error') askAiAbout(result.diagnostics[message.index])
+    }
+  }
+  const aiPaths = useMemo(() => new Set(files.filter(f => !f.binary).map(f => f.path)), [files])
 
   const editorPrefs = useEditorSettings()
   const editorBody = (
@@ -836,6 +868,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
           editor={editorHandle}
           canType={canType}
           canComment
+          onAskAi={editorReview.onAskAi}
           onGoToPdf={pdfUrl ? () => void syncToPdf() : undefined}
           onOpenFile={path => visualFiles.commandActions?.openFile?.(path)}
           onOpenLabel={label => visualFiles.commandActions?.openLabel?.(label)}
@@ -853,6 +886,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
               onFind={openSearch}
               onSelectionChange={setSelection}
               review={editorReview}
+              proposal={aiDraft.preview}
               spelling={project ? { language: project.spellCheckLanguage, manager: hunspell } : undefined}
               visual={visualMode}
               visualFiles={visualFiles}
@@ -1068,14 +1102,14 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
         )}
       </div>
       <div className="relative min-h-0 flex-1">
-        <PdfViewer ref={pdf} url={pdfUrl} compiling={compiling} onSyncToCode={pos => void syncToCode(pos)} />
+        <PdfViewer ref={pdf} url={pdfUrl} compiling={compiling} onSyncToCode={pos => void syncToCode(pos)} onAskAi={aiAvailable ? askWithQuote : undefined} />
       </div>
       {result && (
         <LogPanel panel={buildPanel} onChange={setBuildPanel} result={result} projectId={projectId}
           onJump={(file, line) => {
             if (layout === 'pdf') changeLayout(narrow ? 'editor' : 'split')
             void run(() => open(file, line))
-          }} onAskAi={aiAvailable ? askAiAbout : undefined} canFix={canEdit} />
+          }} onAskAi={aiAvailable && !ai.state?.running ? askAiAbout : undefined} canFix={canEdit} />
       )}
     </section>
   )
@@ -1185,8 +1219,13 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
                   session={ai}
                   status={aiStatus!}
                   onChoose={chooseAiModel}
+                  paths={aiPaths}
+                  quote={quote}
                   context={{ errors: errorCount, selection: selection && doc ? { path: doc.path, ...selection } : undefined }}
-                  onSend={(text, include, skill) => sendToAi(text, include, undefined, result, skill)}
+                  onSend={(text, include, skill) => {
+                    sendToAi(text, include, undefined, result, skill)
+                    setQuote(undefined)
+                  }}
                   onApplied={res => {
                     if (res?.compile) {
                       showBuild(res.compile)
@@ -1194,9 +1233,14 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
                     }
                   }}
                   onUndone={res => res && showBuild(res.compile)}
-                  onOpenFile={path => void run(() => open(path))}
+                  onOpenFile={(path, line) => {
+                    if (compact) setSide(null)
+                    if (layout === 'pdf') changeLayout(narrow ? 'editor' : 'split')
+                    void run(() => open(path, line, files.find(f => f.path === path)?.binary))
+                  }}
                   onClose={() => setSide('files')}
                   canEdit={canEdit}
+                  draft={aiDraft}
                   reviewing={aiReviewing}
                   setReviewing={setAiReviewing}
                 />
@@ -1225,6 +1269,8 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
                   tracking={tracking}
                   reviewer={role === 'reviewer'}
                   onSelect={(from, to, id) => {
+                    if (layout === 'pdf') changeLayout(narrow ? 'editor' : 'split')
+                    if (compact) setSide(null)
                     editor.current?.selectRange(from, to)
                     editor.current?.setActiveReview(id)
                   }}

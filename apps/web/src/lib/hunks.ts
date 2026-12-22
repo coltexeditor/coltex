@@ -1,75 +1,64 @@
-import { diffLines } from 'diff'
+import { diffLines, diffWordsWithSpace } from 'diff'
 
 export type DiffLine = { type: 'context' | 'del' | 'add'; text: string; oldLine?: number; newLine?: number }
 export type Hunk = { id: number; lines: DiffLine[]; oldStart: number; newStart: number }
-
 type Op = { type: 'eq' | 'del' | 'add'; text: string; hunk?: number }
 
-const CONTEXT = 3
-
-/** Split keeping line endings, so joining the pieces gives back the exact text. */
-function splitLines(value: string): string[] {
-  return value.match(/[^\n]*\n|[^\n]+$/g) ?? []
-}
-
-function toOps(base: string, proposed: string): Op[] {
+/** Context zero keeps independent edits selectable, even in the same paragraph.
+ * Infinity shows a single whole-file hunk. Keep line endings for exact partial application. */
+export function computeHunks(base: string, proposed: string, context = 3): { hunks: Hunk[]; ops: Op[] } {
   const ops: Op[] = []
-  for (const part of diffLines(base, proposed)) {
-    const type = part.added ? 'add' : part.removed ? 'del' : 'eq'
-    for (const text of splitLines(part.value)) ops.push({ type, text })
-  }
-  return ops
-}
-
-/**
- * A line diff split into hunks the author can accept one by one. Changes
- * closer than 2×context lines share a hunk (Infinity: one hunk, the whole file).
- */
-export function computeHunks(base: string, proposed: string, context = CONTEXT): { hunks: Hunk[]; ops: Op[] } {
-  const ops = toOps(base, proposed)
-  // Group change runs into hunks.
-  let hunk = -1
-  let lastChange = -Infinity
-  ops.forEach((op, i) => {
-    if (op.type === 'eq') return
-    if (i - lastChange > 2 * context + 1) hunk++
-    op.hunk = hunk
-    lastChange = i
-  })
-
-  const hunks: Hunk[] = []
+  const lines: DiffLine[] = []
+  const groups: { first: number; last: number; oldStart: number; newStart: number }[] = []
   let oldLine = 1
   let newLine = 1
-  const numbered = ops.map(op => {
-    const n = { op, oldLine: op.type !== 'add' ? oldLine : undefined, newLine: op.type !== 'del' ? newLine : undefined }
-    if (op.type !== 'add') oldLine++
-    if (op.type !== 'del') newLine++
-    return n
-  })
-  for (let h = 0; h <= hunk; h++) {
-    const first = numbered.findIndex(n => n.op.hunk === h)
-    let last = first
-    numbered.forEach((n, i) => {
-      if (n.op.hunk === h) last = i
-    })
-    const from = Math.max(0, first - context)
-    const to = Math.min(numbered.length - 1, last + context)
-    const slice = numbered.slice(from, to + 1)
-    // Label hunks by their first changed line, not the context above it.
-    const firstChange = numbered[first]!
-    hunks.push({
-      id: h,
-      oldStart: firstChange.oldLine ?? numbered.slice(0, first).reverse().find(n => n.oldLine)?.oldLine ?? 1,
-      newStart: firstChange.newLine ?? numbered.slice(0, first).reverse().find(n => n.newLine)?.newLine ?? 1,
-      lines: slice.map(n => ({
-        type: n.op.type === 'eq' ? 'context' : n.op.type,
-        text: n.op.text.replace(/\n$/, ''),
-        oldLine: n.oldLine,
-        newLine: n.newLine,
-      })),
-    })
+  for (const part of diffLines(base, proposed)) {
+    const type = part.added ? 'add' : part.removed ? 'del' : 'eq'
+    for (const text of part.value.match(/[^\n]*\n|[^\n]+$/g) ?? []) {
+      const op: Op = { type, text }
+      if (type !== 'eq') {
+        const i = ops.length
+        const previous = groups.at(-1)
+        if (!previous || i - previous.last > 2 * context + 1) {
+          groups.push({ first: i, last: i, oldStart: oldLine, newStart: newLine })
+        } else previous.last = i
+        op.hunk = groups.length - 1
+      }
+      ops.push(op)
+      lines.push({
+        type: type === 'eq' ? 'context' : type,
+        text: text.replace(/\n$/, ''),
+        oldLine: type !== 'add' ? oldLine++ : undefined,
+        newLine: type !== 'del' ? newLine++ : undefined,
+      })
+    }
   }
+  const hunks = groups.map(({ first, last, oldStart, newStart }, id) => ({
+    id, oldStart, newStart, lines: lines.slice(Math.max(0, first - context), last + context + 1),
+  }))
   return { hunks, ops }
+}
+
+/** Pair replacement lines within each run. Bound the extra work for long generated lines. */
+export function wordChanges(lines: DiffLine[]) {
+  const spans = new Map<DiffLine, { text: string; changed: boolean }[]>()
+  let deleted: DiffLine[] = []
+  let next = 0
+  for (const line of lines) {
+    if (line.type === 'context' || (line.type === 'del' && next > 0)) {
+      deleted = []
+      next = 0
+    }
+    if (line.type === 'del') deleted.push(line)
+    if (line.type !== 'add') continue
+    const old = deleted[next++]
+    if (!old || old.text.length + line.text.length > 8000) continue
+    const parts = diffWordsWithSpace(old.text, line.text, { maxEditLength: 128 })
+    if (!parts?.some(p => !p.added && !p.removed)) continue
+    spans.set(old, parts.filter(p => !p.added).map(p => ({ text: p.value, changed: !!p.removed })))
+    spans.set(line, parts.filter(p => !p.removed).map(p => ({ text: p.value, changed: !!p.added })))
+  }
+  return spans
 }
 
 /** The base text with only the accepted hunks applied. */

@@ -1,50 +1,61 @@
-import type { ReactNode } from 'react'
-import type { Hunk } from '../lib/hunks.ts'
+import { useMemo, type ReactNode } from 'react'
+import { ChevronDown, ChevronUp } from 'lucide-react'
+import { wordChanges, type Hunk } from '../lib/hunks.ts'
 import { t } from '../lib/i18n.ts'
+import { Button } from './ui/button.tsx'
 
-/** The lines of one hunk: removed lines struck through in red, added lines in green. */
-export function HunkLines({ hunk }: { hunk: Hunk }) {
+/** Shared by the draft, history and tracked changes. No selection starts at the first or last entry. */
+export function ReviewNavigator({ index, count, onMove }: { index: number; count: number; onMove: (index: number) => void }) {
+  if (count < 2) return null
   return (
-    <pre className="overflow-x-auto font-mono text-sm leading-5">
-      {hunk.lines.map((l, i) => (
-        <div
-          key={i}
-          className={
-            l.type === 'add'
-              ? 'bg-emerald-50 text-emerald-900 dark:bg-emerald-500/15 dark:text-emerald-200'
-              : l.type === 'del'
-                ? 'bg-red-50 text-red-900 line-through decoration-red-300 dark:bg-red-500/15 dark:text-red-200 dark:decoration-red-400/60'
-                : 'text-muted-foreground'
-          }
-        >
-          <span className="inline-block w-10 select-none pr-2 text-right text-muted-foreground">
-            {l.type === 'add' ? l.newLine : l.oldLine}
-          </span>
-          <span className="select-none pr-1">{l.type === 'add' ? '+' : l.type === 'del' ? '−' : ' '}</span>
-          {l.text || ' '}
-        </div>
-      ))}
-    </pre>
+    <div className="flex shrink-0 items-center gap-0.5 text-xs tabular-nums text-muted-foreground">
+      <Button variant="ghost" size="icon-xs" title={t('Previous item')} aria-label={t('Previous item')}
+        onClick={() => onMove(index <= 0 ? count - 1 : index - 1)}><ChevronUp /></Button>
+      <span>{index < 0 ? '–' : index + 1}/{count}</span>
+      <Button variant="ghost" size="icon-xs" title={t('Next item')} aria-label={t('Next item')}
+        onClick={() => onMove((index + 1) % count)}><ChevronDown /></Button>
+    </div>
   )
 }
 
-/** All hunks of a file, each with an optional header (e.g. an accept checkbox). */
-export function HunkList({
-  hunks,
-  header,
-  dimmed,
-}: {
+export function HunkLines({ hunk }: { hunk: Hunk }) {
+  const spans = useMemo(() => wordChanges(hunk.lines), [hunk])
+  return (
+    <div className="font-mono text-sm leading-5">
+      {hunk.lines.map((line, i) => {
+        const added = line.type === 'add'
+        const removed = line.type === 'del'
+        return (
+          <div key={i} className={`flex gap-1.5 pr-2 ${added
+            ? 'bg-emerald-50 text-emerald-900 dark:bg-emerald-500/15 dark:text-emerald-200'
+            : removed ? 'bg-red-50 text-red-900 dark:bg-red-500/15 dark:text-red-200' : 'text-muted-foreground'}`}>
+            <span className="min-w-10 shrink-0 select-none text-right text-xs leading-5 text-muted-foreground">
+              {line.oldLine ?? line.newLine}
+            </span>
+            <span className="select-none">{added ? '+' : removed ? '−' : ' '}</span>
+            <span className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">
+              {spans.get(line)?.map((part, j) => part.changed
+                ? <span key={j} className={added ? 'bg-emerald-500/25' : 'bg-red-500/20 line-through'}>{part.text}</span>
+                : part.text) ?? (line.text || ' ')}
+            </span>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+export function HunkList({ hunks, header, dimmed }: {
   hunks: Hunk[]
   header?: (hunk: Hunk) => ReactNode
-  /** Fade a hunk out, e.g. one the author chose to leave out. */
   dimmed?: (hunk: Hunk) => boolean
 }) {
   return (
     <>
       {hunks.map(h => (
-        <div key={h.id} className={`border-b border-border last:border-b-0 ${dimmed?.(h) ? 'opacity-50' : ''}`}>
-          {header ? header(h) : <div className="bg-muted/50 px-2 py-0.5 text-[13px] text-muted-foreground">{t('Line {line}', { line: h.oldStart })}</div>}
-          <HunkLines hunk={h} />
+        <div key={h.id} data-hunk={h.id} className="border-b border-border last:border-b-0">
+          {header ? header(h) : <div className="bg-muted/50 px-2 py-0.5 text-xs text-muted-foreground">{t('Line {line}', { line: h.oldStart })}</div>}
+          <div className={dimmed?.(h) ? 'opacity-50' : undefined}><HunkLines hunk={h} /></div>
         </div>
       ))}
     </>

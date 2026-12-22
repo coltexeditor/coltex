@@ -2,7 +2,7 @@ import { useState, type MouseEvent, type ReactNode } from 'react'
 import { selectAll } from '@codemirror/commands'
 import { EditorSelection } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
-import { Clipboard, Copy, Crosshair, FileText, MessageSquarePlus, Scissors, SquareDashedMousePointer, Tag, Trash2 } from 'lucide-react'
+import { Clipboard, Copy, Crosshair, FileText, MessageSquarePlus, Scissors, Sparkles, SquareDashedMousePointer, Tag, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { addComment, commandTargetAt, deleteSelection, type CommandTarget } from '@coltex/latex-language'
 import { t } from '../lib/i18n.ts'
@@ -25,6 +25,7 @@ type Props = {
   /** Can change the text (editors, and reviewers through suggestions). */
   canType: boolean
   canComment: boolean
+  onAskAi?: () => void
   /** SyncTeX from the cursor, when there is a PDF. */
   onGoToPdf?: () => void
   /** A label in another file, or a file named by \input/\include. */
@@ -38,7 +39,7 @@ type Props = {
  * comments. A right-click on a misspelled word keeps the spelling menu (its
  * handler prevents the default, so this menu stays closed).
  */
-export function EditorContextMenu({ editor, children, canType, canComment, onGoToPdf, onOpenLabel, onOpenFile }: Props) {
+export function EditorContextMenu({ editor, children, canType, canComment, onAskAi, onGoToPdf, onOpenLabel, onOpenFile }: Props) {
   const [hasSelection, setHasSelection] = useState(false)
   const [target, setTarget] = useState<CommandTarget>()
   const view = () => editor?.getView() ?? null
@@ -141,6 +142,11 @@ export function EditorContextMenu({ editor, children, canType, canComment, onGoT
           <ContextMenuItem onSelect={goToTarget}>
             <FileText /> {t('Open file')}
             <ContextMenuShortcut className="max-w-24 truncate">{target.path}</ContextMenuShortcut>
+          </ContextMenuItem>
+        )}
+        {hasSelection && onAskAi && (
+          <ContextMenuItem onSelect={onAskAi}>
+            <Sparkles /> {t('AI agent')}
           </ContextMenuItem>
         )}
         {canComment && (

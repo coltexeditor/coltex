@@ -24,6 +24,7 @@ export type ReviewConfig = {
   /** Threads that are resolved (not highlighted). Read whenever decorations are rebuilt. */
   isHidden: (threadId: string) => boolean
   canComment: boolean
+  onAskAi?: () => void
   /** The user wants to comment on a range (the selection tooltip or ⌘⌥M). */
   onAddComment: (from: number, to: number) => void
   /** The cursor moved onto (or off) comments and changes. */
@@ -206,6 +207,8 @@ const reviewTheme = EditorView.baseTheme({
   '.cm-review-draft': { backgroundColor: 'var(--review-comment-draft)', borderBottomStyle: 'dashed' },
   '.cm-tooltip.cm-review-tooltip': {
     border: 'none',
+    display: 'flex',
+    gap: '4px',
     backgroundColor: 'transparent',
     boxShadow: 'none',
   },
@@ -264,6 +267,15 @@ function commentTooltip(config: ReviewConfig): Extension {
               config.onAddComment(sel.from, sel.to)
             })
             dom.append(button)
+            if (config.onAskAi) {
+              const ask = document.createElement('button')
+              ask.type = 'button'
+              ask.className = 'cm-review-add'
+              ask.textContent = t('AI agent')
+              ask.addEventListener('mousedown', e => e.preventDefault())
+              ask.addEventListener('click', () => config.onAskAi?.())
+              dom.append(ask)
+            }
             return { dom, offset: { x: 0, y: 6 } }
           },
         },

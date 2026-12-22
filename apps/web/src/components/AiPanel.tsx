@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   AlertTriangle,
   ArrowUp,
@@ -30,7 +30,7 @@ import {
   Wand2,
   } from 'lucide-react'
 import { motion } from 'motion/react'
-import type { AiAllowance, AiItem, AiPermission, AiModelInfo, AiPreference, AiSessionState, AiSkillBody, AiSkillSummary, AiStatus, SkillSource, ThinkingLevel } from '@coltex/shared'
+import type { AiAllowance, AiItem, AiPdfSelection, AiSelection, AiPermission, AiModelInfo, AiPreference, AiSessionState, AiSkillBody, AiSkillSummary, AiStatus, SkillSource, ThinkingLevel } from '@coltex/shared'
 import { aiPick, type AiSessionHandle } from '../lib/ai.ts'
 import { CURRENT_PERIOD, allowanceShare, compactTokens, dollars, useAiAllowance } from '../lib/ai-limits.ts'
 import { PERMISSIONS, PERMISSION_TITLE, useAiPermission } from '../lib/ai-permission.ts'
@@ -39,8 +39,9 @@ import { ChatsDialog, ContextMeter, tokens } from './ai-chats.tsx'
 import { confirmDialog } from './confirm.tsx'
 import { intlLocale, plural, t, tk, translateServerMessage } from '../lib/i18n.ts'
 import { cn } from '../lib/utils.ts'
-import { AiReview, type ReviewScope } from './AiReview.tsx'
-import { Markdown } from './Markdown.tsx'
+import { AiReview, type DraftReview, type ReviewScope } from './AiReview.tsx'
+import { Markdown, type InlineReference } from './Markdown.tsx'
+import { aiReference } from '../lib/ai-reference.ts'
 import { SkillEditor } from './skills/skill-editor.tsx'
 import { ProviderIcon } from './provider-icon.tsx'
 import { toast } from 'sonner'
@@ -64,22 +65,30 @@ type Props = {
   status: AiStatus
   onChoose: (pick: AiPreference) => void
   context: AiContextInfo
+  quote?: AiSelection | AiPdfSelection
+  paths: ReadonlySet<string>
   onSend: (text: string, include: { errors: boolean; selection: boolean }, skill?: string) => void
   onApplied: (result: Awaited<ReturnType<AiSessionHandle['apply']>>) => void
   onUndone: (result: Awaited<ReturnType<AiSessionHandle['undo']>>) => void
-  onOpenFile: (path: string) => void
+  onOpenFile: (path: string, line?: number) => void
   onClose: () => void
   /** Editors can apply drafts; everyone else asks questions only. */
   canEdit: boolean
+  draft: DraftReview
   reviewing: boolean
   setReviewing: (v: boolean) => void
 }
 
 export function AiPanel(props: Props) {
-  const { session, status, context, onSend, reviewing, setReviewing } = props
-  const [scope, setScope] = useState<ReviewScope>('all')
+  const { session, status, context, quote, onSend, reviewing, setReviewing } = props
+  const selection = quote ?? context.selection
+  const reference = useCallback<InlineReference>(code => {
+    const target = aiReference(code, props.paths)
+    if (!target) return null
+    return <button className="text-left text-primary hover:underline" onClick={() => props.onOpenFile(target.path, target.line)}>{code}</button>
+  }, [props.paths, props.onOpenFile])
   const review = (next: ReviewScope) => {
-    setScope(next)
+    props.draft.setScope(next)
     setReviewing(true)
   }
   const { state, error, busy } = session
@@ -87,6 +96,13 @@ export function AiPanel(props: Props) {
   const box = useComposerHeight('ai', text)
   const [withErrors, setWithErrors] = useState(true)
   const [withSelection, setWithSelection] = useState(true)
+  useEffect(() => {
+    if (!quote) return
+    setWithErrors(false)
+    setWithSelection(true)
+    const frame = requestAnimationFrame(() => box.ref.current?.focus())
+    return () => cancelAnimationFrame(frame)
+  }, [quote, box.ref])
   const scroller = useRef<HTMLDivElement>(null)
   const running = state?.running ?? false
   // Asked again after each answer, so the meter follows.
@@ -158,7 +174,7 @@ export function AiPanel(props: Props) {
     // `/skill the rest`: the skill's instructions go with the rest of the message.
     const invoked = /^\/([a-z0-9-]+)(?:\s+([\s\S]*))?$/.exec(trimmed)
     const skill = invoked && skills.some(s => s.name === invoked[1]) ? invoked[1] : undefined
-    onSend(skill ? (invoked![2] ?? '').trim() : trimmed, { errors: withErrors && context.errors > 0, selection: withSelection && !!context.selection }, skill)
+    onSend(skill ? (invoked![2] ?? '').trim() : trimmed, { errors: withErrors && context.errors > 0, selection: withSelection && !!selection }, skill)
     setText('')
   }
 
@@ -166,8 +182,8 @@ export function AiPanel(props: Props) {
     return (
       <AiReview
         changes={state.changes}
-        scope={scope}
-        onScopeChange={setScope}
+        draft={props.draft}
+        onOpenFile={props.onOpenFile}
         busy={busy}
         error={error}
         onBack={() => setReviewing(false)}
@@ -209,7 +225,7 @@ export function AiPanel(props: Props) {
         {state && state.items.length === 0 && (
           <EmptyState
             errors={context.errors}
-            hasSelection={!!context.selection}
+            hasSelection={!!selection && 'path' in selection}
             canEdit={props.canEdit}
             onPick={prompt => submit(prompt)}
           />
@@ -224,6 +240,7 @@ export function AiPanel(props: Props) {
                 item={entry.item}
                 onSaveSkill={(body, replace) => session.saveSkill(entry.item.id, { ...body, replace }).then(() => undefined)}
                 onOpenFile={props.onOpenFile}
+                reference={reference}
                 // Only the latest card can show its diff: the draft has moved on since older turns.
                 onReviewTurn={entry.item.id === latestTurnCard && changed && state.changes.turn ? () => review('turn') : undefined}
               />
@@ -253,17 +270,20 @@ export function AiPanel(props: Props) {
       )}
 
       <div className="shrink-0 border-t border-border p-2">
-        {(context.errors > 0 || context.selection) && (
+        {(context.errors > 0 || selection) && (
           <div className="mb-1.5 flex flex-wrap gap-1.5">
             {context.errors > 0 && (
               <Chip active={withErrors} icon={CircleAlert} onClick={() => setWithErrors(v => !v)}>
                 {plural(context.errors, '{n} compile error', '{n} compile errors')}
               </Chip>
             )}
-            {context.selection && (
+            {selection && (
               <Chip active={withSelection} icon={TextSelect} onClick={() => setWithSelection(v => !v)}>
-                {context.selection.path} L{context.selection.fromLine}
-                {context.selection.toLine !== context.selection.fromLine ? `–${context.selection.toLine}` : ''}
+                <span className="truncate" title={quote?.text.slice(0, 300)}>
+                  {'path' in selection
+                    ? `${selection.path} L${selection.fromLine}${selection.toLine !== selection.fromLine ? `–${selection.toLine}` : ''}`
+                    : `PDF · ${selection.fromPage}${selection.toPage !== selection.fromPage ? `–${selection.toPage}` : ''}`}
+                </span>
               </Chip>
             )}
           </div>
@@ -684,11 +704,13 @@ export function Item({
   item,
   onSaveSkill,
   onOpenFile,
+  reference,
   onReviewTurn,
 }: {
   item: AiItem
   onSaveSkill: SaveDraftedSkill
   onOpenFile?: (path: string) => void
+  reference?: InlineReference
   onReviewTurn?: () => void
 }) {
   switch (item.kind) {
@@ -729,7 +751,7 @@ export function Item({
         </motion.div>
       )
     case 'assistant':
-      return <AssistantReply text={item.text} />
+      return <AssistantReply text={item.text} reference={reference} />
     case 'tool':
       return <ToolStep item={item} onOpenFile={onOpenFile} />
     case 'notice': {
@@ -837,10 +859,10 @@ const pickerButton =
   'flex h-8 min-w-0 items-center gap-1.5 rounded-md px-2 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none data-[state=open]:bg-muted'
 
 /** A reply, with a button to copy its Markdown. */
-function AssistantReply({ text }: { text: string }) {
+function AssistantReply({ text, reference }: { text: string; reference?: InlineReference }) {
   return (
     <div className="group relative">
-      <Markdown text={text} />
+      <Markdown text={text} reference={reference} />
       <div className="mt-1 flex opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
         <Tooltip>
           <TooltipTrigger asChild>

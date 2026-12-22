@@ -1,5 +1,7 @@
 // Russian messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'Previous item': 'Предыдущий элемент',
+  'Next item': 'Следующий элемент',
   // Review panel
   Review: 'Рецензирование',
   'This file': 'Этот файл',

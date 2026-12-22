@@ -1,5 +1,7 @@
 // Spanish messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'Previous item': 'Elemento anterior',
+  'Next item': 'Elemento siguiente',
   // Review panel
   Review: 'Revisión',
   'This file': 'Este archivo',

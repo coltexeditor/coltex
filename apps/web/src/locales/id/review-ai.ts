@@ -1,5 +1,7 @@
 // Indonesian messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'Previous item': 'Item sebelumnya',
+  'Next item': 'Item berikutnya',
   // Review panel
   Review: 'Tinjauan',
   'This file': 'File ini',

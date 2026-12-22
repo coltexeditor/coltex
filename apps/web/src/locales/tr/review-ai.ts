@@ -1,5 +1,7 @@
 // Turkish messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'Previous item': 'Önceki öğe',
+  'Next item': 'Sonraki öğe',
   // Review panel
   Review: 'İnceleme',
   'This file': 'Bu dosya',

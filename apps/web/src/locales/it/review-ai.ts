@@ -1,5 +1,7 @@
 // Italian messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'Previous item': 'Elemento precedente',
+  'Next item': 'Elemento successivo',
   // Review panel
   Review: 'Revisione',
   'This file': 'Questo file',
