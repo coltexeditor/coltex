@@ -216,7 +216,7 @@ export function TwoFactorCard({ user }: { user: SessionUser }) {
   const on = !!(user as SessionUser & { twoFactorEnabled?: boolean | null }).twoFactorEnabled
   const [step, setStep] = useState<Step>()
   return (
-    <Card>
+    <Card data-setting="2fa">
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <ShieldCheck className="size-4 text-muted-foreground" /> {t('Two-step verification')}

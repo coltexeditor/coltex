@@ -159,7 +159,7 @@ function PermissionCard() {
     setSaving(false)
   }
   return (
-    <Card>
+    <Card data-setting="permissions">
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           {t('Permissions')}
@@ -251,7 +251,7 @@ function ToolsCard() {
   const config = tool.config(url, created?.token ?? '<token>')
 
   return (
-    <Card className="gap-0 overflow-hidden py-0">
+    <Card data-setting="mcp" className="gap-0 overflow-hidden py-0">
       <CardHeader className="border-b py-4">
         <CardTitle>{t('Your AI tools (MCP)')}</CardTitle>
       </CardHeader>

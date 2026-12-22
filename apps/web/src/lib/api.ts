@@ -77,7 +77,6 @@ import type {
   LearnedWordsImported,
   UserPreferences,
   UserPreferencesPatch,
-  AvatarHues,
   ProjectSources,
   ReplaceBody,
   ReplaceResult,
@@ -119,7 +118,10 @@ export class ApiError extends Error {
 
 /** A file's bytes as base64, for JSON uploads. */
 async function base64(file: Blob): Promise<string> {
-  const bytes = new Uint8Array(await file.arrayBuffer())
+  return bytesToBase64(new Uint8Array(await file.arrayBuffer()))
+}
+
+export function bytesToBase64(bytes: Uint8Array | Uint8ClampedArray): string {
   let binary = ''
   for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
   return btoa(binary)
@@ -133,7 +135,14 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
     // Error messages are shown as the server sent them (English), in every interface language.
     throw new ApiError(res.status, (body as { error?: string }).error ?? `${res.status} ${res.statusText}`)
   }
-  return (res.status === 204 ? undefined : await res.json()) as T
+  if (res.status === 204 || res.status === 205) return undefined as T
+  if (res.status === 201) {
+    // Earlier servers acknowledged a folder with an empty 201, even behind
+    // proxies that omit Content-Length. Keep malformed JSON visible.
+    const body = await res.text()
+    return (body ? JSON.parse(body) : undefined) as T
+  }
+  return res.json()
 }
 
 const json = (method: string, body: unknown): RequestInit => ({
@@ -264,7 +273,7 @@ export const api = {
 
   deleteFile: (id: string, path: string) => request<void>(filesUrl(id, path), { method: 'DELETE' }),
 
-  createFolder: (id: string, path: string) => request<void>(`/api/projects/${id}/folders`, json('POST', { path })),
+  createFolder: (id: string, path: string) => request<{ path: string } | undefined>(`/api/projects/${id}/folders`, json('POST', { path })),
 
   deleteFolder: (id: string, path: string) =>
     request<void>(`/api/projects/${id}/folders/${encodePath(path)}`, { method: 'DELETE' }),
@@ -332,7 +341,8 @@ export const api = {
   // ---- Interface preferences (per user) ----
   preferences: () => request<UserPreferences>('/api/me/preferences'),
   setPreferences: (patch: UserPreferencesPatch) => request<UserPreferences>('/api/me/preferences', json('PUT', patch)),
-  avatarHues: () => request<AvatarHues>('/api/users/avatar-hues'),
+  avatars: () => request<{ id: string; hue: number | null; photo: string | null }[]>('/api/users/avatars'),
+  setAvatar: (pixels: string | null) => request<{ photo: string | null }>('/api/me/avatar', json('PUT', { pixels })),
 
   // ---- Spelling dictionary (per user) ----
   learnedWords: () => request<LearnedWords>('/api/me/dictionary'),

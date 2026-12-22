@@ -204,10 +204,11 @@ export const fileRoutes: FastifyPluginAsyncZod<Deps> = async (app, { projects, s
     { schema: { params: IdParams, body: z.object({ path: z.string().min(1) }) } },
     async (req, reply) => {
       await projects.requireAccess(req.params.id, requireUser(req).id, 'editor')
-      await store.createFolder(req.params.id, cleanPath(req.body.path))
+      const path = cleanPath(req.body.path)
+      await store.createFolder(req.params.id, path)
       await projects.touch(req.params.id)
       await collab.treeChanged(req.params.id)
-      return reply.code(201).send()
+      return reply.code(201).send({ path })
     },
   )
 

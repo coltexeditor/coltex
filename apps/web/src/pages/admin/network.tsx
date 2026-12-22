@@ -201,7 +201,7 @@ function AddressesCard({ info }: { info: NetworkInfo }) {
     ...(info.tailscale.servingUrl ? [{ kind: 'tailnet' as const, url: info.tailscale.servingUrl, label: 'Tailscale' }] : []),
   ])
   return (
-    <Card>
+    <Card data-setting="addresses">
       <CardHeader>
         <CardTitle>{t('Addresses')}</CardTitle>
       </CardHeader>
@@ -233,7 +233,7 @@ function TailscaleCard({ info, onChanged }: { info: NetworkInfo; onChanged: () =
   }
 
   return (
-    <Card>
+    <Card data-setting="tailscale">
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <TailscaleLogo />
@@ -444,7 +444,7 @@ function CloudflareCard({ info, onChanged }: { info: NetworkInfo; onChanged: () 
   )
 
   return (
-    <Card>
+    <Card data-setting="cloudflare">
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <ProviderIcon provider="cloudflare" className="size-5" />

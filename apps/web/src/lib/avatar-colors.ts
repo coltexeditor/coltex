@@ -8,6 +8,18 @@ import { api } from './api.ts'
  * hues are loaded once after sign-in, so any avatar or cursor can be drawn.
  */
 let hues: AvatarHues = {}
+const photos = new Map<string, string>()
+
+export function avatarUrl(id: string) {
+  const version = photos.get(id)
+  return version ? '/api/users/' + encodeURIComponent(id) + '/avatars/' + version : undefined
+}
+
+export function showOwnPhoto(id: string, photo: string | null) {
+  if (photo) photos.set(id, photo)
+  else photos.delete(id)
+  changed()
+}
 let version = 0
 const listeners = new Set<() => void>()
 
@@ -35,7 +47,16 @@ export function hueColor(hue: number): string {
 /** The hues people chose, once signed in. */
 export async function loadAvatarHues(): Promise<void> {
   try {
-    hues = await api.avatarHues()
+    const before = version
+    // A profile update can finish while the directory request is in flight.
+    const people = await api.avatars()
+    if (version !== before) return
+    hues = {}
+    photos.clear()
+    for (const person of people) {
+      if (person.hue !== null) hues[person.id] = person.hue
+      if (person.photo) photos.set(person.id, person.photo)
+    }
     changed()
   } catch {
     // Everyone keeps the colour made from their id.

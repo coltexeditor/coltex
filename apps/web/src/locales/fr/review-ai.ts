@@ -99,6 +99,7 @@ const messages: Record<string, string> = {
   'What options does the document class support?': 'Quelles options la classe de document prend-elle en charge ?',
   'Ask anything': 'Posez n’importe quelle question',
   'For what you’re looking at': 'Pour ce que vous regardez',
+  'Agent': 'Agent',
   'Try asking': 'Essayez de demander',
   '{n} files changed': '{n} fichiers modifiés',
   'test build: {n} errors': 'compilation d’essai : {n} erreurs',

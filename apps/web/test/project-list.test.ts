@@ -6,7 +6,7 @@ import { filterProjects, projectOrder, selectRange } from '../src/lib/project-li
 function paper(id: string, ownerName: string, day: number): ProjectSummary {
   return {
     id, name: `Paper ${id}`, ownerName, ownerId: ownerName, updatedAt: `2026-12-${day}T12:00:00Z`,
-    rootFile: 'main.tex', engine: 'auto', spellCheckLanguage: '', createdAt: '2026-12-01T12:00:00Z',
+    rootFile: 'main.tex', autoRoot: true, engine: 'auto', spellCheckLanguage: '', createdAt: '2026-12-01T12:00:00Z',
     role: 'editor', memberCount: 2, archived: false, trashed: false, tagIds: id === '2' ? ['t'] : [],
   }
 }

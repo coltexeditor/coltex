@@ -105,6 +105,7 @@ const messages: Record<string, string> = {
   Yesterday: 'Ontem',
   'Restore {files}?': 'Restaurar {files}?',
   Restore: 'Restaurar',
+  'Connect Zotero': 'Conectar Zotero',
   'This version': 'Esta versão',
   'vs. current': 'vs. atual',
   'Same as the current project.': 'Igual ao projeto atual.',

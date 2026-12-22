@@ -1,6 +1,21 @@
 // French messages, keyed by their English text. See lib/i18n.ts.
 // Shell, settings, and words used all over the app.
 const messages: Record<string, string> = {
+  'Font size presets': 'Tailles de police prédéfinies',
+  'System': 'Système',
+  'Profile photo': 'Photo de profil',
+  'Upload photo': 'Importer une photo',
+  'Change photo': 'Modifier la photo',
+  'Remove photo': 'Supprimer la photo',
+  'Choose a PNG, JPEG or WebP up to 10 MB.': 'Choisissez une image PNG, JPEG ou WebP de 10 Mo maximum.',
+  'Clone, pull and push projects using a personal access token.': 'Utilisez un jeton personnel pour cloner, récupérer et envoyer vos projets.',
+  'Active tokens · {count}': 'Jetons actifs · {count}',
+  'Manage tokens': 'Gérer les jetons',
+  'Unavailable': 'Indisponible',
+  'Import libraries as .bib files and refresh them in your projects.': 'Importez des bibliothèques au format .bib et actualisez-les dans vos projets.',
+  'Not connected': 'Non connecté',
+  'AI management': 'Gestion de l’IA',
+
   // Shell
   'Shared with me': 'Partagés avec moi',
   Workspace: 'Espace de travail',

@@ -171,7 +171,7 @@ export function AdminBackupsPage() {
       />
 
       <div className="grid gap-6 grid-cols-1 lg:grid-cols-[26rem_minmax(0,1fr)]">
-        <Card>
+        <Card data-setting="webdav">
           <CardHeader>
             <CardTitle>{t('WebDAV backup')}</CardTitle>
           </CardHeader>
@@ -310,7 +310,7 @@ export function AdminBackupsPage() {
 
         {/* As tall as the settings beside it: the list of backups takes the rest. */}
         <div className="flex flex-col gap-6">
-          <Card className="gap-3">
+          <Card data-setting="storage" className="gap-3">
             <CardHeader>
               <CardTitle>{t('Project files')}</CardTitle>
             </CardHeader>
@@ -326,7 +326,7 @@ export function AdminBackupsPage() {
             </CardContent>
           </Card>
 
-          <Card className="flex-1 gap-0 overflow-hidden pb-0">
+          <Card data-setting="backups" className="flex-1 gap-0 overflow-hidden pb-0">
             <CardHeader className="pb-4">
               <CardTitle>{t('Recent backups')}</CardTitle>
               <CardDescription>

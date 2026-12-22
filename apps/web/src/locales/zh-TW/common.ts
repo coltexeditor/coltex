@@ -1,6 +1,21 @@
 // Chinese (Traditional) messages, keyed by their English text. See lib/i18n.ts.
 // Shell, settings, and words used all over the app.
 const messages: Record<string, string> = {
+  'Font size presets': '預設字級',
+  'System': '系統字型',
+  'Profile photo': '個人頭像',
+  'Upload photo': '上傳頭像',
+  'Change photo': '更換頭像',
+  'Remove photo': '移除頭像',
+  'Choose a PNG, JPEG or WebP up to 10 MB.': '請選擇不超過 10 MB 的 PNG、JPEG 或 WebP 圖片。',
+  'Clone, pull and push projects using a personal access token.': '使用個人存取權杖複製、拉取及推送專案。',
+  'Active tokens · {count}': '有效權杖 · {count}',
+  'Manage tokens': '管理權杖',
+  'Unavailable': '暫時無法使用',
+  'Import libraries as .bib files and refresh them in your projects.': '將文獻庫匯入為 .bib 檔，並在專案中更新。',
+  'Not connected': '未連線',
+  'AI management': 'AI 管理',
+
   // Shell
   'Shared with me': '與我共用',
   Workspace: '工作區',

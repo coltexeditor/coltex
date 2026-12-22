@@ -105,6 +105,7 @@ const messages: Record<string, string> = {
   Yesterday: '昨天',
   'Restore {files}?': '要還原 {files} 嗎？',
   Restore: '還原',
+  'Connect Zotero': '連接 Zotero',
   'This version': '此版本',
   'vs. current': '與目前比較',
   'Same as the current project.': '與目前的專案相同。',

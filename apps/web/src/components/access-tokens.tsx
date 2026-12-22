@@ -24,12 +24,19 @@ import { cn } from '@/lib/utils'
  * agent for MCP): one list behind both pages, each showing the tokens made
  * for its use.
  */
-export function useTokens(): [GitToken[] | undefined, (change: (list: GitToken[]) => GitToken[]) => void] {
+export function useTokens() {
   const [tokens, setTokens] = useState<GitToken[]>()
-  useEffect(() => {
-    api.gitTokens().then(setTokens, e => toast.error((e as Error).message))
-  }, [])
-  return [tokens, change => setTokens(list => change(list ?? []))]
+  const [failed, setFailed] = useState(false)
+  const load = () => {
+    setFailed(false)
+    api.gitTokens().then(setTokens, e => {
+      setFailed(true)
+      toast.error((e as Error).message)
+    })
+  }
+  useEffect(load, [])
+  const changeTokens = (change: (list: GitToken[]) => GitToken[]) => setTokens(list => change(list ?? []))
+  return [tokens, changeTokens, failed ? load : undefined] as const
 }
 
 const USE_LABEL: Record<TokenUse, string> = { git: tk('Git'), mcp: tk('MCP') }

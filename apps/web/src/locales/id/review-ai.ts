@@ -99,6 +99,7 @@ const messages: Record<string, string> = {
   'What options does the document class support?': 'Opsi apa saja yang didukung kelas dokumen ini?',
   'Ask anything': 'Tanyakan apa saja',
   'For what you’re looking at': 'Untuk yang sedang Anda lihat',
+  'Agent': 'Agent',
   'Try asking': 'Coba tanyakan',
   '{n} files changed': '{n} file diubah',
   'test build: {n} errors': 'kompilasi uji: {n} galat',

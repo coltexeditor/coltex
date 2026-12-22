@@ -3,13 +3,14 @@ import { toast } from 'sonner'
 import type { ZoteroStatus } from '@coltex/shared'
 import { confirmDialog } from '@/components/confirm'
 import { Button } from '@/components/ui/button'
-import { ServiceTile, ZoteroLogo } from '@/components/service-icons'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { ZoteroLogo } from '@/components/service-icons'
+import { Card, CardContent, CardDescription } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Spinner } from '@/components/ui/spinner'
 import { api } from '@/lib/api'
 import { t, tr } from '@/lib/i18n'
+import { ServiceHeader } from './service-header'
 
 const NEW_KEY_URL = 'https://www.zotero.org/settings/keys/new'
 
@@ -19,15 +20,23 @@ export function ZoteroCard() {
   const [apiKey, setApiKey] = useState('')
   const [busy, setBusy] = useState(false)
 
-  useEffect(() => {
-    api.zoteroStatus().then(setStatus, e => toast.error((e as Error).message))
-  }, [])
+  const [expanded, setExpanded] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const load = () => {
+    setFailed(false)
+    api.zoteroStatus().then(setStatus, e => {
+      setFailed(true)
+      toast.error((e as Error).message)
+    })
+  }
+  useEffect(load, [])
 
   const connect = async () => {
     setBusy(true)
     try {
       setStatus(await api.connectZotero(apiKey.trim()))
       setApiKey('')
+      setExpanded(false)
       toast.success(t('Zotero connected'))
     } catch (e) {
       toast.error((e as Error).message)
@@ -55,52 +64,48 @@ export function ZoteroCard() {
   }
 
   return (
-    <Card>
-      <CardHeader className="flex items-start gap-3">
-        <ServiceTile>
-          <ZoteroLogo />
-        </ServiceTile>
-        <div className="grid min-w-0 gap-1.5">
-          <CardTitle>{t('Zotero')}</CardTitle>
-          <CardDescription>
-            {status?.connected
-              ? tr('Connected as {name}.', { name: <b>{status.username}</b> })
-              : tr('Create a key at {link} with read access to your library (and to groups, if you use them), then paste it here.', {
-                  link: (
-                    <a href={NEW_KEY_URL} target="_blank" rel="noopener noreferrer" className="text-primary underline-offset-4 hover:underline">
-                      zotero.org/settings/keys
-                    </a>
-                  ),
-                })}
-          </CardDescription>
-        </div>
-      </CardHeader>
-      <CardContent>
-        {!status ? (
-          <Spinner className="size-5 text-muted-foreground" />
-        ) : status.connected ? (
-          <Button variant="outline" disabled={busy} onClick={() => void disconnect()}>
+    <Card data-setting="zotero">
+      <ServiceHeader icon={<ZoteroLogo />} name={t('Zotero')} description={t('Import libraries as .bib files and refresh them in your projects.')}
+        status={status && (!status.connected ? t('Not connected') : status.username ? t('Connected as {name}.', { name: status.username }) : t('Connected'))}
+        active={!!status?.connected} retry={failed ? load : undefined}>
+        {status?.connected ? (
+          <Button variant="outline" size="sm" disabled={busy} onClick={() => void disconnect()}>
             {t('Disconnect')}
           </Button>
         ) : (
-          <form
-            className="flex max-w-xl flex-wrap items-end gap-2"
-            onSubmit={e => {
-              e.preventDefault()
-              void connect()
-            }}
-          >
-            <div className="grid min-w-64 flex-1 gap-1.5">
+          <Button variant="outline" size="sm" disabled={!status || busy} aria-expanded={expanded}
+            onClick={() => { setExpanded(!expanded); setApiKey('') }}>
+            {expanded ? t('Cancel') : t('Connect')}
+          </Button>
+        )}
+      </ServiceHeader>
+      {expanded && status && !status.connected && (
+        <CardContent className="grid gap-3 border-t pt-3">
+          <CardDescription className="text-xs">
+            {tr('Create a key at {link} with read access to your library (and to groups, if you use them), then paste it here.', {
+              link: (
+                <a href={NEW_KEY_URL} target="_blank" rel="noopener noreferrer" className="text-primary underline-offset-4 hover:underline">
+                  zotero.org/settings/keys
+                </a>
+              ),
+            })}
+          </CardDescription>
+          <form className="flex flex-wrap items-end gap-2" onSubmit={e => {
+            e.preventDefault()
+            void connect()
+          }}>
+            <div className="grid min-w-0 flex-[1_1_14rem] gap-1.5">
               <Label htmlFor="zotero-key">{t('API key')}</Label>
-              <Input id="zotero-key" value={apiKey} onChange={e => setApiKey(e.target.value)} autoComplete="off" spellCheck={false} className="font-mono" />
+              <Input id="zotero-key" type="password" value={apiKey} onChange={e => setApiKey(e.target.value)}
+                autoComplete="off" spellCheck={false} className="font-mono" autoFocus />
             </div>
             <Button type="submit" disabled={busy || apiKey.trim().length < 10}>
               {busy && <Spinner />}
               {t('Connect')}
             </Button>
           </form>
-        )}
-      </CardContent>
+        </CardContent>
+      )}
     </Card>
   )
 }

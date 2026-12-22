@@ -339,3 +339,54 @@ test('project search invalidates edits immediately and never replaces a truncate
   assert.deepEqual(writes, [{ files: [{ path: 'chapter.tex', edits: [{ from: 4, to: 8, expected: 'term', insert: 'new' }] }] }])
   await page.close()
 })
+
+test('settings separate sync services from account and retain activity links', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  const base = new URL(url).origin
+  await page.goto(base + '/#/settings')
+  await page.locator('[data-setting="activity"]').waitFor()
+  assert.equal(await page.getByRole('link', { name: 'Sign-in activity' }).count(), 0)
+  await page.getByRole('link', { name: 'Sync services' }).click()
+  const git = page.locator('[data-setting="git"]')
+  const zotero = page.locator('[data-setting="zotero"]')
+  await git.getByText('No tokens yet.').waitFor()
+  await zotero.getByText('Not connected').waitFor()
+  const centers = await git.evaluate(el => [el, el.parentElement!.parentElement!].map(node => {
+    const rect = node.getBoundingClientRect()
+    return rect.x + rect.width / 2
+  }))
+  assert.ok(Math.abs(centers[0]! - centers[1]!) < 1)
+  assert.ok((await zotero.boundingBox())!.y > (await git.boundingBox())!.y)
+  const key = page.getByLabel('API key')
+  assert.equal(await key.count(), 0)
+  await button(page, 'Connect').click()
+  await key.waitFor()
+  await button(page, 'Cancel').click()
+  await key.waitFor({ state: 'hidden' })
+  for (const path of ['/settings/activity', '/settings?setting=activity']) {
+    await page.goto(base + '/#' + path)
+    await page.locator('[data-setting="activity"][data-located]').waitFor()
+    await page.locator('a[href="#/settings"][aria-current="page"]').waitFor()
+  }
+})
+
+test('service status excludes expired and MCP-only tokens and shows a connected Zotero account', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  const token = { name: 'Laptop', id: '1', uses: ['git'], projects: null, expiresAt: null, lastUsedAt: null }
+  await page.route('**/api/me/git-tokens', route => route.fulfill({ json: [
+    token, { ...token, name: 'Old token', id: '2', expiresAt: '2021-01-01T00:00:00Z' },
+    { ...token, name: 'MCP only', id: '3', uses: ['mcp'] },
+  ] }))
+  await page.route('**/api/me/zotero', route => route.fulfill({ json: { connected: true, username: 'Author' } }))
+  await page.goto(new URL(url).origin + '/#/settings/sync')
+  await page.getByText('Active tokens · 1').waitFor()
+  assert.equal(await page.getByText('Laptop').count(), 0)
+  await button(page, 'Manage tokens').click()
+  await page.getByText('Laptop').waitFor()
+  await page.getByText('Expired', { exact: true }).waitFor()
+  assert.equal(await page.getByText('MCP only').count(), 0)
+  await page.getByText('Connected as Author.').waitFor()
+  await button(page, 'Disconnect').waitFor()
+})

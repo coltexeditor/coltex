@@ -1,6 +1,21 @@
 // Turkish messages, keyed by their English text. See lib/i18n.ts.
 // Shell, settings, and words used all over the app.
 const messages: Record<string, string> = {
+  'Font size presets': 'Hazır yazı tipi boyutları',
+  'System': 'Sistem',
+  'Profile photo': 'Profil fotoğrafı',
+  'Upload photo': 'Fotoğraf yükle',
+  'Change photo': 'Fotoğrafı değiştir',
+  'Remove photo': 'Fotoğrafı kaldır',
+  'Choose a PNG, JPEG or WebP up to 10 MB.': 'En fazla 10 MB boyutunda bir PNG, JPEG veya WebP seçin.',
+  'Clone, pull and push projects using a personal access token.': 'Kişisel erişim belirteciyle projeleri klonlayın, değişiklikleri çekin ve gönderin.',
+  'Active tokens · {count}': 'Etkin belirteçler · {count}',
+  'Manage tokens': 'Belirteçleri yönet',
+  'Unavailable': 'Kullanılamıyor',
+  'Import libraries as .bib files and refresh them in your projects.': 'Kitaplıkları .bib dosyası olarak içe aktarın ve projelerinizde güncelleyin.',
+  'Not connected': 'Bağlı değil',
+  'AI management': 'Yapay zekâ yönetimi',
+
   // Shell
   'Shared with me': 'Benimle paylaşılanlar',
   Workspace: 'Çalışma alanı',

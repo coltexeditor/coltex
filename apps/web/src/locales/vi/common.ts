@@ -1,6 +1,21 @@
 // Vietnamese messages, keyed by their English text. See lib/i18n.ts.
 // Shell, settings, and words used all over the app.
 const messages: Record<string, string> = {
+  'Font size presets': 'Cỡ chữ đặt sẵn',
+  'System': 'Hệ thống',
+  'Profile photo': 'Ảnh hồ sơ',
+  'Upload photo': 'Tải ảnh lên',
+  'Change photo': 'Đổi ảnh',
+  'Remove photo': 'Xóa ảnh',
+  'Choose a PNG, JPEG or WebP up to 10 MB.': 'Chọn ảnh PNG, JPEG hoặc WebP tối đa 10 MB.',
+  'Clone, pull and push projects using a personal access token.': 'Dùng mã truy cập cá nhân để sao chép dự án, kéo và đẩy thay đổi.',
+  'Active tokens · {count}': 'Mã đang hoạt động · {count}',
+  'Manage tokens': 'Quản lý mã',
+  'Unavailable': 'Không khả dụng',
+  'Import libraries as .bib files and refresh them in your projects.': 'Nhập thư viện dưới dạng tệp .bib và cập nhật trong dự án.',
+  'Not connected': 'Chưa kết nối',
+  'AI management': 'Quản lý AI',
+
   // Shell
   'Shared with me': 'Được chia sẻ với tôi',
   Workspace: 'Không gian làm việc',

@@ -35,9 +35,9 @@ const AdminNetworkPage = lazy(() => import('@/pages/admin/network').then(m => ({
 const AdminBackupsPage = lazy(() => import('@/pages/admin/backups').then(m => ({ default: m.AdminBackupsPage })))
 const AdminSignInsPage = lazy(() => import('@/pages/admin/sign-ins').then(m => ({ default: m.AdminSignInsPage })))
 const AdminUsersPage = lazy(() => import('@/pages/admin/users').then(m => ({ default: m.AdminUsersPage })))
+const SyncSettingsPage = lazy(() => import('@/pages/settings/sync').then(m => ({ default: m.SyncSettingsPage })))
 const AccountSettingsPage = lazy(() => import('@/pages/settings/account').then(m => ({ default: m.AccountSettingsPage })))
 const AppearanceSettingsPage = lazy(() => import('@/pages/settings/appearance').then(m => ({ default: m.AppearanceSettingsPage })))
-const SyncSettingsPage = lazy(() => import('@/pages/settings/sync').then(m => ({ default: m.SyncSettingsPage })))
 const GroupsSettingsPage = lazy(() => import('@/pages/settings/groups').then(m => ({ default: m.GroupsSettingsPage })))
 const AiSettingsPage = lazy(() => import('@/pages/settings/ai').then(m => ({ default: m.AiSettingsPage })))
 const SkillsSettingsPage = lazy(() => import('@/pages/settings/skills').then(m => ({ default: m.SkillsSettingsPage })))
@@ -106,7 +106,17 @@ function Routes() {
   useAccountTheme(session.isPending ? undefined : (session.data?.user.id ?? null))
   const userId = session.data?.user.id
   useEffect(() => {
-    if (userId) void loadAvatarHues()
+    if (!userId) return
+    void loadAvatarHues()
+    let loaded = Date.now()
+    const refresh = () => {
+      if (document.visibilityState === 'visible' && Date.now() - loaded > 60_000) {
+        loaded = Date.now()
+        void loadAvatarHues()
+      }
+    }
+    document.addEventListener('visibilitychange', refresh)
+    return () => document.removeEventListener('visibilitychange', refresh)
   }, [userId])
 
   useEffect(() => {
@@ -170,7 +180,10 @@ function Routes() {
     )
   }
   // Console pages are matched without their query (`#/admin/sign-ins?user=…`); a page that takes one reads it itself.
-  const page = route.split('?')[0]!
+  const [pathname, query] = route.split('?')
+  // Older bookmarks use a separate activity page or a connections section.
+  const legacy = pathname === '/settings' && new URLSearchParams(query).get('setting')
+  const page = pathname === '/settings/activity' ? '/settings' : legacy === 'connections' ? '/settings/sync' : pathname!
   return (
     <AppShell key={user.id} user={user} route={page}>
       <Suspense fallback={<Loading />}>{consolePage(page, user)}</Suspense>

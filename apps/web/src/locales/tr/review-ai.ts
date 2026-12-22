@@ -99,6 +99,7 @@ const messages: Record<string, string> = {
   'What options does the document class support?': 'Belge sınıfı hangi seçenekleri destekliyor?',
   'Ask anything': 'İstediğinizi sorun',
   'For what you’re looking at': 'Baktığınız içerik için',
+  'Agent': 'Agent',
   'Try asking': 'Şunları sormayı deneyin',
   '{n} files changed': '{n} dosya değişti',
   'test build: {n} errors': 'deneme derlemesi: {n} hata',

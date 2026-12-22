@@ -1,6 +1,21 @@
 // Japanese messages, keyed by their English text. See lib/i18n.ts.
 // Shell, settings, and words used all over the app.
 const messages: Record<string, string> = {
+  'Font size presets': 'フォントサイズの候補',
+  'System': 'システム',
+  'Profile photo': 'プロフィール画像',
+  'Upload photo': '画像をアップロード',
+  'Change photo': '画像を変更',
+  'Remove photo': '画像を削除',
+  'Choose a PNG, JPEG or WebP up to 10 MB.': '10 MB 以下の PNG、JPEG、WebP を選択してください。',
+  'Clone, pull and push projects using a personal access token.': '個人用アクセストークンでプロジェクトをクローン、プル、プッシュします。',
+  'Active tokens · {count}': '有効なトークン · {count}',
+  'Manage tokens': 'トークンを管理',
+  'Unavailable': '利用不可',
+  'Import libraries as .bib files and refresh them in your projects.': 'ライブラリを .bib ファイルとして取り込み、プロジェクト内で更新します。',
+  'Not connected': '未接続',
+  'AI management': 'AI 管理',
+
   // Shell
   'Shared with me': '共有されたプロジェクト',
   Workspace: 'ワークスペース',

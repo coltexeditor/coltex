@@ -1,10 +1,13 @@
-import { and, asc, count, eq, isNotNull } from 'drizzle-orm'
+import { randomUUID } from 'node:crypto'
+import { z } from 'zod'
+import { avatarPng } from '../avatar.ts'
+import { and, asc, count, eq, isNotNull, or } from 'drizzle-orm'
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod'
-import { LearnedWord, LearnedWords, LearnedWordsImport, LearnedWordsImported, AvatarHues, ThemeChoice, UserPreferences, UserPreferencesPatch } from '@coltex/shared'
+import { AVATAR_SIZE, LearnedWord, LearnedWords, LearnedWordsImport, LearnedWordsImported, AvatarHues, ThemeChoice, UserPreferences, UserPreferencesPatch } from '@coltex/shared'
 import { requireUser } from '../auth/fastify.ts'
 import { learnedWords, userPreferences } from '../db/schema.ts'
 import type { Deps } from '../deps.ts'
-import { BadRequestError } from '../errors.ts'
+import { BadRequestError, NotFoundError } from '../errors.ts'
 
 /** Generous for a personal dictionary; it is sent to the browser whenever the editor opens. */
 const MAX_LEARNED_WORDS = 10_000
@@ -12,7 +15,7 @@ const MAX_LEARNED_WORDS = 10_000
 /** The signed-in user's own settings: interface preferences and the spelling dictionary. */
 export const meRoutes: FastifyPluginAsyncZod<Deps> = async (app, { db }) => {
   const preferences = async (userId: string): Promise<UserPreferences> => {
-    const [row] = await db.select().from(userPreferences).where(eq(userPreferences.userId, userId))
+    const [row] = await db.select({ theme: userPreferences.theme, avatarHue: userPreferences.avatarHue }).from(userPreferences).where(eq(userPreferences.userId, userId))
     const theme = ThemeChoice.safeParse(row?.theme)
     // A theme that no longer exists reads as never chosen.
     return { theme: theme.success ? theme.data : null, avatarHue: row?.avatarHue ?? null }
@@ -30,6 +33,35 @@ export const meRoutes: FastifyPluginAsyncZod<Deps> = async (app, { db }) => {
         .onConflictDoUpdate({ target: userPreferences.userId, set: { ...set, updatedAt: new Date() } })
     }
     return preferences(userId)
+  })
+
+  // The directory stays small even with photos. Browsers fetch visible images by version.
+  app.get('/users/avatars', async req => {
+    requireUser(req)
+    return db.select({ id: userPreferences.userId, hue: userPreferences.avatarHue, photo: userPreferences.avatarId })
+      .from(userPreferences).where(or(isNotNull(userPreferences.avatarHue), isNotNull(userPreferences.avatarId)))
+  })
+
+  const bytes = AVATAR_SIZE ** 2 * 4
+  const photo = z.object({ pixels: z.string().length(4 * Math.ceil(bytes / 3)).nullable() })
+  app.put('/me/avatar', { schema: { body: photo }, bodyLimit: 100_000 }, async req => {
+    const userId = requireUser(req).id
+    const pixels = req.body.pixels === null ? null : Buffer.from(req.body.pixels, 'base64')
+    if (pixels && pixels.length !== bytes) throw new BadRequestError('Invalid image')
+    const set = pixels ? { avatarId: randomUUID(), avatar: await avatarPng(pixels) } : { avatarId: null, avatar: null }
+    await db.insert(userPreferences).values({ userId, ...set })
+      .onConflictDoUpdate({ target: userPreferences.userId, set: { ...set, updatedAt: new Date() } })
+    return { photo: set.avatarId }
+  })
+
+  app.get('/users/:id/avatars/:version', {
+    schema: { params: z.object({ id: z.string(), version: z.uuid() }) },
+  }, async (req, reply) => {
+    requireUser(req)
+    const [row] = await db.select({ data: userPreferences.avatar }).from(userPreferences)
+      .where(and(eq(userPreferences.userId, req.params.id), eq(userPreferences.avatarId, req.params.version)))
+    if (!row?.data) throw new NotFoundError('File not found')
+    return reply.type('image/png').header('cache-control', 'private, max-age=300').send(Buffer.from(row.data))
   })
 
   // Everyone's chosen avatar colour, for drawing anyone's avatar and cursor (ids and hues only).

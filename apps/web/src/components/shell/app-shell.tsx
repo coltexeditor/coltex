@@ -58,10 +58,10 @@ import {
 } from '@/components/ui/sidebar'
 import { UserAvatar } from '@/components/user-avatar'
 import { authClient, type SessionUser } from '@/lib/auth'
-import { intlLocale, t, tk } from '@/lib/i18n'
+import { t, tk } from '@/lib/i18n'
 import { useUnreadNotifications } from '@/lib/notifications'
 import { navigate } from '@/lib/router'
-import { adminItems, isSettingsRoute, personalItems, settingsItemActive, settingsTitle, type SettingsItem } from '@/pages/settings/nav'
+import { settingsTabs, settingsResults, adminItems, isSettingsRoute, personalItems, settingsItemActive, settingsTitle, type SettingsItem } from '@/pages/settings/nav'
 import { useAiAvailable } from '@/lib/ai'
 import { helpSection, helpSections, helpTitle, isHelpRoute } from '@/pages/help/nav'
 import { useTags } from '@/lib/tags'
@@ -167,9 +167,12 @@ function SettingsGroup({ label, items, route }: { label: string; items: Settings
       <SidebarMenu>
         {items.map(item => (
           <SidebarMenuItem key={item.href}>
-            <SidebarMenuButton asChild isActive={settingsItemActive(item, route)}>
-              <a href={item.href} aria-current={settingsItemActive(item, route) ? 'page' : undefined} title={t(item.title)}>
-                <span>{t(item.title)}</span>
+            <SidebarMenuButton asChild className={item.category ? 'h-auto py-2' : 'h-10 text-sm'} isActive={!item.category && settingsItemActive(item, route)}>
+              <a href={item.href} aria-current={!item.category && settingsItemActive(item, route) ? 'page' : undefined} title={t(item.title)}>
+                {item.category ? <span className="grid min-w-0 gap-0.5 whitespace-normal">
+                  <span className="text-xs text-muted-foreground">{t(item.category)} ›</span>
+                  <span className="font-medium">{t(item.title)}</span>
+                </span> : <span>{t(item.title)}</span>}
               </a>
             </SidebarMenuButton>
           </SidebarMenuItem>
@@ -186,20 +189,8 @@ function SettingsNav({ user, route }: { user: SessionUser; route: string }) {
   const matches = useRef<HTMLDivElement>(null)
   const { openMobile, isMobile, open } = useSidebar()
   useEffect(() => setQuery(''), [route])
-  const keywords: Record<string, string[]> = {
-    '/settings': [t('Profile'), t('Avatar colour'), t('Password'), t('Two-step verification'), t('Sign-in activity')],
-    '/settings/appearance': [t('Language'), t('Theme')],
-    '/settings/sync': ['Git', 'Zotero'],
-    '/settings/ai': ['MCP', t('Permissions')],
-    '/admin/ai': ['Pi', 'OpenAI', 'Anthropic'],
-    '/admin/backups': ['WebDAV', 'S3'],
-    '/admin/network': ['Tailscale', 'Cloudflare'],
-  }
-  const needle = query.trim().toLocaleLowerCase(intlLocale())
-  const match = (item: SettingsItem) => [t(item.title), item.title, ...(keywords[item.route] ?? [])]
-    .some(word => word.toLocaleLowerCase(intlLocale()).includes(needle))
-  const personal = personalItems(aiAvailable).filter(match)
-  const admin = adminItems(user).filter(match)
+  const personal = settingsResults(personalItems(aiAvailable), query)
+  const admin = settingsResults(adminItems(user), query)
   return (
     <>
       <SidebarGroup>
@@ -380,6 +371,56 @@ function AppSidebar({ user, route }: { user: SessionUser; route: string }) {
 /** The console layout: sidebar, top bar, and the animated page area. */
 export function AppShell({ user, route, children }: { user: SessionUser; route: string; children: ReactNode }) {
   const trail = crumbs(route, user)
+  const tabs = settingsTabs(route, user)
+  const content = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!isSettingsRoute(route, user)) return
+    const container = content.current!
+    let timer: number | undefined
+    let highlighted: HTMLElement | undefined
+    let observer: MutationObserver | undefined
+    const clear = () => {
+      window.clearTimeout(timer)
+      observer?.disconnect()
+      highlighted?.removeAttribute('data-located')
+    }
+    const locate = () => {
+      clear()
+      const [page, query] = window.location.hash.slice(1).split('?')
+      const legacyActivity = page === '/settings/activity' && route === '/settings'
+      if (page !== route && !legacyActivity) return
+      const anchor = legacyActivity ? 'activity' : new URLSearchParams(query).get('setting') ?? ''
+      if (!anchor || !/^[a-z0-9-]+$/.test(anchor)) return
+      const reveal = () => {
+        const element = container.querySelector<HTMLElement>('[data-setting="' + anchor + '"]')
+        if (!element) return
+        observer?.disconnect()
+        highlighted = element
+        element.tabIndex = -1
+        element.focus({ preventScroll: true })
+        element.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
+        element.dataset.located = 'true'
+        timer = window.setTimeout(clear, 2300)
+      }
+      observer = new MutationObserver(reveal)
+      observer.observe(container, { childList: true, subtree: true })
+      timer = window.setTimeout(clear, 8000)
+      reveal()
+    }
+    // A second click on the same result does not fire hashchange.
+    const repeat = (event: MouseEvent) => {
+      const link = event.target instanceof Element && event.target.closest('a')
+      if (link && link.hash === location.hash && link.hash.includes('?setting=')) locate()
+    }
+    locate()
+    window.addEventListener('hashchange', locate)
+    document.addEventListener('click', repeat)
+    return () => {
+      clear()
+      window.removeEventListener('hashchange', locate)
+      document.removeEventListener('click', repeat)
+    }
+  }, [route, user])
   const pageKey = route
   const inWorkspace = !isSettingsRoute(route, user) && !isHelpRoute(route)
   const list = useProjectList(inWorkspace ? route : null)
@@ -403,7 +444,7 @@ export function AppShell({ user, route, children }: { user: SessionUser; route: 
                     <Fragment key={c.label}>
                       {i > 0 && <BreadcrumbSeparator />}
                       <BreadcrumbItem>
-                        {c.href && i < trail.length - 1 ? <BreadcrumbLink href={c.href}>{c.label}</BreadcrumbLink> : <BreadcrumbPage>{c.label}</BreadcrumbPage>}
+                        {c.href && i < trail.length - 1 ? <BreadcrumbLink href={c.href}>{c.label}</BreadcrumbLink> : <BreadcrumbPage className="text-base font-semibold tracking-tight">{c.label}</BreadcrumbPage>}
                       </BreadcrumbItem>
                     </Fragment>
                   ))}
@@ -419,14 +460,18 @@ export function AppShell({ user, route, children }: { user: SessionUser; route: 
               </div>
             )}
           </header>
-          <div key={pageKey} className="min-h-0 flex-1 overflow-y-auto">
+          <div ref={content} key={pageKey} className="min-h-0 flex-1 overflow-y-auto">
             {/* Enter-only transition: the next page mounts at once (no waiting on an exit animation). */}
             <motion.div
               initial={{ opacity: 0, y: 4 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.16, ease: 'easeOut' }}
-              className="w-full px-4 py-6 md:px-6"
+              className="mx-auto w-full max-w-[108rem] px-4 py-6 md:px-6"
             >
+              {tabs.length > 0 && <nav aria-label={settingsTitle(route)} className="sticky -top-6 z-10 -mx-1 mb-5 flex flex-wrap gap-1 border-b bg-background px-1 pt-6 -mt-6">
+                {tabs.map(item => <a key={item.href} href={item.href} aria-current={item.route === route ? 'page' : undefined}
+                  className="border-b-2 border-transparent px-2 sm:px-4 py-2.5 text-sm font-medium text-muted-foreground hover:text-foreground aria-[current=page]:border-primary aria-[current=page]:text-primary">{t(item.title)}</a>)}
+              </nav>}
               {children}
             </motion.div>
           </div>

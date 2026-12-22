@@ -9,7 +9,7 @@ import { cleanShortcuts, type CustomShortcuts } from './shortcuts.ts'
  */
 export type EditorSettings = {
   fontSize: number
-  fontFamily: 'monospace' | 'sans'
+  fontFamily: keyof typeof FONT_FAMILIES
   lineHeight: 'compact' | 'normal' | 'wide'
   keybindings: 'default' | 'vim' | 'emacs'
   /** Colours of the source (lib/editor-themes.ts). */
@@ -25,10 +25,20 @@ export type EditorSettings = {
   shortcuts: CustomShortcuts
 }
 
-export const FONT_SIZES = [12, 13, 14, 15, 16, 18, 20, 24]
+export const FONT_SIZES = [12, 13, 14, 15, 16, 17, 18, 20, 22, 24, 28, 32]
+export const FONT_FAMILIES = {
+  monospace: 'var(--font-mono)',
+  sans: 'var(--font-sans)',
+  system: 'system-ui, sans-serif',
+  courier: '"Courier New", "Liberation Mono", monospace',
+  georgia: 'Georgia, "Times New Roman", serif',
+  times: '"Times New Roman", "Liberation Serif", serif',
+}
+export const validFontSize = (size: unknown): size is number =>
+  typeof size === 'number' && Number.isInteger(size) && size >= 10 && size <= 48
 
 export const DEFAULT_EDITOR_SETTINGS: EditorSettings = {
-  fontSize: 15,
+  fontSize: 16,
   fontFamily: 'monospace',
   lineHeight: 'normal',
   keybindings: 'default',
@@ -53,8 +63,8 @@ function load(): EditorSettings {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Record<keyof EditorSettings, unknown>>
     const bool = (v: unknown, fallback: boolean) => (typeof v === 'boolean' ? v : fallback)
     return {
-      fontSize: FONT_SIZES.includes(saved.fontSize as number) ? (saved.fontSize as number) : d.fontSize,
-      fontFamily: oneOf(saved.fontFamily, ['monospace', 'sans'] as const, d.fontFamily),
+      fontSize: validFontSize(saved.fontSize) ? saved.fontSize : d.fontSize,
+      fontFamily: oneOf(saved.fontFamily, Object.keys(FONT_FAMILIES) as EditorSettings['fontFamily'][], d.fontFamily),
       lineHeight: oneOf(saved.lineHeight, ['compact', 'normal', 'wide'] as const, d.lineHeight),
       keybindings: oneOf(saved.keybindings, ['default', 'vim', 'emacs'] as const, d.keybindings),
       editorTheme: isEditorTheme(saved.editorTheme) ? saved.editorTheme : d.editorTheme,

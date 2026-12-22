@@ -1,6 +1,21 @@
 // Korean messages, keyed by their English text. See lib/i18n.ts.
 // Shell, settings, and words used all over the app.
 const messages: Record<string, string> = {
+  'Font size presets': '글자 크기 목록',
+  'System': '시스템',
+  'Profile photo': '프로필 사진',
+  'Upload photo': '사진 업로드',
+  'Change photo': '사진 변경',
+  'Remove photo': '사진 삭제',
+  'Choose a PNG, JPEG or WebP up to 10 MB.': '10 MB 이하의 PNG, JPEG 또는 WebP 파일을 선택하세요.',
+  'Clone, pull and push projects using a personal access token.': '개인 액세스 토큰으로 프로젝트를 복제하고 풀 및 푸시합니다.',
+  'Active tokens · {count}': '활성 토큰 · {count}',
+  'Manage tokens': '토큰 관리',
+  'Unavailable': '사용 불가',
+  'Import libraries as .bib files and refresh them in your projects.': '라이브러리를 .bib 파일로 가져와 프로젝트에서 갱신합니다.',
+  'Not connected': '연결 안 됨',
+  'AI management': 'AI 관리',
+
   // Shell
   'Shared with me': '나와 공유됨',
   Workspace: '작업 공간',

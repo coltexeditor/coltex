@@ -1,6 +1,21 @@
 // Russian messages, keyed by their English text. See lib/i18n.ts.
 // Shell, settings, and words used all over the app.
 const messages: Record<string, string> = {
+  'Font size presets': 'Размеры шрифта',
+  'System': 'Системный',
+  'Profile photo': 'Фото профиля',
+  'Upload photo': 'Загрузить фото',
+  'Change photo': 'Изменить фото',
+  'Remove photo': 'Удалить фото',
+  'Choose a PNG, JPEG or WebP up to 10 MB.': 'Выберите PNG, JPEG или WebP размером до 10 МБ.',
+  'Clone, pull and push projects using a personal access token.': 'Клонируйте проекты, получайте и отправляйте изменения с помощью личного токена доступа.',
+  'Active tokens · {count}': 'Активные токены · {count}',
+  'Manage tokens': 'Управление токенами',
+  'Unavailable': 'Недоступно',
+  'Import libraries as .bib files and refresh them in your projects.': 'Импортируйте библиотеки как файлы .bib и обновляйте их в проектах.',
+  'Not connected': 'Не подключено',
+  'AI management': 'Управление ИИ',
+
   // Shell
   'Shared with me': 'Доступные мне',
   Workspace: 'Рабочая область',

@@ -295,6 +295,13 @@
       "when": 1793077400592,
       "tag": "0041_template_only_projects",
       "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1797933951291,
+      "tag": "0042_profile_avatars",
+      "breakpoints": true
     }
   ]
 }

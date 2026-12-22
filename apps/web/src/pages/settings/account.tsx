@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Check, History, KeyRound, Mail, ShieldCheck, User } from 'lucide-react'
 import { toast } from 'sonner'
-import { passwordProblem } from '@coltex/shared'
+import { AVATAR_SIZE, passwordProblem } from '@coltex/shared'
 import { PasswordInput } from '@/components/auth/PasswordInput'
 import { PasswordStrength } from '@/components/auth/PasswordStrength'
 import { Badge } from '@/components/ui/badge'
@@ -15,13 +15,62 @@ import { Spinner } from '@/components/ui/spinner'
 import { UserAvatar } from '@/components/user-avatar'
 import { SignInList } from '@/components/sign-in-list'
 import { TwoFactorCard } from './two-factor'
-import { api } from '@/lib/api'
+import { api, bytesToBase64 } from '@/lib/api'
 import { authClient, type SessionUser } from '@/lib/auth'
-import { defaultHue, hueColor, showOwnAvatarHue } from '@/lib/avatar-colors'
+import { avatarUrl, defaultHue, hueColor, showOwnAvatarHue, showOwnPhoto, useAvatarHues } from '@/lib/avatar-colors'
 import { authErrorText } from '@/lib/auth-errors'
 import { t } from '@/lib/i18n'
 import { ROLE_NAME } from '@/lib/roles'
 import { cn } from '@/lib/utils'
+
+/** Crop and downsample locally so the original photo never leaves the device. */
+async function readPhoto(file: File) {
+  if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 10 * 1024 ** 2) throw new Error()
+  const image = await createImageBitmap(file)
+  try {
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = AVATAR_SIZE
+    const ctx = canvas.getContext('2d')!
+    const size = Math.min(image.width, image.height)
+    ctx.imageSmoothingQuality = 'high'
+    ctx.drawImage(image, (image.width - size) / 2, (image.height - size) / 2, size, size, 0, 0, AVATAR_SIZE, AVATAR_SIZE)
+    const pixels = ctx.getImageData(0, 0, AVATAR_SIZE, AVATAR_SIZE).data
+    return bytesToBase64(pixels)
+  } finally {
+    image.close()
+  }
+}
+
+function PhotoPicker({ id }: { id: string }) {
+  useAvatarHues()
+  const input = useRef<HTMLInputElement>(null)
+  const [busy, setBusy] = useState(false)
+  const change = async (file?: File) => {
+    setBusy(true)
+    try {
+      const pixels = file ? await readPhoto(file).catch(() => { throw new Error(t('Choose a PNG, JPEG or WebP up to 10 MB.')) }) : null
+      const { photo } = await api.setAvatar(pixels)
+      showOwnPhoto(id, photo)
+    } catch (e) {
+      toast.error((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div data-setting="photo" className="flex flex-wrap items-center gap-2">
+      <input type="file" hidden ref={input} accept="image/png,image/jpeg,image/webp" onChange={e => {
+        const file = e.target.files?.[0]
+        e.target.value = ''
+        if (file) void change(file)
+      }} />
+      <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => input.current?.click()}>
+        {busy && <Spinner />}{avatarUrl(id) ? t('Change photo') : t('Upload photo')}
+      </Button>
+      {avatarUrl(id) && <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => void change()}>{t('Remove photo')}</Button>}
+    </div>
+  )
+}
 
 /** The hues offered for avatars: around the wheel, each dark enough for white initials. */
 const AVATAR_HUES = [0, 25, 45, 90, 145, 170, 190, 215, 240, 265, 290, 325]
@@ -94,14 +143,14 @@ function ProfileCard({ user }: { user: SessionUser }) {
   }
 
   return (
-    <Card>
+    <Card data-setting="profile">
       <form onSubmit={save} className="contents">
         <CardHeader>
           <CardTitle>{t('Profile')}</CardTitle>
         </CardHeader>
         <CardContent>
           <div className="mb-5 flex items-center gap-3">
-            <UserAvatar id={user.id} name={name || user.name} className="size-12 rounded-xl text-base" />
+            <UserAvatar id={user.id} name={name || user.name} className="size-16 shrink-0 rounded-xl text-base" />
             <div className="grid min-w-0 gap-1 text-sm wrap-anywhere">
               <div className="flex flex-wrap items-center gap-2 font-medium">
                 {user.name}
@@ -111,10 +160,11 @@ function ProfileCard({ user }: { user: SessionUser }) {
                 </Badge>
               </div>
               <span className="text-muted-foreground">{user.email}</span>
+              <PhotoPicker id={user.id} />
             </div>
           </div>
           <FieldGroup>
-            <Field>
+            <Field data-setting="name">
               <FieldLabel htmlFor="settings-name">{t('Name')}</FieldLabel>
               <InputGroup>
                 <InputGroupInput id="settings-name" autoComplete="name" required value={name} onChange={e => setName(e.target.value)} />
@@ -123,7 +173,7 @@ function ProfileCard({ user }: { user: SessionUser }) {
                 </InputGroupAddon>
               </InputGroup>
             </Field>
-            <Field data-disabled>
+            <Field data-setting="email" data-disabled>
               <FieldLabel htmlFor="settings-email">{t('Email')}</FieldLabel>
               <InputGroup data-disabled>
                 <InputGroupInput id="settings-email" value={user.email} readOnly disabled />
@@ -132,7 +182,7 @@ function ProfileCard({ user }: { user: SessionUser }) {
                 </InputGroupAddon>
               </InputGroup>
             </Field>
-            <Field>
+            <Field data-setting="colour">
               <FieldLabel id="settings-avatar-colour">{t('Avatar colour')}</FieldLabel>
               <AvatarColorPicker user={user} />
             </Field>
@@ -175,7 +225,7 @@ function PasswordCard() {
   }
 
   return (
-    <Card>
+    <Card data-setting="password">
       <form onSubmit={save} className="contents">
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
@@ -219,23 +269,20 @@ function PasswordCard() {
 export function AccountSettingsPage({ user }: { user: SessionUser }) {
   const loadSignIns = useCallback((page: number) => api.mySignIns(page), [])
   return (
-    <>
-      {/* Side by side, one height: the shorter card keeps its button at the bottom. */}
-      <div className="grid grid-cols-1 gap-4 md:gap-6 xl:grid-cols-2">
-        <div className="grid min-w-0 gap-4 md:gap-6">
-          <ProfileCard user={user} />
-          <TwoFactorCard user={user} />
-        </div>
-        <PasswordCard />
+    <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+      <div className="grid min-w-0 gap-4">
+        <ProfileCard user={user} />
+        <TwoFactorCard user={user} />
       </div>
-      <Card className="mt-4 gap-0 overflow-hidden pb-0 md:mt-6">
-        <CardHeader className="pb-4">
+      <PasswordCard />
+      <Card className="col-span-full gap-0 overflow-hidden pb-0">
+        <CardHeader data-setting="activity" className="pb-4">
           <CardTitle className="flex items-center gap-2">
             <History className="size-4 text-muted-foreground" /> {t('Sign-in activity')}
           </CardTitle>
         </CardHeader>
         <SignInList load={loadSignIns} />
       </Card>
-    </>
+    </div>
   )
 }

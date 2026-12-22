@@ -867,6 +867,7 @@ export type ThemeChoice = z.infer<typeof ThemeChoice>
 /** The hue of a person's avatar and cursor colour (hsl(hue 70% 42%)), chosen in their profile. */
 export const AvatarHue = z.number().int().min(0).max(359)
 /** A person's settings kept with their account; null: never chosen (the default: Light, a hue made from their id). */
+export const AVATAR_SIZE = 128
 export const UserPreferences = z.object({ theme: ThemeChoice.nullable(), avatarHue: AvatarHue.nullable() })
 export type UserPreferences = z.infer<typeof UserPreferences>
 /** Change some of them; what is left out stays. */

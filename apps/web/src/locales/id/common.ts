@@ -1,6 +1,21 @@
 // Indonesian messages, keyed by their English text. See lib/i18n.ts.
 // Shell, settings, and words used all over the app.
 const messages: Record<string, string> = {
+  'Font size presets': 'Pilihan ukuran font',
+  'System': 'Sistem',
+  'Profile photo': 'Foto profil',
+  'Upload photo': 'Unggah foto',
+  'Change photo': 'Ganti foto',
+  'Remove photo': 'Hapus foto',
+  'Choose a PNG, JPEG or WebP up to 10 MB.': 'Pilih gambar PNG, JPEG, atau WebP hingga 10 MB.',
+  'Clone, pull and push projects using a personal access token.': 'Gunakan token akses pribadi untuk melakukan clone, pull, dan push proyek.',
+  'Active tokens · {count}': 'Token aktif · {count}',
+  'Manage tokens': 'Kelola token',
+  'Unavailable': 'Tidak tersedia',
+  'Import libraries as .bib files and refresh them in your projects.': 'Impor pustaka sebagai berkas .bib dan perbarui di proyek Anda.',
+  'Not connected': 'Belum terhubung',
+  'AI management': 'Pengelolaan AI',
+
   // Shell
   'Shared with me': 'Dibagikan dengan saya',
   Workspace: 'Ruang kerja',

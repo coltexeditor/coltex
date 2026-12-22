@@ -1,6 +1,21 @@
 // Spanish messages, keyed by their English text. See lib/i18n.ts.
 // Shell, settings, and words used all over the app.
 const messages: Record<string, string> = {
+  'Font size presets': 'Tamaños de letra predefinidos',
+  'System': 'Sistema',
+  'Profile photo': 'Foto de perfil',
+  'Upload photo': 'Subir foto',
+  'Change photo': 'Cambiar foto',
+  'Remove photo': 'Quitar foto',
+  'Choose a PNG, JPEG or WebP up to 10 MB.': 'Elige una imagen PNG, JPEG o WebP de hasta 10 MB.',
+  'Clone, pull and push projects using a personal access token.': 'Clona proyectos y usa pull y push con un token de acceso personal.',
+  'Active tokens · {count}': 'Tokens activos · {count}',
+  'Manage tokens': 'Gestionar tokens',
+  'Unavailable': 'No disponible',
+  'Import libraries as .bib files and refresh them in your projects.': 'Importa bibliotecas como archivos .bib y actualízalas en tus proyectos.',
+  'Not connected': 'Sin conexión',
+  'AI management': 'Gestión de IA',
+
   // Shell
   'Shared with me': 'Compartidos conmigo',
   Workspace: 'Espacio de trabajo',

@@ -406,7 +406,7 @@ function ProjectTable({
                       <div className="min-w-0 flex-1 space-y-0.5 py-1">
                         <a
                           href={`#/project/${p.id}`} data-project={p.id} title={p.name}
-                          className="block truncate rounded-sm font-medium hover:text-primary focus-visible:ring-2 focus-visible:ring-ring"
+                          className="block max-h-28 overflow-y-auto rounded-sm font-medium whitespace-normal wrap-anywhere hover:text-primary focus-visible:ring-2 focus-visible:ring-ring"
                           onClick={e => e.stopPropagation()}
                         >{p.name}</a>
                         <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">

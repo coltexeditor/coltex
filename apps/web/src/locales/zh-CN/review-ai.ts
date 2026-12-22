@@ -99,6 +99,7 @@ const messages: Record<string, string> = {
   'What options does the document class support?': '这个文档类支持哪些选项？',
   'Ask anything': '有问题尽管问',
   'For what you’re looking at': '与当前内容相关',
+  'Agent': 'Agent',
   'Try asking': '试着问问',
   '{n} files changed': '修改了 {n} 个文件',
   'test build: {n} errors': '试编译：{n} 个错误',

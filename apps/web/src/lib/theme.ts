@@ -110,9 +110,16 @@ export function useAccountTheme(userId: string | null | undefined): void {
     const local = cached()
     if (local?.user === userId) show(local.theme)
     let gone = false
+    const sync = (event: StorageEvent) => {
+      if (event.key !== STORAGE_KEY || event.storageArea !== localStorage) return
+      const latest = cached()
+      if (latest?.user === userId && latest.theme !== choice) show(latest.theme)
+    }
+    window.addEventListener('storage', sync)
+    const initial = state
     api.preferences().then(
       ({ theme }) => {
-        if (gone) return
+        if (gone || initial !== state) return
         if (theme) {
           remember(userId, theme)
           show(theme)
@@ -128,6 +135,7 @@ export function useAccountTheme(userId: string | null | undefined): void {
     )
     return () => {
       gone = true
+      window.removeEventListener('storage', sync)
     }
   }, [userId])
 }

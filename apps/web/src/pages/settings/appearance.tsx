@@ -52,12 +52,12 @@ export function AppearanceSettingsPage() {
 
   return (
     <>
-      <div className="grid grid-cols-1 items-start gap-4 md:gap-6 xl:grid-cols-2">
-        <Card className="@container min-w-0">
+      <div className="grid grid-cols-1 gap-5 md:gap-6 xl:grid-cols-[1.05fr_1fr]">
+        <Card data-setting="theme" className="@container min-w-0">
           <CardHeader>
             <CardTitle>{t('Theme')}</CardTitle>
           </CardHeader>
-          <CardContent className="grid grid-cols-2 gap-3 @md:grid-cols-3">
+          <CardContent className="grid flex-1 grid-cols-2 gap-4 @md:grid-cols-3">
             {THEMES.map(x => (
               <button
                 key={x.id}
@@ -69,7 +69,7 @@ export function AppearanceSettingsPage() {
                   theme === x.id && 'border-primary bg-accent/50 ring-2 ring-primary/25',
                 )}
               >
-                <div className="flex aspect-[4/3] w-full">
+                <div className="flex min-h-24 w-full flex-1">
                   <Preview palette={PALETTES[x.id]} />
                 </div>
                 <span className="flex items-center gap-1.5 px-0.5 font-medium wrap-anywhere">
@@ -80,11 +80,11 @@ export function AppearanceSettingsPage() {
             ))}
           </CardContent>
         </Card>
-        <Card>
+        <Card data-setting="language" className="@container min-w-0">
           <CardHeader>
             <CardTitle>{t('Language')}</CardTitle>
           </CardHeader>
-          <CardContent className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-2">
+          <CardContent className="grid grid-cols-1 gap-3 @sm:grid-cols-2">
             {LOCALES.map(x => (
               <button
                 key={x.id}
@@ -93,7 +93,7 @@ export function AppearanceSettingsPage() {
                 onClick={() => void setLocale(x.id)}
                 aria-pressed={locale === x.id}
                 className={cn(
-                  'flex items-center gap-2 rounded-lg border px-3 py-2 text-left text-sm transition-colors hover:border-primary/50 focus-visible:ring-2 focus-visible:ring-ring',
+                  'flex min-h-11 items-center gap-2 rounded-lg border px-4 py-2.5 text-left text-sm transition-colors hover:border-primary/50 focus-visible:ring-2 focus-visible:ring-ring',
                   locale === x.id && 'border-primary bg-accent/50 ring-2 ring-primary/25',
                 )}
               >
