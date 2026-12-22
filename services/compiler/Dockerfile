@@ -16,8 +16,8 @@ ARG TEXLIVE_STANDARD=texlive/texlive:latest@sha256:540d736c78e2803cdd7b6a196bd21
 ARG TEXLIVE_FULL=texlive/texlive:latest-full-doc-src@sha256:acee1c3f738c681f1c3014621bbd4fcbb9412cfc10cfb0d70e5bab805843bf8a
 
 # ---- Install the worker's Node dependencies ----
-FROM node:24-trixie-slim AS deps
-RUN npm install -g pnpm@11.26.0
+FROM node:26-trixie-slim AS deps
+RUN npm install -g pnpm@12.30.1
 WORKDIR /app
 COPY pnpm-workspace.yaml package.json pnpm-lock.yaml tsconfig.base.json ./
 COPY patches patches

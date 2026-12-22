@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
-FROM node:24-trixie-slim AS base
-RUN npm install -g pnpm@11.26.0
+FROM node:26-trixie-slim AS base
+RUN npm install -g pnpm@12.30.1
 WORKDIR /app
 COPY pnpm-workspace.yaml package.json pnpm-lock.yaml tsconfig.base.json ./
 COPY patches patches
