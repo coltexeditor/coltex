@@ -101,6 +101,7 @@ type Props = {
   metadata?: Metadata
   onChange: (content: string) => void
   onSave: () => void
+  onLocate: () => void
   /** Ctrl/Cmd+F (or the person's key for Search), with the selected text; without it the editor's own find panel opens. */
   onFind?: (selection: string) => void
   /** The selected line range changed (undefined when nothing is selected). */
@@ -304,9 +305,10 @@ const EDITING: ShortcutCommand[] = ['bold', 'italic', 'toggleComment', 'deleteLi
  * keymap. A default key whose command was moved elsewhere does nothing (unless
  * it is now another command's key, which comes first).
  */
-function shortcutKeymap(custom: CustomShortcuts, readOnly: boolean, actions: { save: Command; find: Command }): Extension {
+function shortcutKeymap(custom: CustomShortcuts, readOnly: boolean, actions: { save: Command; find: Command; locate: Command }): Extension {
   const run: Record<ShortcutCommand, Command> = {
     compile: actions.save,
+    locate: actions.locate,
     search: actions.find,
     bold: toggleBold,
     italic: toggleItalic,
@@ -359,18 +361,22 @@ const diagnosticsTheme = EditorView.theme({
 })
 
 export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEditor(
-  { docKey, path, collab, readOnly = false, metadata, onChange, onSave, onFind, onSelectionChange, review, proposal, spelling, visual = false, visualFiles, annotations },
+  { docKey, path, collab, readOnly = false, metadata, onChange, onSave, onLocate, onFind, onSelectionChange, review, proposal, spelling, visual = false, visualFiles, annotations },
   ref,
 ) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView>(null)
   // Keep latest callbacks without rebuilding the editor.
-  const callbacks = useRef({ onChange, onSave, onSelectionChange, onFind })
-  callbacks.current = { onChange, onSave, onSelectionChange, onFind }
+  const callbacks = useRef({ onChange, onSave, onLocate, onSelectionChange, onFind })
+  callbacks.current = { onChange, onSave, onLocate, onSelectionChange, onFind }
   // Stable, so the shortcut keymap can be rebuilt without the editor.
-  const shortcutActions = useRef<{ save: Command; find: Command }>({
+  const shortcutActions = useRef<{ save: Command; find: Command; locate: Command }>({
     save: () => {
       callbacks.current.onSave()
+      return true
+    },
+    locate: () => {
+      callbacks.current.onLocate()
       return true
     },
     find: view => {

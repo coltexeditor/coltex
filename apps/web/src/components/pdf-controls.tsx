@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { ChevronDown, ChevronUp, Minus, Plus, Search, X } from 'lucide-react'
-import { FindState, type PDFViewer } from 'pdfjs-dist/web/pdf_viewer.mjs'
+import { FindState, SpreadMode, type PDFViewer } from 'pdfjs-dist/web/pdf_viewer.mjs'
 import { t } from '../lib/i18n.ts'
 import { Button } from './ui/button.tsx'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from './ui/dropdown-menu.tsx'
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from './ui/dropdown-menu.tsx'
 
 type Matches = { current: number; total: number }
 
@@ -11,6 +11,7 @@ type Matches = { current: number; total: number }
 export function PdfControls({ viewer, documentId }: { viewer: PDFViewer; documentId: number }) {
   const [page, setPage] = useState(viewer.currentPageNumber)
   const [editing, setEditing] = useState<string>()
+  const [paired, setPaired] = useState(viewer.spreadMode === SpreadMode.ODD)
   const [scale, setScale] = useState(viewer.currentScale)
   const [search, setSearch] = useState(false)
   const [query, setQuery] = useState('')
@@ -35,18 +36,22 @@ export function PdfControls({ viewer, documentId }: { viewer: PDFViewer; documen
   useEffect(() => {
     const changePage = () => setPage(viewer.currentPageNumber)
     const changeScale = () => setScale(viewer.currentScale)
+    const changeSpread = () => setPaired(viewer.spreadMode === SpreadMode.ODD)
     const count = (event: { matchesCount: Matches; state?: number }) => {
       if (event.state !== FindState.PENDING) setMatches(event.matchesCount)
     }
     changePage()
     changeScale()
+    changeSpread()
     bus.on('pagechanging', changePage)
     bus.on('scalechanging', changeScale)
+    bus.on('spreadmodechanged', changeSpread)
     bus.on('updatefindmatchescount', count)
     bus.on('updatefindcontrolstate', count)
     return () => {
       bus.off('pagechanging', changePage)
       bus.off('scalechanging', changeScale)
+      bus.off('spreadmodechanged', changeSpread)
       bus.off('updatefindmatchescount', count)
       bus.off('updatefindcontrolstate', count)
     }
@@ -69,13 +74,15 @@ export function PdfControls({ viewer, documentId }: { viewer: PDFViewer; documen
     if (Number.isInteger(number) && number > 0 && number <= viewer.pagesCount) viewer.currentPageNumber = number
     setEditing(undefined)
   }
+  const first = paired && page % 2 === 0 ? page - 1 : page
+  const step = paired ? 2 : 1
   const icon = 'size-7 shrink-0'
   const fit = viewer.currentScaleValue === 'page-fit' ? t('Fit page') : viewer.currentScaleValue === 'page-width' ? t('Fit width') : undefined
   return (
     <div className="@container/pdfbar shrink-0 border-b bg-card text-xs text-muted-foreground">
       <div className="flex h-8 items-center gap-0.5 px-1">
-        <Button size="icon-sm" className={`${icon} hidden @[23rem]/pdfbar:flex`} variant="ghost" aria-label={t('Previous page')} title={t('Previous page')} disabled={page <= 1} onClick={() => go(page - 1)}><ChevronUp /></Button>
-        <Button size="icon-sm" className={`${icon} hidden @[23rem]/pdfbar:flex`} variant="ghost" aria-label={t('Next page')} title={t('Next page')} disabled={page >= viewer.pagesCount} onClick={() => go(page + 1)}><ChevronDown /></Button>
+        <Button size="icon-sm" className={`${icon} hidden @[23rem]/pdfbar:flex`} variant="ghost" aria-label={t('Previous page')} title={t('Previous page')} disabled={first <= 1} onClick={() => go(first - step)}><ChevronUp /></Button>
+        <Button size="icon-sm" className={`${icon} hidden @[23rem]/pdfbar:flex`} variant="ghost" aria-label={t('Next page')} title={t('Next page')} disabled={first + step > viewer.pagesCount} onClick={() => go(first + step)}><ChevronDown /></Button>
         <input className="h-6 w-10 rounded border bg-background text-center text-foreground tabular-nums" inputMode="numeric" aria-label={t('Page number')}
           value={editing ?? page} onFocus={e => e.currentTarget.select()} onChange={e => setEditing(e.target.value)} onBlur={() => setEditing(undefined)}
           onKeyDown={e => {
@@ -94,6 +101,13 @@ export function PdfControls({ viewer, documentId }: { viewer: PDFViewer; documen
           <DropdownMenuContent align="end">
             <DropdownMenuItem onSelect={() => { viewer.currentScaleValue = 'page-width' }}>{t('Fit width')}</DropdownMenuItem>
             <DropdownMenuItem onSelect={() => { viewer.currentScaleValue = 'page-fit' }}>{t('Fit page')}</DropdownMenuItem>
+            {viewer.pagesCount > 1 && (
+              <DropdownMenuCheckboxItem checked={paired} onCheckedChange={checked => {
+                // Fit both pages even if the previous view used a fixed percentage.
+                if (viewer.currentScaleValue !== 'page-fit') viewer.currentScaleValue = 'page-width'
+                viewer.spreadMode = checked ? SpreadMode.ODD : SpreadMode.NONE
+              }}>{t('Two pages side by side')}</DropdownMenuCheckboxItem>
+            )}
             <DropdownMenuSeparator />
             {[50, 75, 100, 125, 150, 200].map(percent => (
               <DropdownMenuItem key={percent} onSelect={() => { viewer.currentScale = percent / 100 }}>{percent}%</DropdownMenuItem>

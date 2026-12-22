@@ -3,7 +3,7 @@ import { Crosshair, Download, PanelRightClose, Play, ScrollText } from 'lucide-r
 import { OUTPUT, type CompileResult } from '@coltex/shared'
 import { api } from '../lib/api.ts'
 import { t } from '../lib/i18n.ts'
-import { PING_MS, pdfChannel, type EditorMessage, type PdfWindowMessage } from '../lib/pdf-window.ts'
+import { PING_MS, listenForPdfMessages, sendPdfMessage, type EditorMessage, type PdfWindowMessage } from '../lib/pdf-window.ts'
 import { LogPanel, type BuildPanel } from './LogPanel.tsx'
 import { PdfViewer, type PdfViewerHandle } from './PdfViewer.tsx'
 import { Badge } from './ui/badge.tsx'
@@ -24,19 +24,16 @@ export function PdfWindowPage({ projectId }: { projectId: string }) {
   const [buildPanel, setBuildPanel] = useState<BuildPanel>(null)
   const showLogs = buildPanel === 'logs'
   const pdf = useRef<PdfViewerHandle>(null)
-  const channel = useRef<BroadcastChannel>(null)
-  const send = (message: PdfWindowMessage) => channel.current?.postMessage(message)
+  const send = (message: PdfWindowMessage) => sendPdfMessage(window.opener, projectId, message)
 
   /** False once the editor took the PDF back (if this window couldn't close itself). */
   const [active, setActive] = useState(true)
 
   useEffect(() => {
     if (!active) return
-    const ch = pdfChannel(projectId)
-    channel.current = ch
     let lastHeard = 0
-    ch.onmessage = (e: MessageEvent<EditorMessage>) => {
-      const m = e.data
+    const stop = listenForPdfMessages<EditorMessage>(projectId, (source, m) => {
+      if (source !== window.opener) return
       if (m.type === 'close') {
         setActive(false)
         window.close()
@@ -53,21 +50,20 @@ export function PdfWindowPage({ projectId }: { projectId: string }) {
         setBuildPanel(null)
         pdf.current?.showPositions(m.positions)
       }
-    }
-    ch.postMessage({ type: 'hello' } satisfies PdfWindowMessage)
+    })
+    send({ type: 'hello' })
     const timer = window.setInterval(() => {
-      ch.postMessage({ type: 'ping' } satisfies PdfWindowMessage)
+      send({ type: 'ping' })
       // An editor that stopped answering (closed, reloaded) shows as disconnected.
       if (Date.now() - lastHeard > PING_MS * 2.5) setConnected(false)
     }, PING_MS)
-    const bye = () => ch.postMessage({ type: 'bye' } satisfies PdfWindowMessage)
+    const bye = () => send({ type: 'bye' })
     window.addEventListener('pagehide', bye)
     return () => {
       bye()
       window.removeEventListener('pagehide', bye)
       window.clearInterval(timer)
-      ch.close()
-      channel.current = null
+      stop()
     }
   }, [projectId, active])
 
@@ -79,7 +75,7 @@ export function PdfWindowPage({ projectId }: { projectId: string }) {
   const pdfUrl = state?.pdfBuild ? api.buildUrl(projectId, state.pdfBuild.buildId, OUTPUT.pdf) : undefined
   const errorCount = result?.diagnostics.filter(d => d.level === 'error').length ?? 0
   const compiling = !!state?.compiling
-  const recipient = connected && state?.ai
+  const canAsk = connected && state?.ai
 
   if (!active) {
     return (
@@ -150,15 +146,15 @@ export function PdfWindowPage({ projectId }: { projectId: string }) {
       {state?.error && <p className="border-b bg-destructive/10 px-3 py-1.5 text-sm text-destructive">{state.error}</p>}
       <div className="relative min-h-0 flex-1">
         <PdfViewer ref={pdf} url={pdfUrl} compiling={compiling} onSyncToCode={pos => send({ type: 'sync-to-code', pos })}
-          onAskAi={recipient ? selection => {
-            send({ type: 'ask-selection', recipient, selection })
+          onAskAi={canAsk ? selection => {
+            send({ type: 'ask-selection', selection })
             window.opener?.focus()
           } : undefined} />
       </div>
       {result && <LogPanel panel={buildPanel} onChange={setBuildPanel} result={result} projectId={projectId}
-        onJump={(file, line) => send({ type: 'open', file, line })} canFix={state?.canFix}
-        onAskAi={recipient ? d => {
-          send({ type: 'ask-log', recipient, buildId: result.buildId, index: d && result.diagnostics.indexOf(d) })
+        onJump={(file, line) => { if (connected) send({ type: 'open', file, line }) }} canFix={state?.canFix}
+        onAskAi={canAsk ? d => {
+          send({ type: 'ask-log', buildId: result.buildId, index: d && result.diagnostics.indexOf(d) })
           window.opener?.focus()
         } : undefined} />}
     </section>

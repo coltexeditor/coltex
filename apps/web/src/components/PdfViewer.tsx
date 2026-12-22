@@ -1,6 +1,6 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import * as pdfjs from 'pdfjs-dist'
-import { EventBus, LinkTarget, PDFFindController, PDFLinkService, PDFViewer } from 'pdfjs-dist/web/pdf_viewer.mjs'
+import { EventBus, LinkTarget, PDFFindController, PDFLinkService, PDFViewer, SpreadMode } from 'pdfjs-dist/web/pdf_viewer.mjs'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import 'pdfjs-dist/web/pdf_viewer.css'
 import { FileText, FileWarning, Sparkles } from 'lucide-react'
@@ -69,6 +69,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({
     return () => document.removeEventListener('selectionchange', read)
   }, [enabled, documentId, url])
   const scale = useRef('page-width')
+  const spread = useRef<number>(SpreadMode.NONE)
   const loadingTask = useRef<pdfjs.PDFDocumentLoadingTask>(null)
   const onSync = useRef(onSyncToCode)
   onSync.current = onSyncToCode
@@ -87,6 +88,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({
     linkService.setViewer(v)
     links.current = linkService
     eventBus.on('pagesinit', () => {
+      if (v.pagesCount > 1) v.spreadMode = spread.current
       v.currentScaleValue = scale.current
       setDocumentId(id => id + 1)
     })
@@ -144,14 +146,19 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({
         // Read as late as possible: the author may still be scrolling while the PDF loads.
         const scroller = container.current!
         const { scrollTop, scrollLeft } = scroller
+        const page = v.currentPageNumber
         if (v.currentScaleValue) scale.current = v.currentScaleValue
+        if (v.pagesCount > 1) spread.current = v.spreadMode
         loadingTask.current = task
         v.setDocument(doc)
         links.current?.setDocument(doc, null)
         v.eventBus.on(
           'pagesloaded',
           () => {
-            if (!cancelled && v.pdfDocument === doc) scroller.scrollTo(scrollLeft, scrollTop)
+            if (cancelled || v.pdfDocument !== doc) return
+            // The offset alone cannot identify a page when several fit in the pane.
+            if (page > 1) v.currentPageNumber = Math.min(page, v.pagesCount)
+            scroller.scrollTo(scrollLeft, scrollTop)
           },
           { once: true },
         )
@@ -175,7 +182,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({
       const v = viewer.current
       const scroller = container.current
       if (!v || !scroller || positions.length === 0) return
-      let first: { top: number; pageEl: HTMLElement } | undefined
+      let first: HTMLElement | undefined
       for (const p of positions) {
         const pageView = pageViewOf(v, p.page)
         if (!pageView?.pdfPage) continue
@@ -193,10 +200,16 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({
         })
         pageView.div.appendChild(box)
         setTimeout(() => box.remove(), HIGHLIGHT_MS)
-        first ??= { top: Math.min(y1!, y2!), pageEl: pageView.div }
+        first ??= box
       }
       if (first) {
-        scroller.scrollTo({ top: first.pageEl.offsetTop + first.top - scroller.clientHeight / 3, behavior: 'smooth' })
+        // A zoomed spread may put the target on the other side of the viewport.
+        const box = first.getBoundingClientRect()
+        const pane = scroller.getBoundingClientRect()
+        const top = scroller.scrollTop + box.top - pane.top - scroller.clientHeight / 3
+        const left = box.left < pane.left || box.left >= pane.right
+          ? scroller.scrollLeft + box.left - pane.left - scroller.clientWidth / 4 : scroller.scrollLeft
+        scroller.scrollTo({ top, left, behavior: 'smooth' })
       }
     },
   }))

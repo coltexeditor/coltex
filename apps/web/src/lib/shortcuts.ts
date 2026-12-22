@@ -15,6 +15,7 @@ export const SHORTCUT_COMMANDS = [
   { id: 'deleteLine', label: tk('Delete line'), defaults: ['Mod-Shift-k'] },
   { id: 'selectNext', label: tk('Select the next occurrence'), defaults: ['Mod-d'] },
   { id: 'selectAll', label: tk('Select all occurrences'), defaults: ['Mod-Shift-l'] },
+  { id: 'locate', label: tk('Go to PDF'), defaults: ['Mod-Alt-j'] },
   { id: 'gotoLine', label: tk('Go to line'), defaults: ['Mod-Alt-g'] },
   { id: 'addComment', label: tk('Comment on the selection'), defaults: ['Mod-Alt-m'] },
 ] as const

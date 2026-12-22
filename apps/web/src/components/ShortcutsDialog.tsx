@@ -21,6 +21,9 @@ const SECTIONS: { title: string; items: Shortcut[] }[] = [
     title: tk('Common'),
     items: [
       { keys: [], label: tk('Compile'), command: 'compile' },
+      { keys: ['Mod-p'], label: tk('Open file') },
+      { keys: ['Mod-k'], label: tk('Command palette') },
+      { keys: [], label: tk('Go to PDF'), command: 'locate' },
       { keys: ['Mod-z'], label: tk('Undo') },
       { keys: ['Mod-y'], mac: ['Mod-Shift-z'], label: tk('Redo') },
       { keys: [], label: tk('Search and replace (Search panel)'), command: 'search' },

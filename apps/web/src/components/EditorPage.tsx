@@ -25,6 +25,7 @@ import {
   ScrollText,
   Sparkles,
   UserPlus,
+  WholeWord,
   X,
   type LucideIcon,
 } from 'lucide-react'
@@ -48,13 +49,15 @@ import { api } from '../lib/api.ts'
 import type { SessionUser } from '../lib/auth.ts'
 import { collabUser, useCollabSocket, useProjectPresence, userColor, type Peer } from '../lib/collab.ts'
 import { useFileTabs } from '../lib/use-file-tabs.ts'
-import { FileTabs } from './file-tabs.tsx'
+import { FileTabs, type EditorCommand } from './file-tabs.tsx'
+import { bindingsFor } from '../lib/shortcuts.ts'
+import { formatKeys } from '../lib/platform.ts'
 import type { ReviewFocus } from '../lib/review-extension.ts'
 import { useChat } from '../lib/chat.ts'
 import { useCompileSettings } from '../lib/compile-settings.ts'
 import { setOnScreen } from '../lib/notifications.ts'
 import { useProjectMetadata } from '../lib/use-project-metadata.ts'
-import { PING_TIMEOUT_MS, openPdfWindow, pdfChannel, type EditorMessage, type PdfWindowMessage } from '../lib/pdf-window.ts'
+import { PING_MS, isPdfPopup, listenForPdfMessages, openPdfWindow, sendPdfMessage, type EditorMessage, type PdfWindowMessage } from '../lib/pdf-window.ts'
 import { AiPanel } from './AiPanel.tsx'
 import { useDraftReview } from './AiReview.tsx'
 import { ChatPanel } from './ChatPanel.tsx'
@@ -423,7 +426,10 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
     if (!pdfBuild) return
     try {
       const { position } = await api.synctexToCode(projectId, pdfBuild.buildId, pos)
-      if (position) await open(position.file, position.line)
+      if (position) {
+        if (layoutRef.current === 'pdf') changeLayout(narrow ? 'editor' : 'split')
+        await open(position.file, position.line)
+      }
     } catch (e) {
       setError((e as Error).message)
     }
@@ -505,54 +511,58 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
     if (px === 0 && layoutRef.current === 'split') changeLayout(other)
     else if (px > 0 && layoutRef.current === other) changeLayout('split')
   }
-  const pdfChannelRef = useRef<BroadcastChannel>(null)
-  const pdfWindowSend = (message: EditorMessage) => pdfChannelRef.current?.postMessage(message)
-  /** What the PDF window asks for, with this render's state. */
+  const popup = useRef<Window | null>(null)
+  const detachPdf = () => {
+    if (popup.current && isPdfPopup(popup.current, projectId)) popup.current.focus()
+    else {
+      popup.current = openPdfWindow(projectId)
+      if (!popup.current) setError('Could not open the PDF window. Allow pop-ups for this site and try again.')
+    }
+  }
+  const pdfWindowSend = (message: EditorMessage) => sendPdfMessage(popup.current, projectId, message)
   const pdfWindowActions = useRef({ compile, syncToPdf, syncToCode, open })
   pdfWindowActions.current = { compile, syncToPdf, syncToCode, open }
-  // Only the editor that supplied the displayed state should handle the request;
-  // the project channel may have several editor tabs listening to it.
-  const [pdfRecipient] = useState(() => crypto.getRandomValues(new Uint32Array(4)).join('-'))
   const pdfAi = useRef<(message: PdfWindowMessage) => void>(undefined)
   const pdfWindowState = useRef<EditorMessage>(undefined)
-  pdfWindowState.current = { type: 'state', name: project?.name ?? '', result, pdfBuild, compiling, error, ai: aiAvailable ? pdfRecipient : undefined, canFix: canEdit }
+  pdfWindowState.current = { type: 'state', name: project?.name ?? '', result, pdfBuild, compiling, error, ai: aiAvailable, canFix: canEdit }
   useEffect(() => {
-    const ch = pdfChannel(projectId)
-    pdfChannelRef.current = ch
-    let lastPing = 0
-    ch.onmessage = (e: MessageEvent<PdfWindowMessage>) => {
-      const m = e.data
-      const actions = pdfWindowActions.current
+    const release = () => {
+      popup.current = null
+      setPdfDetached(false)
+    }
+    const stop = listenForPdfMessages<PdfWindowMessage>(projectId, (source, m) => {
       if (m.type === 'bye') {
-        lastPing = 0
-        setPdfDetached(false)
+        if (source === popup.current) release()
         return
       }
-      lastPing = Date.now()
-      setPdfDetached(true)
-      if (m.type === 'hello') ch.postMessage(pdfWindowState.current)
-      else if (m.type === 'ping') ch.postMessage({ type: 'pong' } satisfies EditorMessage)
-      else if (m.type === 'compile') void actions.compile()
+      if (!isPdfPopup(source, projectId)) return
+      if (m.type === 'hello' || m.type === 'ping') {
+        if (popup.current && popup.current !== source && isPdfPopup(popup.current, projectId)) return
+        const reconnect = !popup.current
+        popup.current = source
+        setPdfDetached(true)
+        pdfWindowSend(m.type === 'hello' || reconnect ? pdfWindowState.current! : { type: 'pong' })
+        return
+      }
+      if (source !== popup.current) return
+      const actions = pdfWindowActions.current
+      if (m.type === 'compile') void actions.compile()
       else if (m.type === 'sync-to-pdf') void actions.syncToPdf()
       else if (m.type === 'sync-to-code') void actions.syncToCode(m.pos)
-      else if (m.type === 'open') void actions.open(m.file, m.line)
-      else if ((m.type === 'ask-selection' || m.type === 'ask-log') && m.recipient === pdfRecipient) pdfAi.current?.(m)
-    }
-    // A PDF window that closed without saying so (crash, killed) gives the pane back.
+      else if (m.type === 'open') void actions.open(m.file, m.line).catch(e => setError(e.message))
+      else if (m.type === 'ask-selection' || m.type === 'ask-log') pdfAi.current?.(m)
+    })
+    // Background windows can have their timers throttled. Check the actual window.
     const timer = window.setInterval(() => {
-      if (lastPing && Date.now() - lastPing > PING_TIMEOUT_MS) {
-        lastPing = 0
-        setPdfDetached(false)
-      }
-    }, 1000)
-    const closing = () => ch.postMessage({ type: 'closing' } satisfies EditorMessage)
+      if (popup.current && !isPdfPopup(popup.current, projectId)) release()
+    }, PING_MS)
+    const closing = () => pdfWindowSend({ type: 'closing' })
     window.addEventListener('pagehide', closing)
     return () => {
       closing()
       window.removeEventListener('pagehide', closing)
       window.clearInterval(timer)
-      ch.close()
-      pdfChannelRef.current = null
+      stop()
     }
   }, [projectId])
   useEffect(() => {
@@ -861,6 +871,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
   const aiPaths = useMemo(() => new Set(files.filter(f => !f.binary).map(f => f.path)), [files])
 
   const editorPrefs = useEditorSettings()
+  const shortcut = (command: 'compile' | 'search' | 'locate') => formatKeys(bindingsFor(command, editorPrefs.shortcuts)[0]!)
   const editorBody = (
     <>
       {doc && shared ? (
@@ -869,6 +880,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
           canType={canType}
           canComment
           onAskAi={editorReview.onAskAi}
+          locateShortcut={shortcut('locate')}
           onGoToPdf={pdfUrl ? () => void syncToPdf() : undefined}
           onOpenFile={path => visualFiles.commandActions?.openFile?.(path)}
           onOpenLabel={label => visualFiles.commandActions?.openLabel?.(label)}
@@ -883,6 +895,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
               metadata={metadata}
               onChange={onChange}
               onSave={() => void compile()}
+              onLocate={() => void syncToPdf()}
               onFind={openSearch}
               onSelectionChange={setSelection}
               review={editorReview}
@@ -932,7 +945,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
     </Button>
   )
   const viewSwitch = (
-    <ViewSwitch layout={layout} narrow={narrow} compact={compact} onChange={changeLayout} onDetach={() => openPdfWindow(projectId)} />
+    <ViewSwitch layout={layout} narrow={narrow} compact={compact} onChange={changeLayout} onDetach={detachPdf} />
   )
   /** Beside the editor while the PDF isn't: build, and the way to the PDF. */
   const editorTrailing: ReactNode = pdfDetached ? (
@@ -946,6 +959,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
             aria-label={t('Show the PDF here')}
             onClick={() => {
               pdfWindowSend({ type: 'close' })
+              popup.current = null
               setPdfDetached(false)
             }}
           >
@@ -961,6 +975,28 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
       {viewSwitch}
     </>
   ) : undefined
+  const commands: EditorCommand[] = [
+    ...(!compiling ? [
+      { label: t('Recompile'), icon: Play, shortcut: shortcut('compile'), run: () => void compile() },
+      { label: t('Clean and recompile'), icon: Eraser, run: () => void compile({ clean: true }) },
+    ] : []),
+    ...(doc && pdfUrl ? [{ label: t('Go to PDF'), icon: LocateFixed, shortcut: shortcut('locate'), run: () => void syncToPdf() }] : []),
+    ...(result && !pdfDetached ? [{ label: t('Logs'), icon: ScrollText, run: () => {
+      if (layout === 'editor') changeLayout(narrow ? 'pdf' : 'split')
+      setBuildPanel('logs')
+    } }] : []),
+    ...(!compact && !pdfDetached ? [{ label: t('Open the PDF in a new window'), icon: ExternalLink, run: detachPdf }] : []),
+    { label: t('Search'), icon: Search, shortcut: shortcut('search'), run: () => openSearch(editor.current?.getSelection()?.text) },
+    { label: t('Files'), icon: FolderTree, run: () => setSide('files') },
+    { label: t('References'), icon: Library, run: () => setSide('references') },
+    { label: t('Word count'), icon: WholeWord, run: () => setWordCountOpen(true) },
+    { label: t('History'), icon: HistoryIcon, run: () => setHistoryOpen(true) },
+    { label: t('Review'), icon: MessageSquareText, run: openReview },
+    { label: t('Chat'), icon: MessagesSquare, run: () => setSide('chat') },
+    ...(aiAvailable ? [{ label: t('AI agent'), icon: Sparkles, run: openAi }] : []),
+    { label: t('Settings'), icon: Settings2, run: () => setSettingsOpen(true) },
+    { label: t('Keyboard shortcuts'), icon: Keyboard, run: () => setShortcutsOpen(true) },
+  ]
   const editorPane = (
     <div className="flex h-full min-w-0 flex-col bg-card">
       {doc && shared && (
@@ -977,10 +1013,11 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
         />
       )}
       {!(doc && shared) && editorTrailing && <div className="flex h-11 shrink-0 items-center justify-end gap-0.5 border-b bg-card px-2">{editorTrailing}</div>}
-      <FileTabs tabs={tabs.tabs} files={files} visible={layout !== 'pdf'} active={doc?.path ?? binaryPath}
-        onOpen={(path, binary) => {
+      <FileTabs commands={commands} historyOpen={historyOpen} tabs={tabs.tabs} files={files} visible={layout !== 'pdf'} active={doc?.path ?? binaryPath}
+        onOpen={(path, binary, line) => {
+          if (compact) setSide(null)
           if (layout === 'pdf') changeLayout(narrow ? 'editor' : 'split')
-          void run(() => open(path, undefined, binary))
+          void run(() => open(path, line, binary))
         }} onClose={tabs.close} onMove={tabs.reorder} />
       {doc && shared && editorPrefs.breadcrumbs && <Breadcrumbs editor={editorHandle} path={doc.path} isTexFile={latexDoc} />}
       <div className="min-h-0 flex-1">{editorBody}</div>
@@ -1022,7 +1059,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
             <DropdownMenuContent align="end" className="w-64">
               <DropdownMenuItem disabled={compiling} onSelect={() => void compile()}>
                 <Play /> {t('Recompile')}
-                <DropdownMenuShortcut>⌘S</DropdownMenuShortcut>
+                <DropdownMenuShortcut>{shortcut('compile')}</DropdownMenuShortcut>
               </DropdownMenuItem>
               <DropdownMenuItem disabled={compiling} onSelect={() => void compile({ clean: true })}>
                 <Eraser /> {t('Clean and recompile')}
@@ -1084,7 +1121,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
               <LocateFixed /> <span className="hidden max-w-20 truncate @[36rem]/preview:block">{t('Locate')}</span>
             </Button>
           </TooltipTrigger>
-          <TooltipContent>{t('Go to PDF')}</TooltipContent>
+          <TooltipContent>{t('Go to PDF')} · {shortcut('locate')}</TooltipContent>
         </Tooltip>
         <div className="ml-auto" />
         {layout !== 'editor' && viewSwitch}

@@ -182,7 +182,7 @@ function Keys({ binding }: { binding: string }) {
 }
 
 /** Keys that stay with the browser and the editor's basics; they can't be given to a command. */
-const RESERVED = ['Mod-z', 'Mod-y', 'Mod-Shift-z', 'Mod-c', 'Mod-v', 'Mod-x', 'Mod-a', 'Mod-w', 'Mod-t', 'Mod-q', 'Mod-r', 'Mod-n']
+const RESERVED = ['Mod-p', 'Mod-k', 'Mod-z', 'Mod-y', 'Mod-Shift-z', 'Mod-c', 'Mod-v', 'Mod-x', 'Mod-a', 'Mod-w', 'Mod-t', 'Mod-q', 'Mod-r', 'Mod-n']
 
 /** The person's keys for editor commands: click Change, press the new keys (Esc cancels). */
 function ShortcutSettings() {

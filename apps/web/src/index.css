@@ -381,6 +381,21 @@
   box-shadow: 0 1px 3px oklch(0.2 0.02 262 / 0.12), 0 8px 24px oklch(0.2 0.02 262 / 0.08);
 }
 
+/* Keep gutters between pages. An outer margin scrolls the first spread during
+   setup and pdf.js then resets the restored page when the whole PDF fits. */
+.pdfViewer .spread {
+  margin-inline: 0;
+}
+
+.pdfViewer .spread .page {
+  border: none;
+  margin: 0 0 12px;
+}
+
+.pdfViewer .spread .page + .page {
+  margin-inline-start: 12px;
+}
+
 /* PDF pages stay white in dark mode (they are paper); only the shadow deepens. */
 .dark .pdfViewer .page {
   box-shadow: 0 1px 3px oklch(0 0 0 / 0.5), 0 8px 24px oklch(0 0 0 / 0.35);

@@ -28,6 +28,7 @@ type Props = {
   onAskAi?: () => void
   /** SyncTeX from the cursor, when there is a PDF. */
   onGoToPdf?: () => void
+  locateShortcut: string
   /** A label in another file, or a file named by \input/\include. */
   onOpenLabel: (name: string) => void
   onOpenFile: (path: string) => void
@@ -39,7 +40,7 @@ type Props = {
  * comments. A right-click on a misspelled word keeps the spelling menu (its
  * handler prevents the default, so this menu stays closed).
  */
-export function EditorContextMenu({ editor, children, canType, canComment, onAskAi, onGoToPdf, onOpenLabel, onOpenFile }: Props) {
+export function EditorContextMenu({ editor, children, canType, canComment, onAskAi, onGoToPdf, locateShortcut, onOpenLabel, onOpenFile }: Props) {
   const [hasSelection, setHasSelection] = useState(false)
   const [target, setTarget] = useState<CommandTarget>()
   const view = () => editor?.getView() ?? null
@@ -129,7 +130,7 @@ export function EditorContextMenu({ editor, children, canType, canComment, onAsk
         {(onGoToPdf || target) && <ContextMenuSeparator />}
         {onGoToPdf && (
           <ContextMenuItem onSelect={onGoToPdf}>
-            <Crosshair /> {t('Go to PDF')}
+            <Crosshair /> {t('Go to PDF')} <ContextMenuShortcut>{locateShortcut}</ContextMenuShortcut>
           </ContextMenuItem>
         )}
         {target?.kind === 'label' && (
