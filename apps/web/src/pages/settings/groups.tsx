@@ -8,10 +8,10 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
-import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
+import { Label } from '@/components/ui/label'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
@@ -42,23 +42,27 @@ function NameDialog({ open, title, initial, onOpenChange, onSave }: { open: bool
   }
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md" aria-describedby={undefined}>
-        <form onSubmit={e => void submit(e)}>
-          <DialogHeader>
-            <DialogTitle>{title}</DialogTitle>
+      <DialogContent className="rounded-lg sm:max-w-[28rem]" aria-describedby={initial ? undefined : 'create-group-description'}>
+        <form onSubmit={e => void submit(e)} className="grid gap-5 [&_[data-slot=button]]:rounded-md">
+          <DialogHeader className="gap-2 pr-6">
+            <DialogTitle className="flex items-center gap-2">
+              <Users className="size-4.5 text-primary" /> {title}
+            </DialogTitle>
+            {!initial && <DialogDescription id="create-group-description">{t('Next, invite members by name or email.')}</DialogDescription>}
           </DialogHeader>
-          <FieldGroup className="py-5">
-            <Field>
-              <FieldLabel htmlFor="group-name">{t('Name of the group')}</FieldLabel>
-              <Input id="group-name" autoFocus maxLength={80} value={name} onChange={e => setName(e.target.value)} />
-            </Field>
-          </FieldGroup>
-          <DialogFooter>
+          <div className="grid gap-2">
+            <div className="flex items-center justify-between">
+              <Label htmlFor="group-name">{t('Name of the group')}</Label>
+              <span className="text-xs tabular-nums text-muted-foreground">{name.length} / 80</span>
+            </div>
+            <Input id="group-name" autoFocus required maxLength={80} className="h-9 rounded-md" value={name} onChange={e => setName(e.target.value)} />
+          </div>
+          <DialogFooter className="flex-row justify-end rounded-b-lg bg-transparent py-3">
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
               {t('Cancel')}
             </Button>
             <Button type="submit" disabled={busy || !name.trim()}>
-              {busy && <Spinner />} {t('Save')}
+              {busy && <Spinner />} {initial ? t('Save') : t('Create group')}
             </Button>
           </DialogFooter>
         </form>

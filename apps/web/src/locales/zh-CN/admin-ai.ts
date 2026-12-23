@@ -1,5 +1,6 @@
 // Chinese (Simplified) messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'ColTex saves the key without running a search.': 'ColTex 会将密钥保存在本服务器上。连接时不会发起搜索。',
   'Includes new providers and models automatically.': '自动包含以后接入的服务商和模型。',
   'Checking…': '检测中…',
   'Check unavailable': '无法检测',

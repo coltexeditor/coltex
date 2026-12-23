@@ -3,16 +3,12 @@ import type { ReactNode } from 'react'
 import { t } from '../lib/i18n.ts'
 import { Button } from './ui/button.tsx'
 
-export function PanelHeader({ title, preview, onClose, leading, children }: { title?: string; preview?: string; leading?: ReactNode; onClose?: () => void; children?: ReactNode }) {
+export function PanelHeader({ title, onClose, leading, children }: { title?: string; leading?: ReactNode; onClose?: () => void; children?: ReactNode }) {
   return (
     <header className="@container/panel relative flex h-panel-bar shrink-0 items-center gap-1 border-b bg-card px-2">
-      {title || preview ? (
+      {title ? (
         <>
-          {preview ? (
-            <span role="tooltip" className="mr-auto ml-1 line-clamp-2 text-xs leading-4 wrap-anywhere text-muted-foreground">{preview}</span>
-          ) : (
-            <h2 title={title} className={onClose ? 'mr-auto ml-1 truncate text-sm font-semibold' : 'mr-auto ml-1 line-clamp-2 text-sm leading-4 font-semibold wrap-anywhere'}>{title}</h2>
-          )}
+          <h2 title={title} className={onClose ? 'mr-auto ml-1 truncate text-sm font-semibold' : 'mr-auto ml-1 line-clamp-2 text-sm leading-4 font-semibold wrap-anywhere'}>{title}</h2>
           {children}
         </>
       ) : (

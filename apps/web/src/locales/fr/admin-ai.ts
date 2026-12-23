@@ -1,5 +1,6 @@
 // French messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'ColTex saves the key without running a search.': 'ColTex conserve la clé sur ce serveur. La connexion ne lance aucune recherche.',
   'Includes new providers and models automatically.': 'Inclut automatiquement les nouveaux fournisseurs et modèles.',
   'Checking…': 'Vérification…',
   'Check unavailable': 'Vérification indisponible',

@@ -1,6 +1,12 @@
 // Vietnamese messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
-  'Avg. output (incl. wait)': 'Tốc độ đầu ra TB (gồm thời gian chờ)',
+  'Shift + Enter for a new line': 'Shift + Enter để xuống dòng',
+  'Turn {n}': 'Lượt {n}',
+  'Conversation tokens': 'Tổng token hội thoại',
+  'Cache': 'Trúng bộ nhớ đệm',
+  'Agent only': 'Chỉ tác tử',
+  'Copy block': 'Sao chép khối',
+  'Output speed (incl. wait)': 'Tốc độ đầu ra (gồm thời gian chờ)',
   'Web search requires Manual.': 'Tìm kiếm web cần duyệt thủ công.',
   'Web content requires Manual.': 'Nội dung web cần duyệt thủ công.',
   'Try to avoid editing the same text while the Agent works.': 'Tránh sửa cùng một đoạn văn bản khi tác nhân đang làm việc.',

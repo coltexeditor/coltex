@@ -1,5 +1,6 @@
 /** Settings → Groups, and sharing projects with groups. */
 const messages: Record<string, string> = {
+  'Next, invite members by name or email.': '创建小组后，可通过姓名或邮箱邀请成员。',
   'Share projects with a group': '与小组共享项目',
   'Invite collaborators once, then choose the group when sharing a project. Administrators can also share templates with groups.': '邀请协作者加入小组后，每次共享项目时都可以直接选择该小组。管理员还可以与小组共享模板。',
   '{email} · through {group}': '{email} · 通过 {group}',

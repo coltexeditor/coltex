@@ -31,7 +31,7 @@ import { cleanPath } from '../storage/paths.ts'
 import type { ProjectStore } from '../storage/types.ts'
 import { Changeset, type TurnFile } from './changeset.ts'
 import { AgentChat, ChatCache, shortId, STEP_LIMIT_NOTICE, stepLimit } from './chat.ts'
-import { COMPACT_SYSTEM_PROMPT, compactedTranscript, estimateTokens, renderTranscript } from './compact.ts'
+import { COMPACT_SYSTEM_PROMPT, compactedTranscript, contextTokens, estimateTokens, renderTranscript } from './compact.ts'
 import { conversationTitle, type ConversationStore, type SavedConversation } from './conversations.ts'
 import { languageNote, messageQuotes, permissionNote, systemPrompt, userMessage, webNote } from './prompt.ts'
 import { NO_WEB, modelInfo, type AiService, type MessagePlan } from './service.ts'
@@ -202,8 +202,25 @@ export class AiSession extends AgentChat {
         : null,
       model: model ? modelInfo(model) : null,
       contextTokens: this.context,
+      conversationTokens: this.conversationTokens(),
       ...this.lastRequestMetrics(),
     }
+  }
+
+  /** Totals cover the Agent calls in the transcript, not separate routing
+   * or summarisation requests. An old summary without a subtotal cannot
+   * be reconstructed from the size of its replacement context. */
+  private conversationTokens(): number | null {
+    const summary = this.items.findLast(i => i.kind === 'compacted')
+    let total = summary ? summary.conversationTokens : 0
+    if (total == null) return null
+    for (const m of this.transcript()) {
+      if (m.role !== 'assistant') continue
+      const count = contextTokens(m.usage)
+      if (!count || !Number.isSafeInteger(count)) return null
+      total += count
+    }
+    return total
   }
 
   /** Save the conversation (once the person has said something), so it can be reopened. */
@@ -416,12 +433,13 @@ export class AiSession extends AgentChat {
             }
           }
           if (scope || !summary.trim()) throw new Error(res.errorMessage ?? 'The model returned no summary')
+          const conversationTokens = this.conversationTokens()
           const next = compactedTranscript(messages, summary)
           if (this.agent) this.agent.state.messages = next
           else this.restored = next
           const before = this.context
           this.context = estimateTokens(next)
-          this.upsert({ kind: 'compacted', id: shortId(), before, after: this.context })
+          this.upsert({ kind: 'compacted', id: shortId(), conversationTokens, before, after: this.context })
           return
         }
       }

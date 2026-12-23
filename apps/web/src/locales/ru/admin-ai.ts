@@ -1,5 +1,6 @@
 // Russian messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'ColTex saves the key without running a search.': 'ColTex хранит ключ на этом сервере. При подключении поиск не выполняется.',
   'Includes new providers and models automatically.': 'Новые провайдеры и модели добавляются автоматически.',
   'Checking…': 'Проверка…',
   'Check unavailable': 'Проверка недоступна',

@@ -1,6 +1,12 @@
 // Spanish messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
-  'Avg. output (incl. wait)': 'Salida media (con espera)',
+  'Shift + Enter for a new line': 'Nueva línea con Mayús + Intro',
+  'Turn {n}': 'Turno {n}',
+  'Conversation tokens': 'Tokens de la conversación',
+  'Cache': 'Aciertos de caché',
+  'Agent only': 'Solo agente',
+  'Copy block': 'Copiar bloque',
+  'Output speed (incl. wait)': 'Velocidad de salida (con espera)',
   'Web search requires Manual.': 'La búsqueda web requiere revisión manual.',
   'Web content requires Manual.': 'El contenido web requiere revisión manual.',
   'Try to avoid editing the same text while the Agent works.': 'Evita editar el mismo texto mientras trabaja el agente.',

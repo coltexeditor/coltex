@@ -1,5 +1,6 @@
 /** Settings → Groups, and sharing projects with groups. */
 const messages: Record<string, string> = {
+  'Next, invite members by name or email.': 'Grubu oluşturduktan sonra üyeleri ad veya e-posta ile davet edin.',
   'Share projects with a group': 'Projeleri bir grupla paylaşın',
   'Invite collaborators once, then choose the group when sharing a project. Administrators can also share templates with groups.': 'Ortak çalışanları bir kez davet edin, ardından proje paylaşırken grubu seçin. Yöneticiler gruplarla şablon da paylaşabilir.',
   '{email} · through {group}': '{email} · {group} üzerinden',

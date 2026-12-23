@@ -1,5 +1,6 @@
 // Japanese messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'ColTex saves the key without running a search.': 'キーはこのサーバーに保存されます。接続時に検索は実行されません。',
   'Includes new providers and models automatically.': '新しいプロバイダーとモデルも自動的に含まれます。',
   'Checking…': '確認中…',
   'Check unavailable': '確認できません',

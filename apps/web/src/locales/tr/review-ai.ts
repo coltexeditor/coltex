@@ -1,6 +1,12 @@
 // Turkish messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
-  'Avg. output (incl. wait)': 'Ort. çıktı hızı (bekleme dahil)',
+  'Shift + Enter for a new line': 'Yeni satır için Shift + Enter',
+  'Turn {n}': 'Tur {n}',
+  'Conversation tokens': 'Sohbetin token sayısı',
+  'Cache': 'Önbellek isabeti',
+  'Agent only': 'Yalnızca ajan',
+  'Copy block': 'Bloğu kopyala',
+  'Output speed (incl. wait)': 'Çıktı hızı (bekleme dahil)',
   'Web search requires Manual.': 'Web araması manuel onay gerektirir.',
   'Web content requires Manual.': 'Web içeriği manuel onay gerektirir.',
   'Try to avoid editing the same text while the Agent works.': 'Aracı çalışırken aynı metni düzenlemekten kaçının.',

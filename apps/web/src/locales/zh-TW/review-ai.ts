@@ -1,6 +1,12 @@
 // Chinese (Traditional) messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
-  'Avg. output (incl. wait)': '平均輸出速度（含等待）',
+  'Shift + Enter for a new line': 'Shift + Enter 換行',
+  'Turn {n}': '第 {n} 輪',
+  'Conversation tokens': '對話累計 token',
+  'Cache': '快取命中',
+  'Agent only': '僅顯示 AI 代理',
+  'Copy block': '複製此區塊',
+  'Output speed (incl. wait)': '輸出速度（含等待）',
   'Web search requires Manual.': '開啟網路搜尋時僅限手動審核。',
   'Web content requires Manual.': '此對話含網頁內容，須手動審核。',
   'Try to avoid editing the same text while the Agent works.': 'Agent 正在修改，請盡量避免同時編輯相同內容。',

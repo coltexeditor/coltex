@@ -1,6 +1,12 @@
 // Russian messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
-  'Avg. output (incl. wait)': 'Средняя скорость (с ожиданием)',
+  'Shift + Enter for a new line': 'Shift + Enter для новой строки',
+  'Turn {n}': 'Ход {n}',
+  'Conversation tokens': 'Токены в беседе',
+  'Cache': 'Попадания в кэш',
+  'Agent only': 'Только агент',
+  'Copy block': 'Копировать блок',
+  'Output speed (incl. wait)': 'Скорость вывода (с ожиданием)',
   'Web search requires Manual.': 'Веб-поиск требует ручной проверки.',
   'Web content requires Manual.': 'Данные из сети требуют ручной проверки.',
   'Try to avoid editing the same text while the Agent works.': 'Старайтесь не редактировать тот же текст, пока агент работает.',

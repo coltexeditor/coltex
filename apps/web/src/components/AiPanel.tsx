@@ -1,8 +1,10 @@
 import { createPortal } from 'react-dom'
+import { COMPACT_QUERY, useMediaQuery } from '../lib/use-media-query.ts'
 import { PanelHeader } from './panel-header.tsx'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   AlertTriangle,
+  ArrowLeft,
   ArrowUp,
   Brain,
   Check,
@@ -37,7 +39,7 @@ import { CURRENT_PERIOD, allowanceShare, compactTokens, dollars, useAiAllowance 
 import { PERMISSIONS, PERMISSION_TITLE, useAiPermission } from '../lib/ai-permission.ts'
 import { ApiError } from '../lib/api.ts'
 import { TurnRail } from './agent-turns.tsx'
-import { ChatsDialog, ContextMeter, tokens } from './ai-chats.tsx'
+import { ChatsDialog, ContextMeter, ConversationStats, tokens } from './ai-chats.tsx'
 import { confirmDialog } from './confirm.tsx'
 import { intlLocale, plural, t, tk, translateServerMessage } from '../lib/i18n.ts'
 import { cn } from '../lib/utils.ts'
@@ -57,9 +59,11 @@ import { useComposerDraft, useComposerHeight } from './composer-height.tsx'
 
 type Props = {
   session: AiSessionHandle
+  focus?: { project: string; back: () => void }
   webSearch: boolean
   onWebSearch: (on: boolean) => void
   inputDraft: { current: string }
+  readingTurn: { current: string | undefined }
   /** The models this person may use and their current pick. */
   status: AiStatus
   onChoose: (pick: AiPreference) => void
@@ -116,7 +120,7 @@ export function AiPanel(props: Props) {
   const changes = state?.changes
   const changed = changes?.files.length ?? 0
   const latestTurnCard = state?.items.findLast(i => i.kind === 'changes')?.id
-  const [turnPreview, setTurnPreview] = useState<string>()
+  const { focus } = props
   const [chatsOpen, setChatsOpen] = useState(false)
   /** The highlighted entry of the "/" menu. */
   const [command, setCommand] = useState(0)
@@ -171,6 +175,27 @@ export function AiPanel(props: Props) {
     if (el && following.current) el.scrollTop = el.scrollHeight
   }, [state?.items, state?.running, reviewing])
 
+  // The sidebar remounts when switching to Agent only. Reflow changes
+  // pixel offsets, so resume at the same question unless following the tail.
+  const { readingTurn } = props
+  useLayoutEffect(() => {
+    const el = scroller.current
+    if (!el || reviewing) return
+    const nodes = () => Array.from(el.querySelectorAll<HTMLElement>('[data-agent-turn]'))
+    const saved = readingTurn.current
+    readingTurn.current = undefined
+    const target = saved && nodes().find(n => n.dataset.agentTurn === saved)
+    if (target) {
+      el.scrollTop += target.getBoundingClientRect().top - el.getBoundingClientRect().top - 12
+      following.current = false
+    }
+    return () => {
+      if (following.current) return
+      const top = el.getBoundingClientRect().top + 64
+      readingTurn.current = nodes().findLast(n => n.getBoundingClientRect().top <= top)?.dataset.agentTurn
+    }
+  }, [readingTurn, reviewing, state?.id])
+
   // Leave the review once the draft is gone (applied, discarded or reset).
   useEffect(() => {
     if (reviewing && !changed) setReviewing(false)
@@ -189,44 +214,30 @@ export function AiPanel(props: Props) {
     })
   }
 
-  if (reviewing && state && changed) {
-    return (
-      <AiReview
-        changes={state.changes}
-        draft={props.draft}
-        onOpenFile={props.onOpenFile}
-        busy={busy}
-        error={error}
-        onBack={() => setReviewing(false)}
-        onDiscard={() => void session.discard()}
-        onApply={async files => {
-          const result = await session.apply({ files })
-          if (result) props.onApplied(result)
-        }}
-      />
-    )
-  }
-
-  const entries = groupItems(state?.items ?? [])
-  const applied = state?.lastApplied
-  const undo = applied && !changed && (
-    <Button variant="ghost" size="xs" disabled={busy || running} onClick={async () => props.onUndone(await session.undo())}>
-      <Undo2 /> {t('Undo')}
-    </Button>
+  const actions = (
+    <>
+      <Button variant="ghost" size="sm" className={cn('px-2', state?.title ? 'shrink-0' : 'min-w-0 shrink')} title={t('New chat')} aria-label={t('New chat')} onClick={() => void newChat()} disabled={busy || !state?.items.length}>
+        <SquarePen />{(focus || !state?.title) && <span className={focus ? 'hidden md:inline' : 'truncate'}>{t('New chat')}</span>}
+      </Button>
+      <Button variant="ghost" size="sm" className={cn('px-2', state?.title ? 'shrink-0' : 'min-w-0 shrink')} title={t('Agent chats')} aria-label={t('Chats')} onClick={() => setChatsOpen(true)} disabled={busy}>
+        <History />{(focus || !state?.title) && <span className={focus ? 'hidden md:inline' : 'truncate'}>{t('Chats')}</span>}
+      </Button>
+    </>
   )
-  const last = entries.at(-1)
-  const inlineUndo = applied?.noticeId && last?.kind === 'item' && last.result?.id === applied.noticeId
-  const starting = state?.items.length === 0 && !running && !changed && !error
-  return (
-    <div className="flex h-full min-h-0 flex-col bg-card">
-      <PanelHeader title={state?.title} preview={turnPreview}>
-        <Button variant="ghost" size="sm" className={cn('px-2', state?.title ? 'shrink-0' : 'min-w-0 shrink')} title={t('New chat')} aria-label={t('New chat')} onClick={() => void newChat()} disabled={busy || !state?.items.length}>
-          <SquarePen />{!state?.title && <span className="truncate">{t('New chat')}</span>}
-        </Button>
-        <Button variant="ghost" size="sm" className={cn('px-2', state?.title ? 'shrink-0' : 'min-w-0 shrink')} title={t('Agent chats')} aria-label={t('Chats')} onClick={() => setChatsOpen(true)} disabled={busy}>
-          <History />{!state?.title && <span className="truncate">{t('Chats')}</span>}
-        </Button>
-      </PanelHeader>
+  const header = (
+    <>
+      {focus ? (
+        <header className="grid h-14 shrink-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 border-b border-border/65 px-2 sm:grid-cols-[1fr_minmax(0,2fr)_1fr] sm:px-5">
+          <Button variant="ghost" size="sm" className="justify-self-start" onClick={focus.back}
+            aria-label={t('Back to editor')} title={t('Back to editor')}>
+            <ArrowLeft /><span className="hidden sm:inline">{t('Back to editor')}</span>
+          </Button>
+          <h2 className="min-w-0 truncate text-center text-sm font-semibold" title={state?.title || focus.project}>
+            {state?.title || focus.project}
+          </h2>
+          <div className="flex items-center justify-self-end gap-1">{actions}</div>
+        </header>
+      ) : <PanelHeader title={state?.title}>{actions}</PanelHeader>}
       <ChatsDialog
         open={chatsOpen}
         onOpenChange={setChatsOpen}
@@ -241,15 +252,54 @@ export function AiPanel(props: Props) {
           await session.remove(id)
         }}
       />
+    </>
+  )
 
-      <div className="flex min-h-0 flex-1 flex-col">
+  if (reviewing && state && changed) {
+    const reviewPane = (
+      <AiReview
+        changes={state.changes}
+        draft={props.draft}
+        onOpenFile={props.onOpenFile}
+        busy={busy}
+        error={error}
+        onBack={() => setReviewing(false)}
+        onDiscard={() => void session.discard()}
+        onApply={async files => {
+          const result = await session.apply({ files })
+          if (result) props.onApplied(result)
+        }}
+      />
+    )
+    return focus ? (
+      <div className="flex h-full flex-col bg-card">
+        {header}
+        <div className="mx-auto min-h-0 w-full max-w-4xl flex-1 px-2 sm:px-6">{reviewPane}</div>
+      </div>
+    ) : reviewPane
+  }
+
+  const entries = groupItems(state?.items ?? [])
+  const applied = state?.lastApplied
+  const undo = applied && !changed && (
+    <Button variant="ghost" size="xs" disabled={busy || running} onClick={async () => props.onUndone(await session.undo())}>
+      <Undo2 /> {t('Undo')}
+    </Button>
+  )
+  const last = entries.at(-1)
+  const inlineUndo = applied?.noticeId && last?.kind === 'item' && last.result?.id === applied.noticeId
+  const starting = state?.items.length === 0 && !running && !changed && !error
+  return (
+    <div className="flex h-full min-h-0 flex-col bg-card">
+      {header}
+      <div className={cn('flex min-h-0 flex-1 flex-col', focus && starting && 'agent-focus-scroll justify-center overflow-y-auto pb-[6dvh]')}>
         {starting && (
-          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-            <div className="mx-auto my-auto w-full max-w-md px-4 py-5">
+          <div className={focus ? 'agent-focus-scroll flex min-h-0 flex-col overflow-y-auto' : 'quiet-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto'}>
+            <div className={cn('mx-auto my-auto w-full px-4 py-5', !focus && 'max-w-md')}>
               <h2 className="mb-3 text-center text-lg font-semibold tracking-tight text-balance">
                 {t('What are we working on?')}
               </h2>
-              <Suggestions onPick={prompt => {
+              <Suggestions wide={!!focus} onPick={prompt => {
                 setText(prompt)
                 box.ref.current?.focus()
               }} />
@@ -257,11 +307,16 @@ export function AiPanel(props: Props) {
           </div>
         )}
         <div hidden={starting} className="relative min-h-0 flex-1">
-          {turns.length > 1 && <TurnRail key={state?.id} turns={turns} scroller={scroller} onPreview={setTurnPreview} />}
-          <div ref={scroller} onScroll={e => {
+          {turns.length > 1 && (
+            <div className={focus ? 'pointer-events-none absolute inset-0 mx-auto max-w-[54rem]' : 'contents'}>
+              <TurnRail key={state?.id} turns={turns} scroller={scroller} />
+            </div>
+          )}
+          <div ref={scroller} tabIndex={0} onScroll={e => {
             const el = e.currentTarget
             following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 12
-          }} className={cn('h-full min-w-0 space-y-4 overflow-y-auto p-4 text-[15px] leading-relaxed [overflow-wrap:anywhere]', turns.length > 1 && 'pl-9')}>
+          }} className={cn('h-full min-w-0 space-y-4 overflow-y-auto p-4 text-[15px] leading-relaxed [overflow-wrap:anywhere]',
+            turns.length > 1 && 'pl-9', focus ? 'agent-focus-scroll space-y-5 pt-6 pb-8 sm:px-[max(2.5rem,calc((100%-48rem)/2))]' : 'quiet-scrollbar')}>
             {state &&
               entries.map(entry =>
                 entry.kind === 'tools' ? (
@@ -306,10 +361,12 @@ export function AiPanel(props: Props) {
         )}
 
         {changes && changed > 0 && (
-          <DraftCard state={state!} running={running} busy={busy} onReview={() => review('all')} onDiscard={() => void session.discard()} />
+          <div className={focus ? 'mx-auto w-[calc(100%-1.5rem)] max-w-3xl shrink-0 overflow-hidden rounded-lg' : 'contents'}>
+            <DraftCard state={state!} running={running} busy={busy} onReview={() => review('all')} onDiscard={() => void session.discard()} />
+          </div>
         )}
 
-        <div className="mx-auto w-full max-w-2xl shrink-0 p-3">
+        <div className={cn('mx-auto w-full shrink-0 p-3', focus ? 'max-w-[49.5rem] sm:pb-4' : 'max-w-2xl')}>
           <AllowanceWarning allowance={allowance} />
           {errors > 0 && (
             <div className="mb-1.5">
@@ -319,7 +376,7 @@ export function AiPanel(props: Props) {
             </div>
           )}
           {quotes.length > 0 && <QuoteTray quotes={quotes} remove={props.onRemoveQuote} />}
-          <div className="relative rounded-2xl border border-foreground/20 bg-card shadow-sm transition-shadow focus-within:border-primary/70 focus-within:ring-3 focus-within:ring-primary/10">
+          <div className={cn('relative rounded-2xl border border-foreground/20 bg-card shadow-sm transition-shadow focus-within:border-primary/70 focus-within:ring-3 focus-within:ring-primary/10', focus && 'rounded-xl bg-background')}>
             {box.handle}
             {matches.length > 0 && (
               <div role="listbox" aria-label={t('Commands')} className="absolute inset-x-0 bottom-full z-10 mb-1.5 max-h-72 overflow-y-auto rounded-lg border bg-popover p-1 text-popover-foreground shadow-md">
@@ -372,10 +429,10 @@ export function AiPanel(props: Props) {
               style={box.style}
               aria-label={t('Agent')}
               placeholder={editing ? t('Try to avoid editing the same text while the Agent works.') : t('Describe a task, debug an error or ask a question…')}
-              className="block min-h-16 w-full bg-transparent p-3 text-sm leading-relaxed outline-none placeholder:text-muted-foreground/85"
+              className={cn('block min-h-16 w-full bg-transparent p-3 text-sm leading-relaxed outline-none placeholder:text-muted-foreground/85', focus && 'sm:min-h-20')}
             />
             <div className="flex items-center gap-2 px-2 pb-2">
-              <ModelPicker sidebar allowance={allowance} status={status} onChoose={props.onChoose} permission={permissionChoice}
+              <ModelPicker sidebar={!focus} allowance={allowance} status={status} onChoose={props.onChoose} permission={permissionChoice}
                 web={{ on: props.webSearch, disabled: !state || running || busy, onChange: props.onWebSearch }} />
               <span className="flex-1" />
               {running ? (
@@ -383,13 +440,13 @@ export function AiPanel(props: Props) {
                   <Square className="fill-current" />
                 </Button>
               ) : (
-                <Button size="icon" className="rounded-full" onClick={() => submit()} disabled={!text.trim() || busy || limited} aria-label={t('Send')}>
+                <Button size="icon" className={focus ? undefined : 'rounded-full'} onClick={() => submit()} disabled={!text.trim() || busy || limited} aria-label={t('Send')}>
                   <ArrowUp />
                 </Button>
               )}
             </div>
           </div>
-          <SessionStatus className="pt-2" status={status} state={state} permission={permissionChoice && effective} locked={locked} />
+          <SessionStatus focus={!!focus} className="pt-2" status={status} state={state} permission={permissionChoice && effective} />
         </div>
       </div>
     </div>
@@ -410,33 +467,44 @@ export function SessionStatus({
   status,
   state,
   permission,
-  locked,
+  focus,
   className,
 }: {
   status: AiStatus
   state: AiSessionState | undefined
   permission?: AiPermission
-  locked?: boolean
+  focus?: boolean
   className?: string
 }) {
+  const compact = useMediaQuery(COMPACT_QUERY)
+  const showStats = focus && !compact
   // Use the last model's context window, or the next model's before the first reply.
   const next = status.auto.on ? status.auto.strong : status.model
   const window = (state?.model?.contextWindow ?? next?.contextWindow) || null
   const used = state?.contextTokens ?? (state && state.items.length === 0 ? 0 : null)
-  if (!window && !used && !permission && !state?.lastRequestCache && !state?.lastRequestOutputRate) return null
+  if (!focus && !window && !used && !permission && !state?.lastRequestCache && !state?.lastRequestOutputRate) return null
+  const PermissionIcon = permission && PERMISSION_ICON[permission]
+  const meter = <ContextMeter mode={showStats ? 'inline' : focus ? 'compact' : 'sidebar'} used={used} window={window}
+    cache={state?.lastRequestCache} outputRate={state?.lastRequestOutputRate} total={state?.conversationTokens ?? (state?.items.length === 0 ? 0 : null)} />
   return (
-    <div className={cn('flex min-w-0 items-center gap-3 px-1 pt-1.5 text-xs whitespace-nowrap text-muted-foreground',
-      permission ? 'justify-between' : 'justify-end', className)}>
-      {permission && (
+    <div data-conversation-stats={focus || undefined}
+      className={cn('flex min-w-0 items-center gap-3 px-1 pt-1.5 text-xs whitespace-nowrap text-muted-foreground',
+        showStats ? 'justify-center gap-x-5' : permission ? 'justify-between' : 'justify-end', className)}>
+      {permission && PermissionIcon && (
         <span className={cn('inline-flex items-center gap-1 font-medium', {
           manual: 'text-blue-700 dark:text-blue-300',
           auto: 'text-emerald-700 dark:text-emerald-400',
           full: 'text-amber-700 dark:text-amber-400',
         }[permission])}>
-          {locked && <ShieldCheck className="size-3.5" />}{t(PERMISSION_TITLE[permission])}
+          <PermissionIcon className="size-3.5 shrink-0" aria-hidden />{t(PERMISSION_TITLE[permission])}
         </span>
       )}
-      <ContextMeter used={used} window={window} cache={state?.lastRequestCache} outputRate={state?.lastRequestOutputRate} />
+      {showStats ? (
+        <div className="flex min-w-0 flex-wrap items-center justify-center gap-x-5 gap-y-1.5 tabular-nums">
+          <ConversationStats state={state} />
+          {meter}
+        </div>
+      ) : meter}
     </div>
   )
 }
@@ -480,16 +548,16 @@ function AllowanceMeter({ allowance: a }: { allowance: AiAllowance }) {
 }
 
 /** Suggestions populate the composer for editing before sending. */
-function Suggestions({ onPick }: { onPick: (prompt: string) => void }) {
+function Suggestions({ onPick, wide }: { wide?: boolean; onPick: (prompt: string) => void }) {
   const actions = [
     { title: t('Explore this project'), prompt: t('Give me an overview of this project: files, packages and structure.'), icon: FolderTree },
     { title: t('Check cross-references'), prompt: t('Are there labels that are never referenced, or references to missing labels?'), icon: Search },
   ]
   return (
-    <div className="mx-auto grid w-fit max-w-full gap-1">
+    <div className={cn('mx-auto grid w-fit max-w-full gap-1', wide && 'sm:flex sm:gap-3')}>
       {actions.map(action => (
         <button key={action.title} type="button" onClick={() => onPick(action.prompt)}
-          className="flex items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-muted-foreground hover:bg-muted hover:text-foreground">
+          className={cn('flex items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-muted-foreground hover:bg-muted hover:text-foreground', wide && 'rounded-md')}>
           <action.icon className="size-4 shrink-0" />
           {action.title}
         </button>
@@ -994,13 +1062,13 @@ export function ToolGroup({ items, onOpenFile }: { items: ToolItem[]; onOpenFile
 }
 
 const pickerButton =
-  'flex h-8 min-w-0 items-center gap-1.5 rounded-md px-2 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none data-[state=open]:bg-muted'
+  'flex h-8 min-w-0 max-w-full items-center gap-1.5 rounded-md px-2 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none data-[state=open]:bg-muted'
 
 /** A reply, with a button to copy its Markdown. */
 function AssistantReply({ id, text, reference, autoModel }: { id: string; text: string; reference?: InlineReference; autoModel?: string }) {
   return (
     <div className="group relative">
-      <div data-agent-reply={id}><Markdown className="min-w-0 text-[15px] [&_pre]:whitespace-pre-wrap [&_pre]:wrap-anywhere [&_pre]:text-[13px]" text={text} reference={reference} /></div>
+      <div data-agent-reply={id}><Markdown copyBlocks className="min-w-0 text-[15px] [&_pre]:whitespace-pre-wrap [&_pre]:wrap-anywhere [&_pre]:text-[13px]" text={text} reference={reference} /></div>
       <div className="mt-1 flex items-center gap-1.5">
         {autoModel && <span className="min-w-0 truncate text-[13px] text-muted-foreground" title={autoModel}>{t('Auto')} · {autoModel}</span>}
         <Tooltip>
@@ -1034,6 +1102,54 @@ const PERMISSION_ICON: Record<AiPermission, LucideIcon> = { manual: ShieldCheck,
 
 /** The permission choice inside the model picker (editors only): what the agent may change. */
 export type PermissionChoice = { value: AiPermission; locked?: boolean; webUsed?: boolean; onChoose: (p: AiPermission) => void }
+
+function PermissionOptions({ permission, divided }: { permission: PermissionChoice; divided?: boolean }) {
+  return (
+    <div className={cn('grid shrink-0 gap-2 p-3', divided && 'border-t')}>
+      <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+        <Shield className="size-3.5" /> {t('Permissions')}
+        {permission.locked && (
+          <span className="ml-auto inline-flex items-center gap-1 text-blue-700 dark:text-blue-300">
+            <ShieldCheck className="size-3.5" />{t('Manual')}
+          </span>
+        )}
+      </span>
+      {permission.locked ? (
+        <span className="text-xs text-muted-foreground">
+          {permission.webUsed ? t('Web content requires Manual.') : t('Web search requires Manual.')}
+        </span>
+      ) : (
+        <div className="@container grid grid-cols-[1fr_1fr_1.4fr] gap-1" role="radiogroup" aria-label={t('Permissions')}>
+          {PERMISSIONS.map(p => {
+            const Icon = PERMISSION_ICON[p.value]
+            return (
+              <Tooltip key={p.value} disableHoverableContent>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={permission.value === p.value}
+                    onClick={() => { if (permission.value !== p.value) permission.onChoose(p.value) }}
+                    className={cn(
+                      'flex min-h-9 items-center justify-center gap-1 rounded-md border px-1 py-1.5 text-xs font-medium wrap-anywhere transition-colors',
+                      permission.value === p.value ? 'border-primary bg-primary text-primary-foreground' : 'hover:bg-muted',
+                    )}
+                  >
+                    <Icon className="hidden size-3.5 shrink-0 @min-[290px]:block" />
+                    {t(p.title)}
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent side="bottom" className="pointer-events-none max-w-64">
+                  {t(p.description)}
+                </TooltipContent>
+              </Tooltip>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
+}
 
 export function ModelPicker({ status, onChoose, permission, web, sidebar, allowance }: {
   status: AiStatus
@@ -1180,51 +1296,7 @@ export function ModelPicker({ status, onChoose, permission, web, sidebar, allowa
             <Switch aria-label={t('Web search')} checked={web.on} disabled={!status.web || web.disabled} onCheckedChange={web.onChange} />
           </label>
         )}
-        {permission && (
-          <div className={cn('grid shrink-0 gap-2 p-3', (choosable || thinking || web) && 'border-t')}>
-            <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-              <Shield className="size-3.5" /> {t('Permissions')}
-              {permission.locked && (
-                <span className="ml-auto inline-flex items-center gap-1 text-blue-700 dark:text-blue-300">
-                  <ShieldCheck className="size-3.5" />{t('Manual')}
-                </span>
-              )}
-            </span>
-            {permission.locked ? (
-              <span className="text-xs text-muted-foreground">
-                {permission.webUsed ? t('Web content requires Manual.') : t('Web search requires Manual.')}
-              </span>
-            ) : (
-              <div className="@container grid grid-cols-[1fr_1fr_1.4fr] gap-1" role="radiogroup" aria-label={t('Permissions')}>
-                {PERMISSIONS.map(p => {
-                  const Icon = PERMISSION_ICON[p.value]
-                  return (
-                    <Tooltip key={p.value} disableHoverableContent>
-                      <TooltipTrigger asChild>
-                        <button
-                          type="button"
-                          role="radio"
-                          aria-checked={permission.value === p.value}
-                          onClick={() => { if (permission.value !== p.value) permission.onChoose(p.value) }}
-                          className={cn(
-                            'flex min-h-9 items-center justify-center gap-1 rounded-md border px-1 py-1.5 text-xs font-medium wrap-anywhere transition-colors',
-                            permission.value === p.value ? 'border-primary bg-primary text-primary-foreground' : 'hover:bg-muted',
-                          )}
-                        >
-                          <Icon className="hidden size-3.5 shrink-0 @min-[290px]:block" />
-                          {t(p.title)}
-                        </button>
-                      </TooltipTrigger>
-                      <TooltipContent side="bottom" className="pointer-events-none max-w-64">
-                        {t(p.description)}
-                      </TooltipContent>
-                    </Tooltip>
-                  )
-                })}
-              </div>
-            )}
-          </div>
-        )}
+        {permission && <PermissionOptions permission={permission} divided={!!(choosable || thinking || web)} />}
         {allowance && (
           <div className={cn('flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-xs text-muted-foreground',
             (choosable || thinking || web || permission) && 'border-t')}>

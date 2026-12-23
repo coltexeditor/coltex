@@ -174,9 +174,16 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
   const aiOpen = navigation === 'ai'
   /** Stay subscribed to the assistant once it has been opened, so work in progress keeps streaming. */
   const agentInput = useRef('')
+  const readingTurn = useRef<string>(undefined)
   const chatInput = useRef('')
   const [aiStarted, setAiStarted] = useState(false)
   const aiAvailable = !!aiStatus?.available
+  // Focus is temporary. Keep the underlying split and the mounted editor/PDF.
+  const [focused, setFocused] = useState(false)
+  const agentOnly = focused && aiOpen && aiAvailable
+  useEffect(() => {
+    if (!aiOpen || !aiAvailable) setFocused(false)
+  }, [aiOpen, aiAvailable])
   const canEdit = role === 'owner' || role === 'editor'
   const [quotes, setQuotes] = useState<AiQuote[]>([])
   const [aiReviewing, setAiReviewing] = useState(false)
@@ -949,7 +956,16 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
     </Button>
   )
   const viewSwitch = (
-    <ViewSwitch layout={layout} narrow={narrow} compact={compact} onChange={changeLayout} onDetach={detachPdf} />
+    <ViewSwitch layout={layout} narrow={narrow} compact={compact} agentAvailable={aiAvailable}
+      onChange={next => {
+        if (next === 'agent') {
+          openAi()
+          setFocused(true)
+          return
+        }
+        changeLayout(next)
+      }}
+      onDetach={() => { setFocused(false); detachPdf() }} />
   )
   /** Beside the editor while the PDF isn't: build, and the way to the PDF. */
   const editorTrailing: ReactNode = pdfDetached ? (
@@ -1212,9 +1228,18 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
   ) : aiAvailable && aiOpen ? (
     <AiPanel
       session={ai}
+      focus={agentOnly ? {
+        project: project?.name ?? '',
+        back: () => {
+          setFocused(false)
+          if (compact) closeNavigation()
+          if (layout === 'pdf') changeLayout(narrow ? 'editor' : 'split')
+        },
+      } : undefined}
       webSearch={!!webSearchChatId}
       onWebSearch={on => setWebChat(on ? chatId : undefined)}
       inputDraft={agentInput}
+      readingTurn={readingTurn}
       status={aiStatus!}
       onChoose={chooseAiModel}
       paths={aiPaths}
@@ -1236,6 +1261,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
       }}
       onUndone={res => res && showBuild(res.compile)}
       onOpenFile={(path, line) => {
+        setFocused(false)
         if (compact) openPanel(null)
         if (layout === 'pdf') changeLayout(narrow ? 'editor' : 'split')
         void run(() => open(path, line, files.find(f => f.path === path)?.binary))
@@ -1294,7 +1320,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
 
   return (
     <div className="flex h-full flex-col bg-background">
-      <header className="grid h-12 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 border-b bg-card px-2 sm:h-14 sm:px-4">
+      <header hidden={agentOnly} className="grid h-12 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 border-b bg-card px-2 sm:h-14 sm:px-4">
         <Tooltip>
           <TooltipTrigger asChild>
             <a href="#/" aria-label={t('Back to workspace')} className="flex items-center gap-2 justify-self-start rounded-md pr-1">
@@ -1378,7 +1404,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
       )}
 
       <div className={`min-h-0 flex-1 ${historyOpen ? 'hidden' : 'flex'}`}>
-        <EditorRail
+        {!agentOnly && <EditorRail
           items={[
             { id: 'files', icon: FolderTree, label: t('Files'), active: navigation === 'files', onClick: () => navigation === 'files' ? closeNavigation() : openPanel('files') },
             { id: 'search', icon: Search, label: t('Search'), active: navigation === 'search', onClick: () => navigation === 'search' ? closeNavigation() : openPanel('search') },
@@ -1398,8 +1424,8 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
             { id: 'shortcuts', icon: Keyboard, label: t('Shortcuts'), active: shortcutsOpen, onClick: () => setShortcutsOpen(true) },
             { id: 'settings', icon: Settings2, label: t('Settings'), active: settingsOpen, onClick: () => setSettingsOpen(true) },
           ]}
-        />
-        <EditorWorkspace compact={compact} tool={navigation} panel={panel}>
+        />}
+        <EditorWorkspace agentOnly={agentOnly} compact={compact} tool={navigation} panel={panel}>
           <ResizablePanelGroup orientation="horizontal" groupRef={splitGroup}
             onLayoutChanged={(sizes, { isUserInteraction }) => {
               // A dock, breakpoint or separate PDF window must not change the saved layout.
@@ -1502,24 +1528,25 @@ const VIEWS = [
   { id: 'editor', icon: Code2, label: tk('Editor only') },
   { id: 'split', icon: Columns2, label: tk('Editor & PDF') },
   { id: 'pdf', icon: FileText, label: tk('PDF only') },
+  { id: 'agent', icon: Bot, label: tk('Agent only') },
 ] as const
 
 /**
- * The one switch between the editor, the PDF or both (Overleaf's layouts),
- * and the PDF in a window of its own. Side by side needs room; a phone gets
- * the two single views only.
+ * The editor and PDF layouts, temporary Agent focus, and a separate PDF window.
  */
 function ViewSwitch({
   layout,
   narrow,
   compact,
+  agentAvailable,
   onChange,
   onDetach,
 }: {
   layout: PdfLayout
+  agentAvailable: boolean
   narrow: boolean
   compact: boolean
-  onChange: (layout: PdfLayout) => void
+  onChange: (layout: PdfLayout | 'agent') => void
   onDetach: () => void
 }) {
   const Icon = VIEWS.find(v => v.id === layout)!.icon
@@ -1531,8 +1558,8 @@ function ViewSwitch({
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" collisionPadding={12} className="w-max min-w-64 max-w-[calc(100vw-1.5rem)]">
-        <DropdownMenuRadioGroup value={layout} onValueChange={value => onChange(value as PdfLayout)}>
-          {VIEWS.filter(v => v.id !== 'split' || !narrow).map(v => (
+        <DropdownMenuRadioGroup value={layout} onValueChange={value => onChange(value as PdfLayout | 'agent')}>
+          {VIEWS.filter(v => (v.id !== 'split' || !narrow) && (v.id !== 'agent' || agentAvailable)).map(v => (
             <DropdownMenuRadioItem key={v.id} value={v.id}><v.icon />{t(v.label)}</DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>

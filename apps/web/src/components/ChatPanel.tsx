@@ -312,8 +312,8 @@ export function ChatPanel({
         )}
       </div>
 
-      <div className="shrink-0 border-t p-3">
-        <div className="relative flex items-end gap-2 rounded-xl border bg-background p-1.5 focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/30">
+      <div className="shrink-0 p-3">
+        <div className="relative grid gap-1 rounded-2xl border border-foreground/20 bg-background p-2 shadow-sm transition-shadow focus-within:border-primary/70 focus-within:ring-3 focus-within:ring-primary/10">
           {box.handle}
           <MentionTextarea
             people={people}
@@ -321,14 +321,17 @@ export function ChatPanel({
             onValueChange={setDraft}
             onKeyDown={onKey}
             placeholder={t('Message everyone in the project…')}
-            rows={1}
+            rows={2}
             textareaRef={box.ref}
             style={box.style}
-            className="min-h-9 field-sizing-fixed border-0 bg-transparent px-1.5 py-1.5 shadow-none focus-visible:ring-0 dark:bg-transparent"
+            className="min-h-16 field-sizing-fixed border-0 bg-transparent px-1.5 py-1.5 leading-relaxed shadow-none focus-visible:ring-0 dark:bg-transparent"
           />
-          <Button size="icon-sm" onClick={() => void send()} disabled={!draft.trim() || sending} aria-label={t('Send')}>
-            {sending ? <Spinner /> : <SendHorizontal />}
-          </Button>
+          <div className="flex items-center justify-between gap-2 pl-1.5">
+            <span className="text-xs text-muted-foreground">{t('Shift + Enter for a new line')}</span>
+            <Button size="icon" className="rounded-full" onClick={() => void send()} disabled={!draft.trim() || sending} aria-label={t('Send')}>
+              {sending ? <Spinner /> : <SendHorizontal />}
+            </Button>
+          </div>
         </div>
       </div>
     </div>

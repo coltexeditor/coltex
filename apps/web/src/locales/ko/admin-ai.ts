@@ -1,5 +1,6 @@
 // Korean messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'ColTex saves the key without running a search.': 'ColTex는 이 서버에 키를 저장합니다. 연결 시 검색을 실행하지 않습니다.',
   'Includes new providers and models automatically.': '새 제공업체와 모델도 자동으로 포함합니다.',
   'Checking…': '확인 중…',
   'Check unavailable': '확인 불가',

@@ -1,8 +1,9 @@
-import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { useEffect, useRef, useState, type RefObject } from 'react'
 import { List } from 'lucide-react'
 import type { AiItem } from '@coltex/shared'
 import { t } from '../lib/i18n.ts'
 import { cn } from '../lib/utils.ts'
+import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip.tsx'
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover.tsx'
 
 type Turn = Extract<AiItem, { kind: 'user' }>
@@ -10,14 +11,16 @@ const preview = (turn: Turn) => [turn.skill && '/' + turn.skill, turn.text || tu
 
 /** The entire saved transcript is mounted. Anchor by message ID, independent
  * of the number of tool steps or how many replies a turn contains. */
-export function TurnRail({ turns, scroller, onPreview }: { onPreview: (text?: string) => void; turns: Turn[]; scroller: RefObject<HTMLDivElement | null> }) {
+export function TurnRail({ turns, scroller }: { turns: Turn[]; scroller: RefObject<HTMLDivElement | null> }) {
   const [active, setActive] = useState(turns.length - 1)
   const [capacity, setCapacity] = useState(10)
   const [open, setOpen] = useState(false)
   const nodes = useRef<HTMLElement[]>([])
   const pinned = useRef<{ index: number; top: number } | undefined>(undefined)
   const last = turns.at(-1)?.id
-  useLayoutEffect(() => {
+  // Wait for the sibling transcript ref and its restored scroll position
+  // when the panel remounts with a conversation already loaded.
+  useEffect(() => {
     const el = scroller.current
     if (!el) return
     nodes.current = Array.from(el.querySelectorAll<HTMLElement>('[data-agent-turn]'))
@@ -37,11 +40,10 @@ export function TurnRail({ turns, scroller, onPreview }: { onPreview: (text?: st
     el.addEventListener('scroll', update, { passive: true })
     update()
     return () => {
-      onPreview()
       observer.disconnect()
       el.removeEventListener('scroll', update)
     }
-  }, [last, scroller, onPreview])
+  }, [last, scroller])
 
   const jump = (index: number) => {
     const node = nodes.current[index]
@@ -75,13 +77,19 @@ export function TurnRail({ turns, scroller, onPreview }: { onPreview: (text?: st
         const index = start + offset
         const label = `${index + 1} · ${preview(turn).slice(0, 120)}`
         return (
-          <button key={turn.id} type="button" className="group pointer-events-auto grid h-[15px] w-5 shrink-0 place-items-center focus-visible:ring-1 focus-visible:ring-inset"
-            aria-label={label} aria-current={index === active}
-            onPointerEnter={() => onPreview(label)} onPointerLeave={() => onPreview()}
-            onFocus={() => onPreview(label)} onBlur={() => onPreview()}
-            onClick={() => { onPreview(); jump(index) }}>
-            <span className={cn('h-0.5 rounded transition-colors group-hover:bg-primary', active === index ? 'w-3 bg-primary' : 'w-2 bg-muted-foreground/40')} />
-          </button>
+          <Tooltip key={turn.id} delayDuration={90} disableHoverableContent>
+            <TooltipTrigger asChild>
+              <button type="button" className="group pointer-events-auto grid h-[15px] w-5 shrink-0 place-items-center focus-visible:ring-1 focus-visible:ring-inset"
+                aria-label={label} aria-current={index === active} onClick={() => jump(index)}>
+                <span className={cn('h-0.5 rounded transition-colors group-hover:bg-primary', active === index ? 'w-3 bg-primary' : 'w-2 bg-muted-foreground/40')} />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent side="right" sideOffset={5} collisionPadding={8}
+              className="pointer-events-none grid max-w-[min(16rem,75vw)] gap-1 px-3 py-2 leading-relaxed">
+              <strong className="font-medium opacity-75">{t('Turn {n}', { n: index + 1 })}</strong>
+              <span className="line-clamp-3 wrap-anywhere">{preview(turn).slice(0, 180)}</span>
+            </TooltipContent>
+          </Tooltip>
         )
       })}
     </nav>

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { ChevronDown, ChevronUp } from 'lucide-react'
 import { toast } from 'sonner'
 import type { ZoteroStatus } from '@coltex/shared'
 import { confirmDialog } from '@/components/confirm'
@@ -64,7 +65,7 @@ export function ZoteroCard() {
   }
 
   return (
-    <Card data-setting="zotero">
+    <Card data-setting="zotero" className={expanded ? 'pb-0' : undefined}>
       <ServiceHeader icon={<ZoteroLogo />} name={t('Zotero')} description={t('Import libraries as .bib files and refresh them in your projects.')}
         status={status && (!status.connected ? t('Not connected') : status.username ? t('Connected as {name}.', { name: status.username }) : t('Connected'))}
         active={!!status?.connected} retry={failed ? load : undefined}>
@@ -73,15 +74,16 @@ export function ZoteroCard() {
             {t('Disconnect')}
           </Button>
         ) : (
-          <Button variant="outline" size="sm" disabled={!status || busy} aria-expanded={expanded}
-            onClick={() => { setExpanded(!expanded); setApiKey('') }}>
-            {expanded ? t('Cancel') : t('Connect')}
+          <Button variant={expanded ? 'ghost' : 'outline'} size="sm" disabled={!status || busy} aria-expanded={expanded}
+            aria-controls={expanded ? 'zotero-connect' : undefined} onClick={() => { setExpanded(!expanded); setApiKey('') }}>
+            {expanded ? <>{t('Collapse')} <ChevronUp /></> : <>{t('Connect')} <ChevronDown /></>}
           </Button>
         )}
       </ServiceHeader>
       {expanded && status && !status.connected && (
-        <CardContent className="grid gap-3 border-t pt-3">
-          <CardDescription className="text-xs">
+        <CardContent id="zotero-connect" className="grid gap-3 border-t bg-muted/35 py-4">
+          <h3 className="font-medium">{t('Connect Zotero')}</h3>
+          <CardDescription className="text-sm leading-relaxed" id="zotero-help">
             {tr('Create a key at {link} with read access to your library (and to groups, if you use them), then paste it here.', {
               link: (
                 <a href={NEW_KEY_URL} target="_blank" rel="noopener noreferrer" className="text-primary underline-offset-4 hover:underline">
@@ -90,19 +92,23 @@ export function ZoteroCard() {
               ),
             })}
           </CardDescription>
-          <form className="flex flex-wrap items-end gap-2" onSubmit={e => {
+          <form className="grid gap-4" onSubmit={e => {
             e.preventDefault()
             void connect()
           }}>
-            <div className="grid min-w-0 flex-[1_1_14rem] gap-1.5">
+            <div className="grid min-w-0 gap-2">
               <Label htmlFor="zotero-key">{t('API key')}</Label>
               <Input id="zotero-key" type="password" value={apiKey} onChange={e => setApiKey(e.target.value)}
-                autoComplete="off" spellCheck={false} className="font-mono" autoFocus />
+                aria-describedby="zotero-help" autoComplete="off" spellCheck={false} className="h-9 rounded-md bg-background font-mono" autoFocus />
             </div>
-            <Button type="submit" disabled={busy || apiKey.trim().length < 10}>
-              {busy && <Spinner />}
-              {t('Connect')}
-            </Button>
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="outline" disabled={busy} onClick={() => { setExpanded(false); setApiKey('') }}>
+                {t('Cancel')}
+              </Button>
+              <Button type="submit" disabled={busy || apiKey.trim().length < 10}>
+                {busy && <Spinner />} {t('Connect')}
+              </Button>
+            </div>
           </form>
         </CardContent>
       )}

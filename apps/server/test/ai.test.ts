@@ -1192,6 +1192,7 @@ describe('AI agent', () => {
       const current = await state()
       assert.ok(!('max_tokens' in bodies.at(-1)!) && !('max_completion_tokens' in bodies.at(-1)!), 'regular chat stays uncapped')
       assert.equal(current.contextTokens, 1500)
+      assert.equal(current.conversationTokens, bodies.length * 1500)
       assert.ok(current.lastRequestOutputRate && current.lastRequestOutputRate > 0)
       assert.deepEqual(current.lastRequestCache, cached === undefined ? null : { read: cached, input: 1000 })
     }
@@ -1200,6 +1201,14 @@ describe('AI agent', () => {
     assert.equal((await state()).lastRequestOutputRate, null)
     const opened = await api('POST', `/projects/${projectId}/ai/conversations/${prior.id}/open`, admin)
     assert.equal(opened.json().lastRequestOutputRate, prior.lastRequestOutputRate)
+    assert.equal(opened.json().conversationTokens, 4500)
+    const preference = { model: { provider: 'custom-lab', id: 'qwen3-32b' }, thinkingLevel: 'off', auto: false }
+    assert.equal((await api('POST', route + '/compact', admin, { preference })).statusCode, 202)
+    await idle()
+    assert.equal((await state()).conversationTokens, 4500)
+    assert.equal((await api('POST', route + '/messages', admin, { text: 'Continue', preference })).statusCode, 202)
+    await idle()
+    assert.equal((await state()).conversationTokens, 6000)
     await api('POST', route + '/reset', admin)
     const provider = res.json().customProviders[0]
     provider.thinkingFormat = 'effort'

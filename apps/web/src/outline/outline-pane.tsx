@@ -19,6 +19,15 @@ import { cn } from '../lib/utils.ts'
 type FlatItem = { level: number; title: string; line: number }
 
 const OPEN_KEY = 'coltex:outline-open'
+const HEIGHT_KEY = 'coltex:outline-height'
+
+function savedHeight() {
+  try {
+    const h = Number(localStorage.getItem(HEIGHT_KEY))
+    if (Number.isFinite(h) && h >= 76) return h
+  } catch {}
+  return undefined
+}
 
 const macroCache = new WeakMap<object, Map<string, string>>()
 
@@ -123,9 +132,50 @@ export function OutlinePane({ editor, isTexFile }: { editor: CodeEditorHandle | 
     })
   const { outline, partial, highlightedLine } = useEditorOutline(isTexFile ? editor : null)
   const isOpen = isTexFile && expanded
+  const [height, setHeight] = useState(savedHeight)
+  const drag = useRef<{ y: number; start: number } | null>(null)
+  const pane = useRef<HTMLDivElement>(null)
+  const resize = (h?: number) => {
+    const next = h === undefined ? undefined : Math.max(76, Math.min(Math.round(h), (pane.current?.parentElement?.clientHeight ?? 0) - 112))
+    setHeight(next)
+    try {
+      if (next === undefined) localStorage.removeItem(HEIGHT_KEY)
+      else localStorage.setItem(HEIGHT_KEY, String(next))
+    } catch {}
+  }
 
   return (
-    <div className={cn('flex min-h-0 flex-col border-t', isOpen ? 'max-h-[45%]' : 'shrink-0')}>
+    <div ref={pane} className={cn('relative flex shrink-0 flex-col border-t', isOpen && (height ? 'max-h-[max(40px,calc(100%-7rem))]' : 'max-h-[45%]'))}
+      style={{ height: isOpen ? height : undefined }}>
+      {isOpen && (
+        <div role="separator" tabIndex={0} aria-label={t('File outline')} aria-orientation="horizontal"
+          className="group absolute inset-x-0 -top-1.5 z-10 flex h-3 cursor-row-resize touch-none items-center justify-center outline-none before:absolute before:inset-x-0 before:h-0.5 hover:before:bg-primary/60 focus-visible:before:bg-primary"
+          onPointerDown={e => {
+            if (e.button !== 0 || !pane.current) return
+            e.preventDefault()
+            e.currentTarget.setPointerCapture(e.pointerId)
+            drag.current = { start: pane.current.offsetHeight, y: e.clientY }
+          }}
+          onPointerMove={e => {
+            if (drag.current && e.currentTarget.hasPointerCapture(e.pointerId)) {
+              const h = drag.current.start + drag.current.y - e.clientY
+              setHeight(Math.max(76, h))
+            }
+          }}
+          onPointerUp={e => {
+            if (drag.current && drag.current.y !== e.clientY) resize(drag.current.start + drag.current.y - e.clientY)
+            drag.current = null
+          }}
+          onLostPointerCapture={() => { drag.current = null }}
+          onDoubleClick={() => resize()}
+          onKeyDown={e => {
+            if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
+            e.preventDefault()
+            resize((pane.current?.offsetHeight ?? 0) + (e.key === 'ArrowUp' ? 24 : -24))
+          }}>
+          <span className="z-10 h-1 w-8 rounded-full bg-muted-foreground/30 group-hover:bg-primary group-focus-visible:bg-primary" />
+        </div>
+      )}
       <button
         type="button"
         className="flex h-10 shrink-0 items-center gap-1.5 px-3 text-sm font-semibold whitespace-nowrap text-sidebar-foreground disabled:opacity-50"
@@ -142,7 +192,7 @@ export function OutlinePane({ editor, isTexFile }: { editor: CodeEditorHandle | 
         )}
       </button>
       {isOpen && (
-        <div className="min-h-0 overflow-y-auto px-1.5 pb-2">
+        <div className="quiet-scrollbar min-h-0 overflow-y-auto overscroll-contain px-1.5 pb-1">
           {outline.length ? (
             <OutlineList
               outline={outline}

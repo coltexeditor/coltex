@@ -360,6 +360,23 @@
   background: color-mix(in oklab, var(--primary) 15%, var(--card));
 }
 
+/* The focus transcript still scrolls by wheel, touch and keyboard. */
+.agent-focus-scroll {
+  scrollbar-width: none;
+}
+.agent-focus-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+/* Keep the native thumb draggable without a permanent track or layout shift. */
+.quiet-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+.quiet-scrollbar:is(:hover, :focus-within) {
+  scrollbar-color: color-mix(in oklab, var(--muted-foreground) 40%, transparent) transparent;
+}
+
 .cm-editor {
   height: 100%;
   font-size: 15px;

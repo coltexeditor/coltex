@@ -1,5 +1,6 @@
 // Vietnamese messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'ColTex saves the key without running a search.': 'ColTex lưu khóa trên máy chủ này. Việc kết nối không thực hiện tìm kiếm.',
   'Includes new providers and models automatically.': 'Tự động bao gồm nhà cung cấp và mô hình mới.',
   'Checking…': 'Đang kiểm tra…',
   'Check unavailable': 'Không thể kiểm tra',

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import {
+  ArrowLeft,
   Check,
   ChevronDown,
   CircleCheck,
@@ -1026,10 +1027,19 @@ function SearchConnectDialog(props: {
   }
 
   return (
-    <Dialog open={props.open} onOpenChange={props.onOpenChange}>
-      <DialogContent className="gap-0 p-0 sm:max-w-lg" aria-describedby={undefined}>
-        <DialogHeader className="p-5 pb-3">
-          <DialogTitle>{picked ? t('Connect {name}', { name: SERVICE_NAMES[picked] }) : t('Connect a search service')}</DialogTitle>
+    <Dialog open={props.open} onOpenChange={open => { if (!busy) props.onOpenChange(open) }}>
+      <DialogContent className="max-h-[calc(100dvh-2rem)] gap-0 overflow-y-auto rounded-lg p-0 sm:max-w-[28rem]" aria-describedby={undefined}>
+        <DialogHeader className="gap-3 px-5 pt-5 pr-10 pb-4">
+          {picked && !props.initial && (
+            <Button type="button" variant="ghost" size="sm" className="-mt-2 -ml-2 self-start text-muted-foreground"
+              disabled={busy} onClick={() => { setKey(''); setPicked(undefined) }}>
+              <ArrowLeft /> {t('All search services')}
+            </Button>
+          )}
+          <DialogTitle className="flex items-center gap-2.5">
+            {picked && <ServiceIcon service={picked} className="size-6" />}
+            {picked ? t('Connect {name}', { name: SERVICE_NAMES[picked] }) : t('Connect a search service')}
+          </DialogTitle>
         </DialogHeader>
         <AnimatePresence mode="wait" initial={false}>
           {!picked ? (
@@ -1038,7 +1048,7 @@ function SearchConnectDialog(props: {
                 <CommandList className="max-h-96">
                   <CommandGroup>
                     {WEB_SEARCH_SERVICES.map(s => (
-                      <CommandItem key={s} value={SERVICE_NAMES[s]} onSelect={() => setPicked(s)} className="gap-3 py-2">
+                      <CommandItem key={s} value={SERVICE_NAMES[s]} onSelect={() => { setKey(''); setPicked(s) }} className="gap-3 py-2">
                         <ServiceIcon service={s} className="size-5" />
                         <span className="flex-1">{SERVICE_NAMES[s]}</span>
                         {web.services.includes(s) && (
@@ -1053,16 +1063,12 @@ function SearchConnectDialog(props: {
               </Command>
             </motion.div>
           ) : (
-            <motion.div key="key" initial={{ opacity: 0, x: 12 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0 }} className="grid gap-3 border-t p-5">
-              <div className="flex items-center gap-3 rounded-xl bg-muted/60 p-3">
-                <ServiceIcon service={picked} className="size-8" />
-                <div className="text-sm font-medium">{SERVICE_NAMES[picked]}</div>
-              </div>
+            <motion.div key="key" initial={{ opacity: 0, x: 12 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0 }} className="grid gap-4 px-5 pb-4">
               {picked === 'deepseek' && props.state.web.deepseekConnected && (
                 <button
                   disabled={busy}
                   onClick={() => void connect(false)}
-                  className="flex items-center gap-3 rounded-xl border p-4 text-left transition-all hover:border-primary hover:bg-accent/40"
+                  className="flex items-center gap-2 rounded-md border p-2 text-left hover:bg-accent/40"
                 >
                   <span className="rounded-lg bg-primary p-2 text-primary-foreground">
                     <LogIn className="size-4" />
@@ -1075,26 +1081,24 @@ function SearchConnectDialog(props: {
                   e.preventDefault()
                   if (key.trim()) void connect(true)
                 }}
-                className="flex gap-2"
+                className="grid gap-4"
               >
-                <Input
-                  autoFocus
-                  type="password"
-                  autoComplete="off"
-                  aria-label={t('{name} API key', { name: SERVICE_NAMES[picked] })}
-                  placeholder={t('{name} API key', { name: SERVICE_NAMES[picked] })}
-                  value={key}
-                  onChange={e => setKey(e.target.value)}
-                />
-                <Button type="submit" disabled={busy || !key.trim()}>
-                  {busy && <Spinner />} {t('Connect')}
-                </Button>
+                <div className="grid gap-2">
+                  <Label htmlFor="search-key">{t('{name} API key', { name: SERVICE_NAMES[picked] })}</Label>
+                  <Input id="search-key" autoFocus required type="password" className="h-9 rounded-md font-mono"
+                    autoComplete="off" spellCheck={false} aria-describedby="search-key-help"
+                    value={key} onChange={e => setKey(e.target.value)} />
+                  <p id="search-key-help" className="text-xs leading-relaxed text-muted-foreground">
+                    {t('ColTex saves the key without running a search.')}
+                  </p>
+                </div>
+                <DialogFooter className="-mx-5 flex-row justify-end rounded-b-lg bg-transparent px-5 py-3">
+                  <Button type="button" variant="outline" disabled={busy} onClick={() => props.onOpenChange(false)}>{t('Cancel')}</Button>
+                  <Button type="submit" disabled={busy || !key.trim()}>
+                    {busy && <Spinner />} {t('Connect')}
+                  </Button>
+                </DialogFooter>
               </form>
-              {!props.initial && (
-                <Button variant="ghost" className="justify-self-start" onClick={() => setPicked(undefined)}>
-                  ← {t('All search services')}
-                </Button>
-              )}
             </motion.div>
           )}
         </AnimatePresence>

@@ -1,5 +1,6 @@
 // Indonesian messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'ColTex saves the key without running a search.': 'ColTex menyimpan kunci di server ini. Penyambungan tidak menjalankan pencarian.',
   'Includes new providers and models automatically.': 'Otomatis mencakup penyedia dan model baru.',
   'Checking…': 'Memeriksa…',
   'Check unavailable': 'Pemeriksaan tidak tersedia',

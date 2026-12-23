@@ -1,9 +1,13 @@
-import { memo, useMemo, type ComponentProps, type ReactNode } from 'react'
+import { memo, useMemo, useRef, type ComponentProps, type ReactNode } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
 import { renderMath, useKatex, type KatexModule } from '../lib/katex.ts'
 import { cn } from '../lib/utils.ts'
+import { Copy } from 'lucide-react'
+import { toast } from 'sonner'
+import { copyText } from '../lib/clipboard.ts'
+import { t } from '../lib/i18n.ts'
 
 const HAS_MATH = /\$|\\\(|\\\[/
 
@@ -15,7 +19,7 @@ const HAS_MATH = /\$|\\\(|\\\[/
  */
 export function normalizeMathDelimiters(text: string): string {
   return text
-    .split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`)/)
+    .split(/(```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\n]*`)/)
     .map((part, i) =>
       i % 2 === 1
         ? part
@@ -28,7 +32,30 @@ export function normalizeMathDelimiters(text: string): string {
 
 export type InlineReference = (code: string) => ReactNode
 
-function components(katex: KatexModule | undefined, reference?: InlineReference): Components {
+function CopyBlock({ children, source, language }: { children: ReactNode; source?: string; language?: string }) {
+  const content = useRef<HTMLDivElement>(null)
+  const copy = async () => {
+    // Code and display math use the parser's source, never the wrapped or typeset DOM.
+    const text = source ?? content.current?.innerText ?? ''
+    if (await copyText(text)) toast.success(t('Copied'))
+    else toast.error('Copy failed')
+  }
+  const code = language !== undefined
+  return (
+    <div className={cn('min-w-0', code ? 'overflow-hidden rounded-md bg-slate-900 text-slate-100 dark:bg-black/40 dark:ring-1 dark:ring-border' : 'flex flex-row-reverse items-start gap-1')}>
+      <div className={cn('flex shrink-0 items-center justify-end gap-2 text-xs select-none', code ? 'px-2 py-1' : 'text-muted-foreground')}>
+        {language && <span className="mr-auto truncate font-mono opacity-75">{language}</span>}
+        <button type="button" aria-label={t('Copy block')} title={t('Copy block')} onClick={() => void copy()}
+          className="flex shrink-0 items-center gap-1.5 rounded px-1.5 py-1 opacity-80 hover:bg-current/10 hover:opacity-100">
+          <Copy className="size-3.5" />{code && t('Copy')}
+        </button>
+      </div>
+      <div className="min-w-0 flex-1" ref={content}>{children}</div>
+    </div>
+  )
+}
+
+function components(katex: KatexModule | undefined, reference?: InlineReference, copyBlocks?: boolean): Components {
   const math = (tex: string, display: boolean) =>
     katex ? (
       <span className={display ? 'my-2 block overflow-x-auto py-1' : undefined} dangerouslySetInnerHTML={{ __html: renderMath(katex, tex, display) }} />
@@ -56,7 +83,18 @@ function components(katex: KatexModule | undefined, reference?: InlineReference)
       // A display-maths "code block" is already rendered by `code`; don't box it.
       const inner = node?.children[0]
       const cls = inner && 'properties' in inner ? String((inner.properties as { className?: string[] }).className ?? '') : ''
-      if (cls.includes('math-display')) return <>{children}</>
+      const display = cls.includes('math-display')
+      if (copyBlocks && inner?.type === 'element') {
+        const source = inner.children.map(c => c.type === 'text' ? c.value : '').join('')
+        return display ? (
+          <CopyBlock source={source}>{children}</CopyBlock>
+        ) : (
+          <CopyBlock source={source} language={cls.match(/language-([^, ]+)/)?.[1] ?? ''}>
+            <pre className="overflow-x-auto px-2.5 pb-2.5 font-mono text-xs leading-relaxed" {...rest}>{children}</pre>
+          </CopyBlock>
+        )
+      }
+      if (display) return <>{children}</>
       return (
         <pre
           className="overflow-x-auto rounded-md bg-slate-900 p-2.5 font-mono text-xs leading-relaxed text-slate-100 dark:bg-black/40 dark:ring-1 dark:ring-border"
@@ -75,7 +113,12 @@ function components(katex: KatexModule | undefined, reference?: InlineReference)
     h2: ({ node: _node, ...props }) => <h3 className="text-base font-semibold" {...props} />,
     h3: ({ node: _node, ...props }) => <h4 className="font-semibold" {...props} />,
     h4: ({ node: _node, ...props }) => <h5 className="font-semibold" {...props} />,
-    blockquote: ({ node: _node, ...props }) => <blockquote className="border-l-2 pl-3 text-muted-foreground" {...props} />,
+    blockquote({ node, ...props }) {
+      const quote = <blockquote className="border-l-2 pl-3 text-muted-foreground" {...props} />
+      // Compound quotes have their own inner copy actions.
+      return copyBlocks && node?.children.every(c => c.type !== 'element' || c.tagName === 'p')
+        ? <CopyBlock>{quote}</CopyBlock> : quote
+    },
     table: ({ node: _node, ...props }) => (
       <div className="overflow-x-auto">
         <table className="w-full border-collapse text-xs" {...props} />
@@ -91,10 +134,10 @@ function components(katex: KatexModule | undefined, reference?: InlineReference)
  * Assistant replies: Markdown (GitHub flavour) with LaTeX maths typeset by
  * KaTeX. Raw HTML in the text is never rendered.
  */
-export const Markdown = memo(function Markdown({ text, className, reference }: { text: string; className?: string; reference?: InlineReference }) {
+export const Markdown = memo(function Markdown({ text, className, reference, copyBlocks }: { text: string; className?: string; reference?: InlineReference; copyBlocks?: boolean }) {
   const katex = useKatex(HAS_MATH.test(text))
   const source = useMemo(() => normalizeMathDelimiters(text), [text])
-  const parts = useMemo(() => components(katex, reference), [katex, reference])
+  const parts = useMemo(() => components(katex, reference, copyBlocks), [katex, reference, copyBlocks])
   return (
     <div className={cn('space-y-2 break-words leading-relaxed [&_li>p]:my-0', className)}>
       <ReactMarkdown remarkPlugins={[remarkGfm, [remarkMath, { singleDollarTextMath: true }]]} components={parts}>

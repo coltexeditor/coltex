@@ -1,6 +1,12 @@
 // Japanese messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
-  'Avg. output (incl. wait)': '平均出力速度（待ち時間込み）',
+  'Shift + Enter for a new line': 'Shift + Enter で改行',
+  'Turn {n}': 'ターン {n}',
+  'Conversation tokens': '会話の累計トークン',
+  'Cache': 'キャッシュヒット',
+  'Agent only': 'エージェントのみ',
+  'Copy block': 'ブロックをコピー',
+  'Output speed (incl. wait)': '出力速度（待ち時間込み）',
   'Web search requires Manual.': 'ウェブ検索時は手動確認が必要です。',
   'Web content requires Manual.': 'ウェブ情報を含むため手動確認が必要です。',
   'Try to avoid editing the same text while the Agent works.': 'エージェントの作業中は同じ箇所の編集をお控えください。',

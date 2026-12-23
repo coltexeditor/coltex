@@ -14,40 +14,44 @@ type WorkspaceProps = {
   tool: Tool | null
   panel: ReactNode
   compact: boolean
+  agentOnly: boolean
   children: ReactNode
 }
 
 /** Keep one mounted sidebar across tool changes. Remember its dragged width
  * for reopening it without affecting the nested editor/PDF split. */
-export function EditorWorkspace({ tool, panel, compact, children }: WorkspaceProps) {
+export function EditorWorkspace({ tool, panel, compact, agentOnly, children }: WorkspaceProps) {
   const container = useRef<HTMLDivElement>(null)
   const width = useRef<number>(undefined)
   const single = useMediaQuery(NARROW_QUERY)
   const laptop = useMediaQuery('(max-width: 1249px)')
-  const max = single ? '60%' : laptop ? '46%' : '55%'
+  const max = single ? '70%' : laptop ? '55%' : '65%'
+  const overlay = compact || agentOnly
   const sidebar = tool && panel && (
-    <aside data-tool={tool} className={`flex h-full min-w-0 flex-col bg-card ${compact ? 'absolute inset-0 z-20' : ''}`}>{panel}</aside>
+    <aside data-tool={tool} className={`flex h-full min-w-0 flex-col bg-card ${overlay ? 'absolute inset-0 z-20' : ''}`}>
+      {panel}
+    </aside>
   )
   return (
     <div ref={container} className="relative flex min-w-0 flex-1">
-      <ResizablePanelGroup orientation="horizontal" onLayoutChanged={(layout, { isUserInteraction }) => {
+      <ResizablePanelGroup orientation="horizontal" className={agentOnly ? 'invisible' : undefined} inert={agentOnly} onLayoutChanged={(layout, { isUserInteraction }) => {
         if (isUserInteraction && layout.sidebar && container.current) {
           width.current = (container.current.clientWidth - 1) * layout.sidebar / 100
         }
       }}>
-        {!compact && sidebar && (
+        {!overlay && sidebar && (
           <ResizablePanel id="sidebar" groupResizeBehavior="preserve-pixel-size"
-            defaultSize={width.current ?? (laptop ? 280 : 320)}
+            defaultSize={width.current ?? (laptop ? 312 : 352)}
             minSize={232} maxSize={max}>
             {sidebar}
           </ResizablePanel>
         )}
-        {!compact && sidebar && <ResizableHandle withHandle />}
+        {!overlay && sidebar && <ResizableHandle withHandle />}
         <ResizablePanel id="workspace" minSize={single ? 0 : 561}>
           {children}
         </ResizablePanel>
       </ResizablePanelGroup>
-      {compact && sidebar}
+      {overlay && sidebar}
     </div>
   )
 }

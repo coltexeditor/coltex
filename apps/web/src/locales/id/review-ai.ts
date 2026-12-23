@@ -1,6 +1,12 @@
 // Indonesian messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
-  'Avg. output (incl. wait)': 'Rata-rata output (termasuk waktu tunggu)',
+  'Shift + Enter for a new line': 'Shift + Enter untuk baris baru',
+  'Turn {n}': 'Giliran {n}',
+  'Conversation tokens': 'Token percakapan',
+  'Cache': 'Hit cache',
+  'Agent only': 'Hanya agen',
+  'Copy block': 'Salin blok',
+  'Output speed (incl. wait)': 'Kecepatan output (termasuk waktu tunggu)',
   'Web search requires Manual.': 'Pencarian web perlu tinjauan manual.',
   'Web content requires Manual.': 'Konten web perlu tinjauan manual.',
   'Try to avoid editing the same text while the Agent works.': 'Hindari menyunting teks yang sama saat agen bekerja.',

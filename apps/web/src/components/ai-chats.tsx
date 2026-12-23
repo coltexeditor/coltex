@@ -1,12 +1,13 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { compactTokens } from '../lib/ai-limits.ts'
-import { MessageSquare, Pencil, Trash2 } from 'lucide-react'
+import { Database, Gauge, Layers, MessageSquare, Pencil, Trash2 } from 'lucide-react'
 import type { AiConversation, AiSessionState } from '@coltex/shared'
 import { confirmDialog } from './confirm.tsx'
 import { Badge } from './ui/badge.tsx'
 import { Button } from './ui/button.tsx'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from './ui/dialog.tsx'
 import { Input } from './ui/input.tsx'
+import { Popover, PopoverContent, PopoverTrigger } from './ui/popover.tsx'
 import { Skeleton } from './ui/skeleton.tsx'
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip.tsx'
 import { timeAgo } from '../lib/format.ts'
@@ -16,8 +17,41 @@ import { cn } from '../lib/utils.ts'
 /** 12.3k, 200k, 1M: token counts, the same in every language. */
 export const tokens = compactTokens
 
+function formatSpeed(rate: AiSessionState['lastRequestOutputRate']) {
+  if (!rate || rate <= 0 || !Number.isFinite(rate)) return null
+  return `${rate.toLocaleString(intlLocale(), rate < 1 ? { maximumSignificantDigits: 2 } : { maximumFractionDigits: 1 })} tok/s`
+}
+
+/** Rate and cache describe the last call. The token total covers the conversation. */
+export function ConversationStats({ state }: { state?: AiSessionState }) {
+  const cache = state?.lastRequestCache
+  const speed = formatSpeed(state?.lastRequestOutputRate)
+  const total = state?.conversationTokens ?? (state?.items.length === 0 ? 0 : null)
+  const hit = cache ? (cache.read / cache.input).toLocaleString(intlLocale(), { style: 'percent', maximumFractionDigits: 1 }) : null
+  const last = t('Last model request')
+  return (
+    <>
+      {[
+        { icon: Gauge, value: speed ?? '— tok/s', hint: [last, t('Output speed (incl. wait)'), speed ?? t('Unavailable')] },
+        { icon: Layers, value: t('{n} tokens', { n: total == null ? '—' : tokens(total) }),
+          hint: [t('Conversation tokens'), total == null ? t('Unavailable') : total.toLocaleString(intlLocale())] },
+        { icon: Database, value: `${t('Cache')} ${hit ?? '—'}`, hint: [last, t('Cache hit rate'), hit ?? t('Unavailable')] },
+      ].map(({ icon: Icon, value, hint }) => (
+        <Tooltip key={hint[1]} disableHoverableContent>
+          <TooltipTrigger asChild>
+            <span tabIndex={0} className="inline-flex items-center gap-1.5"><Icon className="size-3.5" />{value}</span>
+          </TooltipTrigger>
+          <TooltipContent className="pointer-events-none" sideOffset={6}>{hint.join(' · ')}</TooltipContent>
+        </Tooltip>
+      ))}
+    </>
+  )
+}
+
 /** How much of the model's context the conversation takes: a ring and the numbers. */
-export function ContextMeter({ used, window, cache, outputRate }: {
+export function ContextMeter({ used, window, cache, outputRate, mode, total }: {
+  mode: 'inline' | 'compact' | 'sidebar'
+  total: number | null
   used: number | null
   window: number | null
   cache: AiSessionState['lastRequestCache']
@@ -33,38 +67,81 @@ export function ContextMeter({ used, window, cache, outputRate }: {
     : used === null
       ? t('Context window: {window} tokens', { window: window.toLocaleString(locale) })
       : t('Context: {used} of {window} tokens ({share}%)', { used: used.toLocaleString(locale), window: window.toLocaleString(locale), share: Math.round((share ?? 0) * 100) })
+  const indicator = (
+    <>
+      <svg viewBox="0 0 16 16" className={cn('size-3.5 -rotate-90', tone)} aria-hidden>
+        <circle cx="8" cy="8" r={r} fill="none" stroke="currentColor" strokeOpacity={0.2} strokeWidth="2.5" />
+        {share !== null && (
+          <circle cx="8" cy="8" r={r} fill="none" stroke="currentColor" strokeWidth="2.5" strokeDasharray={`${share * circumference} ${circumference}`} strokeLinecap="round" />
+        )}
+      </svg>
+      {used === null ? '—' : tokens(used)}{window ? ` / ${tokens(window)}` : ''}
+    </>
+  )
+  const meter = (
+    <span tabIndex={mode === 'inline' ? undefined : 0} aria-description={mode === 'inline' ? usage : undefined} className="flex shrink-0 items-center gap-1.5 tabular-nums" aria-label={t('Context')}>
+      {indicator}
+    </span>
+  )
+  if (mode === 'inline') return meter
+  const details = (
+    <>
+      <span>{usage}</span>
+      {mode === 'compact' && (
+        <span className="flex justify-between gap-4">
+          <span>{t('Conversation tokens')}</span>
+          <span>{total == null ? t('Unavailable') : total.toLocaleString(locale)}</span>
+        </span>
+      )}
+      <span className="mt-0.5 border-t border-current/25 pt-1.5 font-medium">{t('Last model request')}</span>
+      <span className="flex justify-between gap-4">
+        <span>{t('Output speed (incl. wait)')}</span>
+        <span>{formatSpeed(outputRate) ?? t('Unavailable')}</span>
+      </span>
+      <span className="flex justify-between gap-4">
+        <span>{t('Cache hits')}</span>
+        <span>{cache ? t('{n} tokens', { n: cache.read.toLocaleString(locale) }) : t('Unavailable')}</span>
+      </span>
+      <span className="flex justify-between gap-4">
+        <span>{t('Cache hit rate')}</span>
+        <span>{cache ? (cache.read / cache.input).toLocaleString(locale, { style: 'percent', maximumFractionDigits: 2 }) : t('Unavailable')}</span>
+      </span>
+    </>
+  )
+  if (mode === 'compact') return <CompactContext indicator={indicator} details={details} usage={usage} />
   return (
     <Tooltip disableHoverableContent>
-      <TooltipTrigger asChild>
-        <span tabIndex={0} className="flex shrink-0 items-center gap-1.5 tabular-nums" aria-label={t('Context')}>
-          <svg viewBox="0 0 16 16" className={cn('size-3.5 -rotate-90', tone)} aria-hidden>
-            <circle cx="8" cy="8" r={r} fill="none" stroke="currentColor" strokeOpacity={0.2} strokeWidth="2.5" />
-            {share !== null && (
-              <circle cx="8" cy="8" r={r} fill="none" stroke="currentColor" strokeWidth="2.5" strokeDasharray={`${share * circumference} ${circumference}`} strokeLinecap="round" />
-            )}
-          </svg>
-          {used === null ? '—' : tokens(used)}{window ? ` / ${tokens(window)}` : ''}
-        </span>
-      </TooltipTrigger>
+      <TooltipTrigger asChild>{meter}</TooltipTrigger>
       <TooltipContent side="right" sideOffset={8} collisionPadding={8} className="pointer-events-none grid gap-1 py-2 tabular-nums">
-        <span>{usage}</span>
-        <span className="mt-0.5 border-t border-current/25 pt-1.5 font-medium">{t('Last model request')}</span>
-        <span className="flex justify-between gap-4">
-          <span>{t('Avg. output (incl. wait)')}</span>
-          <span>{outputRate && outputRate > 0 && Number.isFinite(outputRate)
-            ? `${outputRate.toLocaleString(locale, outputRate < 1 ? { maximumSignificantDigits: 2 } : { maximumFractionDigits: 1 })} tok/s`
-            : t('Unavailable')}</span>
-        </span>
-        <span className="flex justify-between gap-4">
-          <span>{t('Cache hits')}</span>
-          <span>{cache ? t('{n} tokens', { n: cache.read.toLocaleString(locale) }) : t('Unavailable')}</span>
-        </span>
-        <span className="flex justify-between gap-4">
-          <span>{t('Cache hit rate')}</span>
-          <span>{cache ? (cache.read / cache.input).toLocaleString(locale, { style: 'percent', maximumFractionDigits: 2 }) : t('Unavailable')}</span>
-        </span>
+        {details}
       </TooltipContent>
     </Tooltip>
+  )
+}
+
+/** Hover to preview, or tap to keep the same details open on a phone. */
+function CompactContext({ indicator, details, usage }: { indicator: React.ReactNode; details: React.ReactNode; usage: string }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <Tooltip disableHoverableContent>
+        <TooltipTrigger asChild>
+          <PopoverTrigger aria-label={t('Context')} aria-description={usage}
+            className="-my-2 -mr-1 flex min-h-10 shrink-0 items-center gap-1.5 rounded-md px-1 tabular-nums hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+            {indicator}
+          </PopoverTrigger>
+        </TooltipTrigger>
+        {!open && (
+          <TooltipContent side="top" align="end" collisionPadding={10} className="pointer-events-none grid max-w-[min(20rem,calc(100vw-1.5rem))] gap-1 py-2 tabular-nums">
+            {details}
+          </TooltipContent>
+        )}
+      </Tooltip>
+      <PopoverContent side="top" align="end" collisionPadding={10} aria-label={t('Context')}
+        className="grid max-h-(--radix-popover-content-available-height) max-w-[calc(100vw-1.5rem)] gap-2 overflow-y-auto p-3 text-xs tabular-nums">
+        {details}
+      </PopoverContent>
+    </Popover>
   )
 }
 

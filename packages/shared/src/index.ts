@@ -1474,7 +1474,7 @@ export const AiItem = z.discriminatedUnion('kind', [
     ),
   }),
   /** The conversation was summarised to free its context (`/compact`): tokens before and after. */
-  z.object({ kind: z.literal('compacted'), id: z.string(), before: z.number().nullable(), after: z.number().nullable() }),
+  z.object({ kind: z.literal('compacted'), id: z.string(), conversationTokens: z.number().int().nonnegative().nullish(), before: z.number().nullable(), after: z.number().nullable() }),
   /** A skill the agent drafted (propose_skill), until the person saves it (`saved`: where to). */
   z.object({
     kind: z.literal('skill'),
@@ -1549,6 +1549,8 @@ export const AiSessionState = z.object({
   model: AiModelInfo.nullable(),
   /** Tokens the conversation takes in the model's context (after the last reply; estimated right after compacting). */
   contextTokens: z.number().nullable(),
+  /** Sum of reported input and output across the chat's Agent replies, including tool calls. */
+  conversationTokens: z.number().int().nonnegative().nullish(),
   /** Pi output tokens per second over the last request, including initial latency. */
   lastRequestOutputRate: z.number().positive().nullish(),
   /** Last Agent model request in this transcript. Input includes cache reads and writes. */

@@ -407,9 +407,13 @@ test('project search invalidates edits immediately and never replaces a truncate
   assert.ok(await all.isDisabled())
   await page.getByText('Narrow your search to replace all matches.').waitFor()
   assert.ok(await all.isDisabled())
-  assert.ok(await page.locator('mark').count() < 2000)
-  await button(page, 'Load more').click()
+  assert.equal(await page.locator('mark').count(), 80)
+  // Scrolling the button into view also paginates. Exercise the button alone.
+  await button(page, 'Load more').evaluate(el => el.click())
   assert.equal(await page.locator('mark').count(), 160)
+  await button(page, 'Load more').scrollIntoViewIfNeeded()
+  await page.locator('mark').nth(239).waitFor()
+  assert.equal(await page.locator('mark').count(), 240)
   await query.fill('term')
   await page.locator('mark').filter({ hasText: 'term' }).first().waitFor()
   await page.getByPlaceholder('Replace with').fill('new')
@@ -470,6 +474,45 @@ test('the project name and save status are centered together without hiding head
     assert.ok(editing.x + editing.width < history.x && share.x + share.width <= width)
     await field.press('Escape')
   }
+})
+
+test('Files outline resizes, survives collapse and sidebar changes, and resets', async t => {
+  const page = await editor()
+  t.after(() => page.close())
+  const files = page.locator('[data-tool=files]')
+  const handle = files.getByRole('separator', { name: 'File outline' })
+  const top = async () => (await handle.boundingBox())!.y
+  await handle.waitFor()
+  const from = (await handle.boundingBox())!
+  await page.mouse.move(from.x + from.width / 2, from.y + 6)
+  await page.mouse.down()
+  await page.mouse.move(from.x + from.width / 2, from.y - 114, { steps: 8 })
+  await page.mouse.up()
+  assert.ok(Math.abs(await top() - from.y + 120) < 2)
+  await handle.press('ArrowDown')
+  const moved = await top()
+  assert.ok(Math.abs(moved - from.y + 96) < 2)
+  await button(page, 'Hide file outline').click()
+  await handle.waitFor({ state: 'hidden' })
+  await button(page, 'Show file outline').click()
+  await button(page, 'Chat').click()
+  await button(page, 'Files').click()
+  assert.ok(Math.abs(await top() - moved) < 2)
+  await page.reload()
+  await handle.waitFor()
+  assert.ok(Math.abs(await top() - moved) < 2)
+  for (let i = 0; i < 6; i++) await handle.press('ArrowDown')
+  const outline = files.locator('.quiet-scrollbar')
+  await outline.getByRole('treeitem').first().waitFor()
+  assert.ok(await outline.evaluate(el => el.scrollHeight === el.clientHeight))
+  await page.mouse.move(650, 320)
+  const color = () => outline.evaluate(el => el.ownerDocument.defaultView!.getComputedStyle(el).scrollbarColor)
+  const idle = await color()
+  await outline.hover()
+  assert.notEqual(await color(), idle)
+  assert.equal(await outline.evaluate(el => el.ownerDocument.defaultView!.getComputedStyle(el).scrollbarWidth), 'thin')
+  await handle.dblclick()
+  assert.equal(await page.evaluate(() => globalThis.localStorage.getItem('coltex:outline-height')), null)
 })
 
 test('left tools keep the editor and PDF in place after resizing and all three history headers line up', async t => {
@@ -614,6 +657,7 @@ test('Agent keeps the prompts above the composer, centers the actions and shares
   await page.route('**/api/ai/status', route => route.fulfill({ json: {
     available: true, model: null, models: [], thinkingLevel: 'off', auto: { on: false }, web: false,
   } }))
+  await page.route('**/api/ai/permission', r => r.fulfill({ json: { permission: 'auto' } }))
   await page.route('**/ai/session/events', route => route.fulfill({
     contentType: 'text/event-stream',
     body: 'data: ' + JSON.stringify({ type: 'snapshot', state: { running: false, items: [], changes: { files: [] } } }) + '\n\n',
@@ -630,6 +674,7 @@ test('Agent keeps the prompts above the composer, centers the actions and shares
   const panel = page.locator('[data-tool="ai"]')
   const heading = panel.getByText('What are we working on?')
   await heading.waitFor()
+  await panel.getByText('Auto', { exact: true }).locator('svg.lucide-shield').waitFor()
   assert.deepEqual(await layout(), initial)
   const explore = button(page, 'Explore this project')
   const check = button(page, 'Check cross-references')
@@ -713,15 +758,51 @@ test('Agent keeps saved permissions separate from web review and navigates long 
   const first = rail.locator('[aria-current=true]')
   assert.equal(await first.getAttribute('aria-label'), '1 · Question 1')
   await first.hover()
-  const preview = panel.locator('header').getByRole('tooltip').filter({ hasText: 'Question 1' })
+  const preview = page.locator('[data-slot=tooltip-content]').filter({ hasText: 'Turn 1' })
   await preview.waitFor()
   assert.ok((await first.boundingBox())!.height <= 16)
   const top = (await preview.boundingBox())!
-  assert.ok(top.y + top.height <= (await rail.boundingBox())!.y)
+  const mark = (await first.boundingBox())!
+  assert.ok(Math.abs(top.y + top.height / 2 - mark.y - mark.height / 2) < 10)
+  assert.ok(top.x > mark.x && top.x < mark.x + 40)
+  await panel.getByRole('heading', { name: title }).waitFor()
+  await first.click()
+  assert.equal(await first.getAttribute('aria-label'), '1 · Question 1')
   assert.ok((await panel.locator('pre').first().boundingBox())!.x >= (await rail.boundingBox())!.x + 32)
   const start = panel.locator('[data-agent-turn=u0]')
   assert.ok(await start.evaluate(el => el.parentElement!.scrollTop < 20))
   assert.ok(await panel.locator('pre').first().evaluate(el => el.scrollWidth <= el.clientWidth))
+  const transcript = start.locator('..')
+  const scrollbar = () => transcript.evaluate(el => {
+    const style = el.ownerDocument.defaultView!.getComputedStyle(el)
+    return { width: style.scrollbarWidth, color: style.scrollbarColor }
+  })
+  const idle = await scrollbar()
+  assert.equal(idle.width, 'thin')
+  await transcript.hover()
+  assert.notEqual((await scrollbar()).color, idle.color)
+  await button(page, 'View').click()
+  await page.getByRole('menuitemradio', { name: 'Agent only' }).click()
+  await button(page, 'Back to editor').waitFor()
+  assert.ok(await start.evaluate(el => {
+    const scroll = el.parentElement!
+    return scroll.scrollHeight > scroll.clientHeight
+      && el.getBoundingClientRect().width <= 770 && el.getBoundingClientRect().left > 200
+  }))
+  assert.equal((await scrollbar()).width, 'none')
+  await panel.locator('[data-conversation-stats]').getByText('Manual', { exact: true }).waitFor()
+  await transcript.hover()
+  await page.mouse.wheel(0, 480)
+  await page.waitForFunction(el => el.scrollTop > 100, await transcript.elementHandle())
+  await rail.getByRole('button', { name: '1 · Question 1', exact: true }).click()
+  assert.ok(await transcript.evaluate(el => el.scrollTop < 20))
+  await button(page, 'Model').click()
+  await menu.getByText('Web content requires Manual.').waitFor()
+  assert.equal(await menu.getByRole('radio').count(), 0)
+  await page.keyboard.press('Escape')
+  assert.ok(await start.evaluate(el => el.parentElement!.scrollTop < 20))
+  await button(page, 'Back to editor').click()
+  assert.ok(await start.evaluate(el => el.parentElement!.scrollTop < 20))
   await button(page, 'Chats').click()
   const dialog = page.getByRole('dialog')
   await dialog.getByText(title).waitFor()
@@ -731,6 +812,182 @@ test('Agent keeps saved permissions separate from web review and navigates long 
   assert.ok(await dialog.getByRole('button', { name: 'Rename' }).isVisible())
   assert.ok(await dialog.getByRole('button', { name: 'Delete' }).isVisible())
   assert.equal(writes, 0)
+})
+
+test('Agent only keeps the draft, copies individual blocks and retains review and layout controls', async t => {
+  const page = await browser.newPage({
+    storageState: await context.storageState(), viewport: { width: 1500, height: 950 }, locale: 'en-US', hasTouch: true,
+  })
+  page.setDefaultTimeout(10_000)
+  page.on('pageerror', error => errors.push(error.message))
+  t.after(() => page.close())
+  const model = { provider: 'test', id: 'quick', name: 'Quick', contextWindow: 8000, reasoning: false, thinkingLevels: ['off'] }
+  await page.route('**/api/ai/status', r => r.fulfill({ json: {
+    available: true, model, models: [model], thinkingLevel: 'off', auto: { on: true, available: true, strong: model, light: model }, web: true,
+  } }))
+  await page.route('**/api/ai/permission', r => r.fulfill({ json: { permission: 'full' } }))
+  const first = 'a < b && c\n  second line\n\n  last line\n'
+  const second = '\\[ x^2 \\]\n'
+  const text = 'First\n\n```latex\n' + first + '```\n\nNext\n\n~~~tex\n' + second + '~~~\n\n> Quoted text\n\n$$\ny^2\n$$'
+  const items = [{ kind: 'user', id: 'u', text: 'Show an example', attachments: [] }, { kind: 'assistant', id: 'a', text }]
+  const files = [{ path: 'chapter.tex', base: 'Old', proposed: 'New', kind: 'modified' }]
+  await page.route('**/ai/session/events', r => r.fulfill({
+    contentType: 'text/event-stream',
+    body: 'data: ' + JSON.stringify({ type: 'snapshot', state: { id: 's', title: 'Examples', running: false, items, changes: { files },
+      contextTokens: 1600, conversationTokens: 12345, lastRequestCache: { read: 600, input: 1000 }, lastRequestOutputRate: 44.2 } }) + '\n\n',
+  }))
+  await page.goto(url)
+  const body = page.locator('body')
+  await body.evaluate(el => Object.defineProperty(el.ownerDocument.defaultView!.navigator, 'clipboard', {
+    value: { writeText: async (s: string) => { el.dataset.clip = s } },
+  }))
+  await button(page, 'Agent').click()
+  const panel = page.locator('[data-tool="ai"]')
+  const composer = panel.getByRole('textbox', { name: 'Agent' })
+  await composer.fill('Still drafting')
+  const choose = async (name: string) => {
+    await button(page, 'View').click()
+    await page.getByRole('menuitemradio', { name, exact: true }).click()
+  }
+  await choose('Agent only')
+  const back = button(page, 'Back to editor')
+  await back.waitFor()
+  assert.equal(await composer.inputValue(), 'Still drafting')
+  assert.ok((await panel.boundingBox())!.width > 1200)
+  assert.equal(await page.locator('#editor').isVisible(), false)
+  assert.equal(await page.locator('#preview').isVisible(), false)
+  const block = panel.getByRole('button', { name: 'Copy block' })
+  await block.nth(3).waitFor()
+  const header = panel.locator('header').first()
+  await header.getByRole('heading', { name: 'Examples' }).waitFor()
+  await header.getByRole('button', { name: 'New chat' }).waitFor()
+  await header.getByRole('button', { name: 'Chats' }).waitFor()
+  assert.equal(await button(page, 'View').count(), 0)
+  const stats = panel.locator('[data-conversation-stats]')
+  for (const label of ['12k tokens', '44.2 tok/s', 'Cache 60%', 'Full access']) {
+    await stats.getByText(label, { exact: true }).waitFor()
+  }
+  assert.ok((await stats.boundingBox())!.height < 36)
+  assert.doesNotMatch(await stats.innerText(), /turn|step/i)
+  const meter = panel.getByLabel('Context', { exact: true })
+  assert.equal(await meter.innerText(), '1.6k / 8k')
+  await meter.hover()
+  assert.equal(await meter.getAttribute('data-slot'), null)
+  assert.equal(await meter.getAttribute('title'), null)
+  assert.equal(await meter.getAttribute('aria-description'), 'Context: 1,600 of 8,000 tokens (20%)')
+  const speed = (await stats.getByText('44.2 tok/s').boundingBox())!
+  const usage = (await meter.boundingBox())!
+  const permission = stats.getByText('Full access', { exact: true })
+  await permission.locator('svg.lucide-shield-alert').waitFor()
+  const left = (await permission.boundingBox())!
+  assert.ok(left.x + left.width < speed.x)
+  assert.ok(Math.abs(left.x + usage.x + usage.width - page.viewportSize()!.width) < 3)
+  assert.ok(Math.abs(speed.y - usage.y) < 2)
+  const picker = button(page, 'Model')
+  assert.equal(await picker.innerText(), 'Auto')
+  const input = composer.locator('..')
+  assert.ok(await input.getByRole('button', { name: 'Model' }).isVisible())
+  const trigger = (await picker.boundingBox())!
+  const send = (await button(page, 'Send').boundingBox())!
+  assert.ok(trigger.x < send.x && Math.abs(trigger.y - send.y) < 3)
+  assert.ok((await stats.boundingBox())!.y >= trigger.y + trigger.height)
+  assert.equal(await button(page, 'Permissions').count(), 0)
+  await picker.click()
+  await page.getByRole('radio', { name: 'Full access', checked: true }).waitFor()
+  const web = page.getByRole('switch', { name: 'Web search' })
+  await web.click()
+  const locked = stats.getByText('Manual', { exact: true })
+  await locked.locator('svg.lucide-shield-check').waitFor()
+  const manual = (await locked.boundingBox())!
+  assert.ok(manual.x + manual.width < (await stats.getByText('44.2 tok/s').boundingBox())!.x)
+  await page.getByText('Web search requires Manual.').waitFor()
+  assert.equal(await page.getByRole('radiogroup', { name: 'Permissions' }).count(), 0)
+  await web.click()
+  await stats.getByText('Full access', { exact: true }).waitFor()
+  await page.getByRole('radio', { name: 'Full access', checked: true }).waitFor()
+  await page.keyboard.press('Escape')
+  for (const [i, expected] of [first, second, 'Quoted text', 'y^2'].entries()) {
+    await block.nth(i).click()
+    assert.equal(await body.getAttribute('data-clip'), expected)
+  }
+  await page.getByText('Copied', { exact: true }).first().waitFor()
+  await panel.getByRole('button', { name: 'Copy', exact: true }).click()
+  assert.equal(await body.getAttribute('data-clip'), text)
+  await panel.getByRole('button', { name: 'Review', exact: true }).click()
+  await button(page, 'Apply selected').waitFor()
+  await back.click()
+  await page.locator('#editor').waitFor()
+  await button(page, 'Conversation').click()
+  assert.equal(await composer.inputValue(), 'Still drafting')
+  await choose('Agent only')
+  await page.setViewportSize({ width: 390, height: 740 })
+  await back.waitFor()
+  assert.ok((await stats.boundingBox())!.y >= (await picker.boundingBox())!.y + 30)
+  await button(page, 'Context').waitFor()
+  const access = (await permission.boundingBox())!
+  const compact = (await meter.boundingBox())!
+  assert.ok(access.x < 30 && compact.x + compact.width > 360)
+  assert.ok(Math.abs(access.y + access.height / 2 - compact.y - compact.height / 2) < 2)
+  assert.equal(await meter.innerText(), '1.6k / 8k')
+  assert.doesNotMatch(await stats.innerText(), /tokens|tok\/s|Cache/)
+  assert.ok(await stats.evaluate(el => el.scrollWidth <= el.clientWidth))
+  assert.ok(await body.evaluate(el => el.scrollWidth <= el.clientWidth))
+  await page.getByText('Copied', { exact: true }).first().waitFor({ state: 'hidden' })
+  await meter.hover()
+  const hover = page.getByRole('tooltip').filter({ hasText: 'Conversation tokens' })
+  await hover.waitFor()
+  await page.mouse.move(30, 100)
+  await hover.waitFor({ state: 'hidden' })
+  await meter.tap()
+  const details = page.getByRole('dialog', { name: 'Context' })
+  await details.waitFor()
+  for (const value of ['Context: 1,600 of 8,000 tokens (20%)', 'Conversation tokens', '12,345', 'Last model request',
+    'Output speed (incl. wait)', '44.2 tok/s', '600 tokens', '60%']) {
+    await details.getByText(value, { exact: true }).waitFor()
+  }
+  assert.ok(await details.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().left >= 0))
+  await page.touchscreen.tap(30, 100)
+  await details.waitFor({ state: 'hidden' })
+  await meter.press('Enter')
+  await details.waitFor()
+  await page.keyboard.press('Escape')
+  await details.waitFor({ state: 'hidden' })
+  await page.setViewportSize({ width: 768, height: 740 })
+  await stats.getByText('12k tokens').waitFor()
+  assert.equal(await button(page, 'Context').count(), 0)
+  await page.setViewportSize({ width: 390, height: 740 })
+  await button(page, 'Context').waitFor()
+  await back.click()
+  await page.locator('#editor').waitFor()
+  await page.setViewportSize({ width: 1500, height: 950 })
+})
+
+test('Zotero separates the disclosure from the form and clears a cancelled key', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  let writes = 0
+  await page.route('**/api/me/zotero', r => {
+    if (r.request().method() === 'PUT') writes++
+    return r.fulfill({ json: { connected: !!writes } })
+  })
+  await page.goto(new URL(url).origin + '/#/settings/sync')
+  const card = page.locator('[data-setting=zotero]')
+  const expand = card.getByRole('button', { name: 'Connect', exact: true })
+  await expand.click()
+  const field = card.getByLabel('API key')
+  await field.fill('example-key')
+  await card.getByRole('button', { name: 'Collapse' }).click()
+  await expand.click()
+  assert.equal(await field.inputValue(), '')
+  await field.fill('example-key')
+  await card.getByRole('button', { name: 'Cancel' }).click()
+  await expand.click()
+  assert.equal(await field.inputValue(), '')
+  assert.equal(writes, 0)
+  await field.fill('example-key')
+  await card.locator('form').getByRole('button', { name: 'Connect' }).click()
+  await card.getByRole('button', { name: 'Disconnect' }).waitFor()
+  assert.equal(writes, 1)
 })
 
 test('Agent web search is off by default, follows the chat and leaves the saved permission alone', async t => {
@@ -895,6 +1152,18 @@ test('Search checks do not submit queries and group access has distinct all and 
   await page.keyboard.press('Escape')
   assert.equal(queries, 0)
   assert.equal(checks, 2)
+  await web.getByRole('button', { name: 'Connect', exact: true }).click()
+  const service = page.getByRole('dialog')
+  await service.getByRole('option').filter({ hasText: 'Tavily' }).click()
+  const key = service.getByLabel('Tavily API key')
+  await key.fill('example-key')
+  const all = service.getByRole('button', { name: 'All search services' })
+  assert.ok((await all.boundingBox())!.y < (await key.boundingBox())!.y)
+  await all.click()
+  await service.getByRole('option').filter({ hasText: 'Exa' }).click()
+  assert.equal(await service.getByLabel('Exa API key').inputValue(), '')
+  await service.getByRole('button', { name: 'Cancel' }).click()
+  assert.equal(queries, 0)
 
   await page.route('**/api/admin/ai/models', r => r.fulfill({ json: [
     { provider: 'deepseek', id: 'quick', name: 'Quick' }, { provider: 'openrouter', id: 'fast', name: 'Fast' },
@@ -944,7 +1213,9 @@ test('Groups centers the first action, expands one group at a time and keeps Del
     await create.click()
     const dialog = page.getByRole('dialog')
     await dialog.getByLabel('Name of the group').fill(name)
-    await dialog.getByRole('button', { name: 'Save' }).click()
+    assert.equal(await dialog.getByRole('textbox').count(), 1)
+    await dialog.getByText(name.length + ' / 80').waitFor()
+    await dialog.getByRole('button', { name: 'Create group' }).click()
     await dialog.waitFor({ state: 'hidden' })
     assert.equal(await row(name).getAttribute('aria-expanded'), 'true')
   }
@@ -1012,10 +1283,10 @@ test('Agent picker follows the panel, keeps long names readable and reports cach
       assert.ok(await radio.evaluate(el => el.scrollWidth <= el.clientWidth && el.clientHeight >= 32))
     }
   }
-  await panel.getByText('Manual', { exact: true }).waitFor()
+  await panel.getByText('Manual', { exact: true }).locator('svg.lucide-shield-check').waitFor()
   assert.equal(await model.locator('svg.lucide-chevron-up').count(), 1)
   await model.click()
-  await checkLayout(320)
+  await checkLayout(352)
   const auto = menu.getByRole('option', { name: 'Auto', exact: true })
   assert.equal(await auto.innerText(), 'Auto')
   assert.equal(await menu.getByRole('radiogroup', { name: 'Thinking' }).count(), 0)
@@ -1040,7 +1311,7 @@ test('Agent picker follows the panel, keeps long names readable and reports cach
   await pair()
   await meter.hover()
   await tooltip.filter({ hasText: 'Last model request' }).waitFor()
-  assert.match(await tooltip.innerText(), /42\.6 tok\/s/)
+  assert.match(await tooltip.innerText(), /Output speed \(incl\. wait\)\s*42\.6 tok\/s/)
   assert.match(await tooltip.innerText(), /Cache hits\s*600 tokens\s*Cache hit rate\s*60%/)
   const bounds = (await panel.boundingBox())!
   await page.mouse.move(bounds.x + bounds.width, 300)
@@ -1055,7 +1326,7 @@ test('Agent picker follows the panel, keeps long names readable and reports cach
   await button(page, 'Agent').click()
   await full.waitFor()
   await model.click()
-  await checkLayout(280)
+  await checkLayout(312)
   await model.click()
   await menu.waitFor({ state: 'hidden' })
   await pair()
@@ -1629,6 +1900,17 @@ test('message actions sit to the left, with a gap and independent click targets'
   t.after(() => page.close())
   await button(page, 'Chat').click()
   const field = page.getByPlaceholder('Message everyone in the project…')
+  await field.waitFor()
+  const chat = page.locator('[data-tool=chat]')
+  const fieldBox = (await field.boundingBox())!
+  assert.ok(fieldBox.height >= 64)
+  assert.ok((await button(page, 'Send').boundingBox())!.y >= fieldBox.y + fieldBox.height)
+  const bounds = (await chat.boundingBox())!
+  await page.mouse.move(bounds.x + bounds.width, 300)
+  await page.mouse.down()
+  await page.mouse.move(1000, 300, { steps: 10 })
+  await page.mouse.up()
+  assert.ok((await chat.boundingBox())!.width > 800)
   await field.fill('Check actions')
   await field.press('Enter')
   const message = page.locator('[data-tool=chat] .group').getByText('Check actions', { exact: true })

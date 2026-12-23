@@ -1,6 +1,12 @@
 // Korean messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
-  'Avg. output (incl. wait)': '평균 출력 속도(대기 포함)',
+  'Shift + Enter for a new line': 'Shift + Enter로 줄바꿈',
+  'Turn {n}': '{n}번째 턴',
+  'Conversation tokens': '대화 누적 토큰',
+  'Cache': '캐시 적중',
+  'Agent only': '에이전트만 표시',
+  'Copy block': '블록 복사',
+  'Output speed (incl. wait)': '출력 속도(대기 포함)',
   'Web search requires Manual.': '웹 검색 시 수동 검토가 필요합니다.',
   'Web content requires Manual.': '웹 콘텐츠가 있어 수동 검토가 필요합니다.',
   'Try to avoid editing the same text while the Agent works.': '에이전트가 작업하는 동안 같은 내용을 편집하지 마세요.',
