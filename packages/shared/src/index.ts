@@ -1186,22 +1186,33 @@ export type AiUserCustom = z.infer<typeof AiUserCustom>
 export const AiGroupBody = z.object({ name: z.string().trim().min(1).max(60), policy: AiAccessPolicy, limits: AiUsageLimits.default(NO_AI_LIMITS) })
 export type AiGroupBody = z.infer<typeof AiGroupBody>
 
-export const AUTO_THINKING = { judge: 'off', light: 'off', strong: 'high' } as const
-
-// Old settings stored only the provider and model id.
-const autoModel = (level: ThinkingLevel) =>
-  AiModelRef.extend({ thinkingLevel: ThinkingLevel.default(level) }).nullable().default(null)
+// An absent override follows the role as the runtime's model catalog changes.
+const autoModel = AiModelRef.extend({ thinkingLevel: ThinkingLevel.optional() }).nullable().default(null)
 
 /**
  * "Auto": a cheap judge model reads each message and sends it to the light
  * or the strong model. Offered once all three are set.
  */
 export const AiAutoRouting = z.object({
-  judge: autoModel(AUTO_THINKING.judge),
-  light: autoModel(AUTO_THINKING.light),
-  strong: autoModel(AUTO_THINKING.strong),
+  judge: autoModel,
+  light: autoModel,
+  strong: autoModel,
 })
 export type AiAutoRouting = z.infer<typeof AiAutoRouting>
+
+const AUTO_LEVELS: ThinkingLevel[] = ['off', 'minimal', 'low', 'medium', 'high']
+
+/** Keep Auto within budget even with old overrides and after a catalog change.
+ * A model that requires more than High cannot participate in Auto. */
+export function autoThinking(role: keyof AiAutoRouting, supported: readonly ThinkingLevel[], saved?: ThinkingLevel) {
+  const levels = AUTO_LEVELS.filter(level => supported.includes(level))
+  if (!levels.length) return undefined
+  const recommended = role === 'judge' ? levels[0]!
+    : role === 'strong' ? levels.at(-1)!
+    : levels.findLast(level => level !== 'off' && level !== 'high') ?? levels.at(-1)!
+  const override = saved && levels.includes(saved) ? saved : undefined
+  return { levels, recommended, override, value: override ?? recommended }
+}
 
 /** Search services the AI agent can search the web with (each with an API key the admin sets). */
 export const WEB_SEARCH_SERVICES = ['deepseek', 'tavily', 'exa', 'brave'] as const

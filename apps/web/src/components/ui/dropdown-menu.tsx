@@ -1,7 +1,7 @@
 import * as React from "react"
 import { cn } from "cn"
 import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui"
-import { CheckIcon, ChevronRightIcon, MinusIcon } from "lucide-react"
+import { CheckIcon, ChevronLeftIcon, ChevronRightIcon, MinusIcon } from "lucide-react"
 
 function DropdownMenu({
   ...props
@@ -213,11 +213,14 @@ function DropdownMenuSub({
 function DropdownMenuSubTrigger({
   className,
   inset,
+  closedSide = "right",
   children,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.SubTrigger> & {
   inset?: boolean
+  closedSide?: "left" | "right"
 }) {
+  const Chevron = closedSide === "left" ? ChevronLeftIcon : ChevronRightIcon
   return (
     <DropdownMenuPrimitive.SubTrigger
       data-slot="dropdown-menu-sub-trigger"
@@ -229,7 +232,7 @@ function DropdownMenuSubTrigger({
       {...props}
     >
       {children}
-      <ChevronRightIcon className="ml-auto" />
+      <Chevron className="ml-auto" />
     </DropdownMenuPrimitive.SubTrigger>
   )
 }

@@ -4,11 +4,11 @@ import type { AiItem, AiMessageBody, AiSaveProposedSkill, AiSessionState, AiSkil
 import type { SessionUser } from '../auth/auth.ts'
 import type { Db } from '../db/client.ts'
 import { aiSkillChats } from '../db/schema.ts'
-import { ConflictError, ForbiddenError } from '../errors.ts'
+import { ForbiddenError } from '../errors.ts'
 import { AgentChat, ChatCache, shortId, STEP_LIMIT_NOTICE, stepLimit, type SavedChat } from './chat.ts'
 import { languageNote, workshopPrompt } from './prompt.ts'
-import type { Tier } from './routing.ts'
-import { modelInfo, type AiService } from './service.ts'
+import { estimateTokens } from './compact.ts'
+import { modelInfo, type AiService, type MessagePlan } from './service.ts'
 import { saveDraftedSkill, type SkillStore } from './skills.ts'
 import { skillTools } from './tools.ts'
 
@@ -50,7 +50,6 @@ export type WorkshopDeps = { ai: AiService; skills: SkillStore; chats: SkillChat
  */
 export class SkillWorkshop extends AgentChat {
   private readonly deps: WorkshopDeps
-  private lastTier?: Tier
   private toolCalls = 0
   /** The interface language the agent was last told about. */
   private toldLanguage?: string
@@ -81,17 +80,15 @@ export class SkillWorkshop extends AgentChat {
       .catch(() => {})
   }
 
-  private async ensureAgent(user: SessionUser, body: AiMessageBody): Promise<{ agent: Agent; notices: string[] }> {
-    const plan = await this.ai.planMessage(user, body.preference, { text: body.text, context: '' }, this.lastTier, (model, usage) =>
-      this.recordUsage(model, usage),
-    )
+  private async ensureAgent(user: SessionUser, body: AiMessageBody, signal: AbortSignal): Promise<{ agent: Agent; plan: MessagePlan }> {
+    const tokens = (this.context ?? estimateTokens(this.transcript())) + Math.ceil(body.text.length / 4)
+    const plan = await this.ai.planMessage(user, body.preference, { text: body.text, context: '', tokens, kind: 'skills' }, this.lastTier, (model, usage) =>
+      this.recordUsage(model, usage), signal)
+    signal.throwIfAborted()
     if (!plan) throw new ForbiddenError('No AI model is available to you')
-    this.lastTier = plan.tier
     if (this.agent) {
-      this.agent.state.model = plan.model
-      this.agent.state.thinkingLevel = plan.thinkingLevel
       this.syncSkills(this.agent)
-      return { agent: this.agent, notices: plan.notices }
+      return { agent: this.agent, plan }
     }
     const tools = skillTools({
       skills: () => this.skills,
@@ -108,7 +105,7 @@ export class SkillWorkshop extends AgentChat {
         messages: this.restored,
       },
       onProviderStreamEvent: this.cacheReporting.observe,
-      streamFn: (m, context, options) => this.ai.models.streamSimple(m, context, options),
+      streamFn: (m, context, options) => this.ai.models.streamSimple(m, context, { ...options, maxRetries: this.maxRetries }),
       sessionId: this.id,
       toolExecution: 'sequential',
     })
@@ -116,39 +113,28 @@ export class SkillWorkshop extends AgentChat {
     this.agent = agent
     this.restored = undefined
     this.syncSkills(agent)
-    return { agent, notices: plan.notices }
+    return { agent, plan }
   }
 
   async send(body: AiMessageBody, user: SessionUser): Promise<void> {
-    if (this.running) throw new ConflictError('The assistant is still working on the previous message')
-    this.lastActive = Date.now()
-    this.skills = await this.deps.skills.available(this.userId)
-    const { agent, notices } = await this.ensureAgent(user, body)
-    this.upsert({ kind: 'user', id: shortId(), text: body.text.trim(), attachments: [] })
-    for (const n of notices) this.notice('info', n)
-    this.running = true
-    this.emit({ type: 'running', running: true })
-    this.toolCalls = 0
-    let cutOff = false
-    const guard = () => {
-      const limit = stepLimit(++this.toolCalls, MAX_TOOL_CALLS)
-      cutOff ||= !!limit?.terminate
-      return limit
-    }
-    const note = body.language && body.language !== this.toldLanguage ? `[${languageNote(body.language)}]\n\n` : ''
-    if (body.language) this.toldLanguage = body.language
-    void this.prompt(agent, note + body.text.trim(), guard)
-      .catch((err: unknown) => this.notice('error', err instanceof Error ? err.message : String(err)))
-      .then(() => {
+    return this.startTurn(async signal => {
+      this.skills = await this.deps.skills.available(this.userId)
+      const { agent, plan } = await this.ensureAgent(user, body, signal)
+      return async () => {
+        this.upsert({ kind: 'user', id: shortId(), text: body.text.trim(), attachments: [] })
+        this.toolCalls = 0
+        let cutOff = false
+        const guard = () => {
+          const limit = stepLimit(++this.toolCalls, MAX_TOOL_CALLS)
+          cutOff ||= !!limit?.terminate
+          return limit
+        }
+        const note = body.language && body.language !== this.toldLanguage ? `[${languageNote(body.language)}]\n\n` : ''
+        if (body.language) this.toldLanguage = body.language
+        await this.prompt(agent, plan, signal, guard, async () => ({ text: note + body.text.trim() }))
         if (cutOff) this.notice('info', STEP_LIMIT_NOTICE)
-      })
-      .finally(() => {
-        this.running = false
-        this.lastActive = Date.now()
-        this.emit({ type: 'running', running: false })
-        this.emit({ type: 'snapshot', state: this.state() })
-        void this.persist()
-      })
+      }
+    }, () => this.persist())
   }
 
   /** Save a drafted skill to the person's skills (`replace`: as a new version of theirs). */

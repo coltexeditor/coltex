@@ -24,6 +24,7 @@ import {
   NO_AI_LIMITS,
   type AiAllowance,
   AiSettings,
+  autoThinking,
   ThinkingLevel,
   type AiAdminState,
   type AiAutoRouting,
@@ -49,8 +50,8 @@ import type { SessionUser } from '../auth/auth.ts'
 import type { Db } from '../db/client.ts'
 import { aiGroups, aiPermissions, aiPreferences, aiUsage, aiUserGroups, aiUserSettings, appSettings, user } from '../db/schema.ts'
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '../errors.ts'
-import { ProviderHealth } from './health.ts'
-import { judgePrompt, parseTier, type Tier } from './routing.ts'
+import { ProviderHealth, type FailureScope } from './health.ts'
+import { judgePrompt, parseTier, requiredTools, type RoutingInput, type Tier } from './routing.ts'
 import { NATIVE_SEARCH, SERVICE_NAMES, WebSearch, nativeSearchFits, type WebDeps } from './web.ts'
 
 const SETTINGS_KEY = 'ai'
@@ -60,6 +61,10 @@ const LOGIN_TTL_MS = 15 * 60_000
 
 function thinkingFor(model: ChatModel, level: ThinkingLevel) {
   return model.clamped?.[level] ?? clampThinkingLevel(model, level)
+}
+
+function autoLevel(role: keyof AiAutoRouting, model: ChatModel, saved?: ThinkingLevel) {
+  return autoThinking(role, model.levels ?? getSupportedThinkingLevels(model), saved)?.value
 }
 
 export function modelInfo(model: Model<Api>): AiModelInfo {
@@ -112,12 +117,11 @@ export function policyAllows(policy: AiAccessPolicy, model: { provider: string; 
 /** What a person may use and what they picked, resolved against what is configured now. */
 export type AiChoice = { model: Model<Api>; thinkingLevel: ThinkingLevel }
 
-/**
- * The model for one message, after auto routing and moving off failing
- * providers. `notices` are shown in the conversation (server text, translated
- * in the web app).
- */
-export type MessagePlan = AiChoice & { tier?: Tier; notices: string[] }
+/** Only a Light plan can offer one alternate. It is checked again at use. */
+export type MessagePlan = AiChoice & {
+  tier?: Tier
+  alternate?: (scope: FailureScope) => Promise<MessagePlan | undefined>
+}
 
 /** The judge must be quick; on timeout the message goes to the strong model. */
 const JUDGE_TIMEOUT_MS = 20_000
@@ -531,92 +535,98 @@ export class AiService {
    * classifies; its answer is never shown).
    */
   private async autoModels(u: SessionUser, allowed?: Model<Api>[]) {
-    const { judge, light, strong } = this.settings.auto
     const models = allowed ?? (await this.allowedModels(u))
-    const find = (ref: AiAutoRouting['judge'], list: readonly Model<Api>[]): AiChoice | undefined => {
+    const find = (role: keyof AiAutoRouting, list: readonly Model<Api>[]): AiChoice | undefined => {
+      const ref = this.settings.auto[role]
       if (!ref) return undefined
       const model = list.find(m => sameModel(ref, m))
-      return model && { model, thinkingLevel: thinkingFor(model, ref.thinkingLevel) }
+      const thinkingLevel = model && autoLevel(role, model, ref.thinkingLevel)
+      return model && thinkingLevel ? { model, thinkingLevel } : undefined
     }
     const available = await this.backend.getAvailable()
-    const picked = { judge: find(judge, available), light: find(light, models), strong: find(strong, models) }
+    const picked = { judge: find('judge', available), light: find('light', models), strong: find('strong', models) }
     return { ...picked, available: !!(picked.judge && picked.light && picked.strong) }
   }
 
-  /** Ask the judge which tier a message needs. Failures and timeouts go to the strong model. */
-  private async classify({ model: judge, thinkingLevel }: AiChoice, input: { text: string; context: string }, previous: Tier | undefined, record: (usage: Usage) => void): Promise<Tier> {
+  /** One classification attempt. A timeout defaults to Strong, a user stop ends the turn. */
+  private async classify({ model, thinkingLevel }: AiChoice, input: RoutingInput, previous: Tier | undefined,
+    record: (usage: Usage) => void, signal: AbortSignal): Promise<string> {
+    if (this.health.unavailable(model)) return ''
+    const timeout = AbortSignal.timeout(JUDGE_TIMEOUT_MS)
     try {
       const res = await this.backend.completeSimple(
-        judge,
+        model,
         { messages: [{ role: 'user', content: judgePrompt(input.text, input.context, previous), timestamp: Date.now() }] },
-        { signal: AbortSignal.timeout(JUDGE_TIMEOUT_MS), reasoning: thinkingLevel === 'off' ? undefined : thinkingLevel },
+        { signal: AbortSignal.any([signal, timeout]), maxRetries: 0, reasoning: thinkingLevel === 'off' ? undefined : thinkingLevel },
       )
       record(res.usage)
-      if (res.stopReason === 'error') {
-        this.health.recordFailure(judge.provider, res.errorMessage ?? 'Request failed')
-        return 'strong'
+      signal.throwIfAborted()
+      if (timeout.aborted || res.stopReason === 'error' || res.stopReason === 'aborted') {
+        this.health.outcome(model, 'error', timeout.aborted ? 'Judge timeout' : res.errorMessage)
+        return ''
       }
-      this.health.recordSuccess(judge.provider)
-      return parseTier(res.content.flatMap(b => (b.type === 'text' ? [b.text] : [])).join('')) ?? 'strong'
+      this.health.outcome(model, 'ok')
+      return res.content.flatMap(b => (b.type === 'text' ? [b.text] : [])).join('')
     } catch (err) {
-      this.health.recordFailure(judge.provider, err instanceof Error ? err.message : String(err))
-      return 'strong'
+      signal.throwIfAborted()
+      this.health.outcome(model, 'error', timeout.aborted ? 'Judge timeout' : String(err))
+      return ''
     }
   }
 
-  /**
-   * The model for one message: the person's pick (or auto routing's choice),
-   * moved to another model they may use while its provider keeps failing.
-   */
   async planMessage(
     u: SessionUser,
     pick: AiPreference | undefined,
-    input: { text: string; context: string },
+    input: RoutingInput,
     previous: Tier | undefined,
     record: (model: Model<Api>, usage: Usage) => void,
+    signal: AbortSignal,
   ): Promise<MessagePlan | undefined> {
-    // A limit is checked before each message; the message that crosses it still finishes.
     const allowance = await this.allowanceFor(u)
     if (allowance?.exceeded) {
       throw new ForbiddenError(`You have reached your AI usage limit for this ${allowance.period}. It resets on ${allowance.resetsAt.slice(0, 10)}.`)
     }
     const allowed = await this.allowedModels(u)
     const preference = pick ?? (await this.savedPreference(u.id))
-    const notices: string[] = []
-    let plan: MessagePlan | undefined
-    // Without a saved pick, people are on Auto (when it is set up).
-    if (preference ? preference.auto : true) {
-      const auto = await this.autoModels(u, allowed)
-      if (auto.available) {
-        const judge = auto.judge!
-        const tier = await this.classify(judge, input, previous, usage => record(judge.model, usage))
-        plan = { ...auto[tier]!, tier, notices }
-      }
+    const auto = (!preference || preference.auto) && await this.autoModels(u, allowed)
+    if (!auto || !auto.judge || !auto.light || !auto.strong) {
+      // An explicit Auto request must not spill into the rest of the catalog.
+      if (preference?.auto) throw new ForbiddenError('Auto model choice is not available to you')
+      return this.resolveChoice(u, pick, allowed)
     }
-    if (!plan) {
-      const choice = await this.resolveChoice(u, pick && { ...pick, auto: false }, allowed)
-      if (!choice) return undefined
-      plan = { ...choice, notices }
+    signal.throwIfAborted()
+    const judge = auto.judge
+    const reply = await this.classify(judge, input, previous, usage => record(judge.model, usage), signal)
+    const tier = parseTier(reply) ?? 'strong'
+    const required = requiredTools(input, reply)
+    const fits = async ({ model }: AiChoice) => {
+      if (this.health.unavailable(model, input.kind !== 'compact')) return false
+      if (model.maxTokens && model.contextWindow && input.tokens >= model.contextWindow) return false
+      if (required.vision && !model.input.includes('image')) return false
+      if (required.web && !(await this.webAccess(model)).read) return false
+      return true
     }
-    if (this.health.isOpen(plan.model.provider)) {
-      const failing = plan.model
-      const healthy = allowed.filter(m => m.provider !== failing.provider && !this.health.isOpen(m.provider))
-      const fallback = healthy[0]
-      if (fallback) {
-        const providerName = this.backend.getProvider(failing.provider)?.name ?? failing.provider
-        notices.push(`${providerName} keeps failing; ${fallback.name} answers this message instead`)
-        plan = { ...plan, model: fallback, thinkingLevel: thinkingFor(fallback, plan.thinkingLevel) }
-      }
-    }
-    // Report the actual model after any provider fallback.
-    if (plan.tier) notices.unshift(plan.tier === 'light' ? `Auto: ${plan.model.name} for a quick answer` : `Auto: ${plan.model.name} for this task`)
-    return plan
-  }
 
-  /** Called for every model response, so failing shared credentials are noticed. */
-  recordOutcome(provider: string, outcome: 'ok' | 'error' | 'aborted', error?: string): void {
-    if (outcome === 'ok') this.health.recordSuccess(provider)
-    else if (outcome === 'error') this.health.recordFailure(provider, error ?? 'Request failed')
+    // The judge is never an extra answer model. A Strong task cannot be
+    // downgraded, even when an unrelated provider is healthy.
+    const { light, strong } = auto
+    if (tier === 'strong' || !(await fits(light))) {
+      if (!(await fits(strong))) {
+        throw new BadRequestError('No available Auto model fits this task. Check model availability, PDF or web support and context length.')
+      }
+      return { ...strong, tier: 'strong' }
+    }
+    if (sameModel(light.model, strong.model) || !(await fits(strong))) return { ...light, tier }
+    const alternate = async (scope: FailureScope): Promise<MessagePlan | undefined> => {
+      if (scope === 'request' || scope === 'billing') return
+      if (scope === 'provider' && light.model.provider === strong.model.provider) return
+      signal.throwIfAborted()
+      const current = (await this.autoModels(u)).strong
+      if (!current || !sameModel(strong.model, current.model) || !(await fits(current))) return
+      signal.throwIfAborted()
+      return { ...current, tier: 'strong' }
+    }
+    return { ...light, tier, alternate }
   }
 
   // ---- AI groups ----------------------------------------------------------

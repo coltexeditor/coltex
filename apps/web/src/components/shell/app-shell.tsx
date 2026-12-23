@@ -10,7 +10,7 @@ import {
   UsersRound,
   type LucideIcon,
   ArrowLeft,
-  ChevronsUpDown,
+  ChevronUp,
   LogOut,
   MoreHorizontal,
   Pencil,
@@ -334,7 +334,7 @@ function AppSidebar({ user, route }: { user: SessionUser; route: string }) {
                     <span className="truncate font-medium">{user.name}</span>
                     <span className="truncate text-xs text-muted-foreground">{user.email}</span>
                   </span>
-                  <ChevronsUpDown className="ml-auto size-4" />
+                  <ChevronUp className="ml-auto size-4" />
                 </SidebarMenuButton>
               </DropdownMenuTrigger>
               <DropdownMenuContent side="top" align="start" className="w-(--radix-dropdown-menu-trigger-width) min-w-56">

@@ -129,17 +129,17 @@ export class PiProcess {
     }, interaction.signal)
   }
 
-  completeSimple(model: ChatModel, context: Context, options: { signal: AbortSignal; reasoning?: Exclude<ThinkingLevel, 'off'> }) {
-    return this.call<AssistantMessage>({ method: 'complete', model, context, reasoning: options.reasoning }, undefined, options.signal)
+  completeSimple(model: ChatModel, context: Context, options: { signal: AbortSignal; maxRetries?: number; reasoning?: Exclude<ThinkingLevel, 'off'> }) {
+    return this.call<AssistantMessage>({ method: 'complete', model, context, maxRetries: options.maxRetries, reasoning: options.reasoning }, undefined, options.signal)
   }
 
-  async prompt(agent: Agent, text: string, messages: AgentMessage[], guard: Guard, emit: (event: AgentEvent) => void, signal: AbortSignal, search?: SimpleStreamOptions) {
+  async prompt(agent: Agent, text: string, messages: AgentMessage[], guard: Guard, emit: (event: AgentEvent) => void, signal: AbortSignal, search?: SimpleStreamOptions, maxRetries?: number) {
     const { model, thinkingLevel, tools } = agent.state
     // Associate each execution with exactly one checked call. Do not let the
     // subprocess change the name or arguments between authorisation and execution.
     const approved = new Map<string, { name: string; args: unknown }>()
     const result = await this.call<AgentMessage[]>({
-      method: 'turn', sessionId: agent.sessionId!, text, model, thinkingLevel, messages, nativeSearch: !!search,
+      method: 'turn', sessionId: agent.sessionId!, text, model, thinkingLevel, messages, nativeSearch: !!search, maxRetries,
       tools: tools.map(({ name, label, description, parameters }) => ({ name, label, description, parameters })),
     }, async (event, _, abort) => {
       switch (event.method) {

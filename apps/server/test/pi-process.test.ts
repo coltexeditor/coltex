@@ -12,19 +12,27 @@ import { PiProcess } from '../src/ai/runtime/process.ts'
 /** Run against the exact unpacked artifact on both platforms before publication. */
 test('Pi adapter: probe, credentials, provider, tool authorization, stream and replay', { skip: !process.env.PI_TEST_DIR }, async t => {
   const calls: string[] = []
+  const routed: string[] = []
   const server = createServer((req, res) => {
     let data = ''
     req.on('data', chunk => { data += chunk })
     req.on('end', () => {
       calls.push(data)
       if (calls.length === 6) return // Stop must cancel a request with no response yet.
+      const model = JSON.parse(data).model
+      if (model !== 'local') routed.push(model)
+      if (model === 'light') {
+        res.writeHead(403, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ error: { message: 'Model not available' } }))
+        return
+      }
       const edit = calls.length === 7
       const tool = calls.length === 1 || calls.length === 3 || edit
       const fn = edit
         ? { name: 'edit_file', arguments: JSON.stringify({ path: 'main.tex', old_text: 'Hello, ColTex!', new_text: 'Hello, Pi!' }) }
         : { name: 'read_file', arguments: '{"path":"main.tex"}' }
       const delta = tool ? { role: 'assistant', tool_calls: [{ index: 0, id: 'call' + calls.length, type: 'function', function: fn }] }
-        : { role: 'assistant', content: 'ready' }
+        : { role: 'assistant', content: model === 'judge' ? '<tier>light</tier>' : 'ready' }
       res.writeHead(200, { 'content-type': 'text/event-stream' })
       const usage = { prompt_tokens: 500, completion_tokens: 30, total_tokens: 530, prompt_tokens_details: { cached_tokens: tool ? 300 : 0 } }
       res.write(`data: ${JSON.stringify({ id: 'c', object: 'chat.completion.chunk', created: 0, model: 'local', usage, choices: [{ index: 0, delta, finish_reason: tool ? 'tool_calls' : 'stop' }] })}\n\n`)
@@ -125,5 +133,23 @@ test('Pi adapter: probe, credentials, provider, tool authorization, stream and r
   assert.equal(await source(), draft)
   await api('POST', `${route}/undo`)
   assert.equal(await source(), original)
+  // Exercise the independent worker and IPC event path, including a clean
+  // transcript on the replacement request.
+  const ref = (id: string) => ({ provider: provider.id, id })
+  await api('PUT', '/admin/ai/settings', {
+    customProviders: [{ ...provider, models: ['judge', 'light', 'strong'].map(id => ({ id })) }],
+    auto: { judge: ref('judge'), light: ref('light'), strong: ref('strong') },
+  })
+  await api('POST', route + '/reset')
+  await api('POST', route + '/messages', { text: 'Quick question' })
+  do {
+    signal.throwIfAborted()
+    await new Promise(resolve => setTimeout(resolve, 30))
+    state = (await api('GET', route)).json()
+  } while (state.running)
+  assert.deepEqual(routed, ['judge', 'light', 'strong'])
+  assert.equal(state.model?.id, 'strong')
+  assert.deepEqual(state.items.map(item => item.kind), ['user', 'notice', 'assistant'])
+  assert.equal(calls.at(-1)!.split('Quick question').length, 2)
   assert.equal(crashed, false)
 })

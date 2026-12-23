@@ -33,6 +33,8 @@ export type ToolContext = {
   files: { delete: (path: string) => Promise<string>; move: (from: string, to: string) => Promise<string> }
   /** The author's build the conversation is about, if any. */
   authorBuild: () => string | undefined
+  /** Retain the last trial when changing models rebuilds the available tools. */
+  lastTrial?: { key: string; result: CompileResult }
   /** Called after each trial compile. */
   onTrial: (result: CompileResult) => void
   /** The compiler has the package manuals (the full edition); otherwise texlive_doc isn't offered. */
@@ -334,8 +336,6 @@ export function skillTools(ctx: SkillToolContext): AgentTool<any, undefined>[] {
 
 export function createTools(ctx: ToolContext): AgentTool<any, undefined>[] {
   const { store, changeset } = ctx
-  let lastTrialBuild: string | undefined
-  let lastTrial: { key: string; result: CompileResult } | undefined
 
   const tools = [
     tool({
@@ -462,12 +462,12 @@ export function createTools(ctx: ToolContext): AgentTool<any, undefined>[] {
       parameters: Type.Object({}),
       execute: async (_params, signal) => {
         const overlay = changeset.overlay()
-        if (!Object.keys(overlay).length && ctx.authorBuild() && !lastTrial) {
+        if (!Object.keys(overlay).length && ctx.authorBuild() && !ctx.lastTrial) {
           return "Your draft has no changes, so this would build the author's files again. Read their latest build with read_log."
         }
         // The same draft builds the same way: don't queue it again.
         const key = JSON.stringify(overlay)
-        if (lastTrial?.key === key) return `Your draft hasn't changed since your last compile:\n${compileSummary(lastTrial.result)}`
+        if (ctx.lastTrial?.key === key) return `Your draft hasn't changed since your last compile:\n${compileSummary(ctx.lastTrial.result)}`
         const result = await ctx.queue.compile(
           {
             projectId: ctx.project.id,
@@ -478,8 +478,7 @@ export function createTools(ctx: ToolContext): AgentTool<any, undefined>[] {
           },
           signal,
         )
-        lastTrialBuild = result.buildId
-        lastTrial = { key, result }
+        ctx.lastTrial = { key, result }
         ctx.onTrial(result)
         return compileSummary(result)
       },
@@ -494,7 +493,7 @@ export function createTools(ctx: ToolContext): AgentTool<any, undefined>[] {
         query: Type.Optional(Type.String({ description: 'Case-insensitive text to look for' })),
       }),
       execute: async ({ query }) => {
-        const build = lastTrialBuild ?? ctx.authorBuild()
+        const build = ctx.lastTrial?.result.buildId ?? ctx.authorBuild()
         if (!build) return 'No compile log is available yet. Run compile first.'
         return readLog(path.join(ctx.outputsDir, ctx.project.id, build, OUTPUT.log), query)
       },
@@ -507,14 +506,14 @@ export function createTools(ctx: ToolContext): AgentTool<any, undefined>[] {
         "Look at one page of the PDF as an image: your last trial compile if you ran one, otherwise the author's latest build. Use it to check the layout the log can't show: figures and tables in their columns, overflowing equations and tables, large gaps, the title block. Each page costs many tokens: look at the pages you need.",
       parameters: Type.Object({ page: Type.Integer({ minimum: 1, description: 'Page number, from 1' }) }),
       execute: async ({ page }) => {
-        const build = lastTrialBuild ?? ctx.authorBuild()
+        const build = ctx.lastTrial?.result.buildId ?? ctx.authorBuild()
         if (!build) return text('No PDF is available yet. Run compile first.')
         const r = await ctx.queue.renderPage({ projectId: ctx.project.id, buildId: build, page })
         if (!r.pages) return text('That build has no PDF.')
         if (!r.png) return text(`The PDF has ${r.pages} page${r.pages === 1 ? '' : 's'}; there is no page ${page}.`)
         return {
           content: [
-            { type: 'text', text: `Page ${page} of ${r.pages} (${lastTrialBuild ? 'your last trial compile' : "the author's build"}).` },
+            { type: 'text', text: `Page ${page} of ${r.pages} (${ctx.lastTrial ? 'your last trial compile' : "the author's build"}).` },
             { type: 'image', data: r.png, mimeType: 'image/png' },
           ],
           details: undefined,

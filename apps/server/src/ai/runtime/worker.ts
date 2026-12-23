@@ -39,7 +39,7 @@ const wire = new Wire(packet => process.send!(packet), async (command, reply, si
       }, { agentName: 'ColTex', getDeviceId: () => command.deviceId })
       return
     }
-    case 'complete': return models.completeSimple(command.model, command.context, { signal, reasoning: command.reasoning })
+    case 'complete': return models.completeSimple(command.model, command.context, { signal, reasoning: command.reasoning, maxRetries: command.maxRetries })
     case 'turn': return turn(command, reply, signal)
     default: throw new Error('Unsupported Pi operation')
   }
@@ -95,7 +95,7 @@ async function turn(command: Turn, reply: Wire['call'], signal: AbortSignal) {
     sessionId,
     toolExecution: 'sequential',
     beforeToolCall: ({ toolCall, args }) => reply<BeforeToolCallResult | undefined>({ method: 'before', call: toolCall, args }),
-    streamFn: (m, context, options) => models.streamSimple(m, context, options),
+    streamFn: (m, context, options) => models.streamSimple(m, context, { ...options, maxRetries: command.maxRetries }),
     onPayload: nativeSearch ? payload => reply({ method: 'payload', data: payload }) : undefined,
     onProviderStreamEvent: data => {
       cache.observe(data)

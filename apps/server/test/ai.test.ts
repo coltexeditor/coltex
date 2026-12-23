@@ -3,10 +3,11 @@ import assert from 'node:assert/strict'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall, getCurrentTools, type FauxProviderHandle, type Message } from '@earendil-works/pi-ai'
-import type { AiSessionState, AiStreamEvent, CompileJob, CompileResult } from '@coltex/shared'
+import { autoThinking, type AiSessionState, type AiStreamEvent, type CompileJob, type CompileResult, type ThinkingLevel } from '@coltex/shared'
 import { DbCredentialStore, SecretBox } from '../src/ai/credentials.ts'
 import { aiCredentials, aiUsage } from '../src/db/schema.ts'
 import { providerProbe, runProbe } from '../src/ai/provider-check.ts'
+import { failureScope, ProviderHealth } from '../src/ai/health.ts'
 import { usagePeriod } from '../src/ai/service.ts'
 import { cookieFrom, createTestApp } from './helpers.ts'
 
@@ -51,6 +52,50 @@ describe('secret storage', () => {
     assert.equal(box.open(sealed), 'sk-very-secret')
     assert.throws(() => new SecretBox('other-secret').open(sealed))
   })
+})
+
+test('Auto targets Off, Medium and High, never Extra high or Max', () => {
+  const tiers = (...levels: ThinkingLevel[]) =>
+    (['judge', 'light', 'strong'] as const).map(role => autoThinking(role, levels)?.value)
+  assert.deepEqual(tiers('off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'), ['off', 'medium', 'high'])
+  assert.deepEqual(tiers('max', 'off', 'low', 'high'), ['off', 'low', 'high'])
+  assert.deepEqual(tiers('low', 'medium', 'high', 'xhigh'), ['low', 'medium', 'high'])
+  assert.deepEqual(tiers('off', 'high', 'max'), ['off', 'high', 'high'])
+  assert.deepEqual(tiers('minimal', 'high'), ['minimal', 'minimal', 'high'])
+  assert.deepEqual(tiers('off', 'medium'), ['off', 'medium', 'medium'])
+  assert.deepEqual(tiers('off'), ['off', 'off', 'off'])
+  assert.equal(autoThinking('judge', ['max']), undefined)
+  assert.equal(autoThinking('light', ['off', 'low', 'high', 'max'], 'medium')?.value, 'low')
+  assert.equal(autoThinking('strong', ['off', 'low', 'high', 'max'], 'low')?.value, 'low')
+  assert.equal(autoThinking('strong', ['off', 'low', 'high', 'max'], 'max')?.value, 'high')
+})
+
+test('model, provider and request failures have independent scopes', () => {
+  const health = new ProviderHealth()
+  const a = { provider: 'gateway', id: 'one' }
+  const b = { ...a, id: 'two' }
+  assert.equal(failureScope('402 This request requires more credits, or fewer max_tokens.'), 'request')
+  assert.equal(failureScope('402 insufficient credits'), 'billing')
+  assert.equal(failureScope('400 context_length_exceeded'), 'request')
+  assert.equal(failureScope('401 invalid API key'), 'provider')
+  for (let i = 0; i < 3; i++) {
+    health.outcome(a, 'error', '403 Model not available')
+    health.outcome(b, 'ok')
+    health.outcome(b, 'error', 'context length exceeded')
+    health.outcome(b, 'aborted')
+  }
+  assert.ok(health.unavailable(a))
+  assert.ok(!health.unavailable(b))
+  assert.equal(health.state(a.provider), 'healthy')
+  health.reset(a.provider)
+  assert.ok(!health.unavailable(a))
+  health.outcome(a, 'error', '400 This model does not support tools', true)
+  health.outcome(a, 'ok')
+  assert.ok(health.unavailable(a, true))
+  assert.ok(!health.unavailable(a), 'text classification is still available')
+  assert.ok(!health.unavailable(b, true))
+  for (let i = 0; i < 3; i++) health.outcome(a, 'error', '401 unauthorized')
+  assert.ok(health.unavailable(b))
 })
 
 describe('AI agent', () => {
@@ -1166,12 +1211,180 @@ describe('AI agent', () => {
         await waitFor(async () => !(await state(editor)).running, 'Auto response')
       }
       assert.deepEqual(seen, ['minimal', 'low', 'minimal', 'medium', 'minimal', 'medium'])
+
+      // Preserve a supported Off override and discard stale expensive overrides.
+      const legacy = { judge: role('off'), light: model, strong: role('max') }
+      assert.equal((await api('PUT', '/admin/ai/settings', admin, { auto: legacy })).statusCode, 200)
+      seen.length = 0
+      faux.setResponses([reply('<tier>light</tier>'), reply('Done.'), reply('<tier>strong</tier>'), reply('Done.')])
+      for (const text of ['Quick question', 'Long question']) {
+        assert.equal((await api('POST', `/projects/${projectId}/ai/session/messages`, editor, { text, preference })).statusCode, 202)
+        await waitFor(async () => !(await state(editor)).running, 'Auto response')
+      }
+      assert.deepEqual(seen, ['off', 'medium', 'off', 'high'])
     } finally {
       await api('PUT', '/admin/ai/settings', admin, { auto: saved })
     }
   })
 
-  test('a provider that keeps failing is skipped for another model, and admins see why', async () => {
+  const autoPick = { model: { provider: 'faux', id: 'faux-1' }, thinkingLevel: 'off', auto: true }
+  const light = () => fauxAssistantMessage('<tier>light</tier>')
+  const failed = (errorMessage: string, text = '') => fauxAssistantMessage(text, { stopReason: 'error', errorMessage })
+  const askAuto = async (text: string) => {
+    const res = await api('POST', `/projects/${projectId}/ai/session/messages`, editor, { text, preference: autoPick })
+    assert.equal(res.statusCode, 202, res.body)
+    await waitFor(async () => !(await state(editor)).running, 'Auto response')
+    return state(editor)
+  }
+
+  test('Auto retries a failed model once, keeps a clean transcript and reports the actual answer model', async () => {
+    const path = `/projects/${projectId}/ai/session`
+    await api('POST', path + '/reset', editor)
+    const attempts: unknown[] = []
+    let transcript: Message[] = []
+    faux.setResponses([
+      light(),
+      (_c, o, _s, m) => {
+        attempts.push([m.id, o?.maxRetries])
+        return failed('403 no access to this model')
+      },
+      (c, o, _s, m) => {
+        attempts.push([m.id, o?.maxRetries, o?.reasoning])
+        transcript = [...c.messages]
+        return fauxAssistantMessage('Recovered')
+      },
+    ])
+    const result = await askAuto('Fix this.')
+    assert.deepEqual(attempts, [['faux-1', 0], ['faux-think', 0, 'high']])
+    assert.deepEqual(result.items.map(i => i.kind), ['user', 'notice', 'assistant'])
+    assert.equal(result.model?.id, 'faux-think')
+    assert.deepEqual(result.items.flatMap(i => i.kind === 'notice' ? [i.text] : []), ['Auto: faux-think for this task'])
+    assert.equal(transcript.filter(m => m.role === 'user').length, 1)
+    assert.equal(transcript.filter(m => m.role === 'assistant').length, 0)
+    assert.equal(t.ai.health.state('faux'), 'healthy')
+
+    faux.setResponses([light(), failed('403 unavailable'), failed('404 model not found'), fauxAssistantMessage('Never')])
+    const last = (await askAuto('Try once.')).items.at(-1)
+    assert.ok(last?.kind === 'notice' && last.level === 'error' && last.text.includes('404'))
+    assert.equal(faux.getPendingResponseCount(), 1)
+    t.ai.health.reset('faux')
+  })
+
+  test('Auto never replays a partial answer, a tool, a Strong failure, a billing error or a shared outage on the same service', async () => {
+    for (const responses of [
+      [light(), failed('403 model unavailable', 'Already visible')],
+      [light(), fauxAssistantMessage(fauxToolCall('read_file', { path: 'main.tex' }), { stopReason: 'toolUse' }), failed('403 unavailable')],
+      [fauxAssistantMessage('<tier>strong</tier>'), failed('403 model unavailable')],
+      [light(), failed('402 fewer max_tokens')],
+      [light(), failed('401 invalid API key')],
+    ]) {
+      t.ai.health.reset('faux')
+      await api('POST', `/projects/${projectId}/ai/session/reset`, editor)
+      faux.setResponses([...responses, fauxAssistantMessage('Never')])
+      const result = await askAuto('Try this')
+      assert.equal(faux.getPendingResponseCount(), 1, JSON.stringify(result.items))
+      const last = result.items.at(-1)
+      assert.ok(last?.kind === 'notice' && last.level === 'error')
+    }
+    t.ai.health.reset('faux')
+  })
+
+  test('Auto checks image, tool and context requirements before sending and isolates provider failures', async () => {
+    const saved = t.ai.getSettings().auto
+    const local = fauxProvider({ provider: 'small', api: 'small-chat', models: [{ id: 'text', input: ['text'], contextWindow: 1024 }] })
+    t.ai.models.setProvider(local.provider)
+    const ref = { provider: 'small', id: 'text' }
+    const reset = () => api('POST', `/projects/${projectId}/ai/session/reset`, editor)
+    try {
+      await t.ai.updateSettings({ auto: { ...saved, light: ref } })
+      for (const text of ['Check the PDF layout', 'x'.repeat(5000)]) {
+        await reset()
+        faux.setResponses([light(), fauxAssistantMessage('Strong')])
+        assert.equal((await askAuto(text)).model?.id, 'faux-think')
+      }
+      assert.equal(local.state.callCount, 0)
+      await reset()
+      let visionTool = false
+      faux.setResponses([light(), c => {
+        visionTool = getCurrentTools(c.messages).some(tool => tool.name === 'view_pdf_page')
+        return fauxAssistantMessage('Strong')
+      }])
+      local.setResponses([failed('503 service unavailable')])
+      assert.equal((await askAuto('Short')).model?.id, 'faux-think')
+      assert.equal(local.state.callCount, 1)
+      assert.ok(visionTool)
+      await reset()
+      faux.setResponses([light()])
+      local.setResponses([fauxAssistantMessage('Light')])
+      assert.equal((await askAuto('Translate this PDF quote')).model?.id, 'text')
+      await reset()
+      faux.setResponses([fauxAssistantMessage('<tier>light</tier><web/>')])
+      const res = await api('POST', `/projects/${projectId}/ai/session/messages`, editor, { text: 'Look this up.', preference: autoPick })
+      assert.equal(res.statusCode, 400)
+      assert.equal((await state(editor)).running, false)
+    } finally {
+      await t.ai.updateSettings({ auto: saved })
+      t.ai.models.deleteProvider('small')
+      t.ai.health.reset('small')
+    }
+  })
+
+  test('Auto rechecks access to Strong when Light fails', async () => {
+    const users = (await api('GET', '/admin/ai/users?days=30', admin)).json()
+    const id = users.find((u: { email: string }) => u.email === 'editor@lab.test').userId
+    const saved = await t.ai.userCustom(id)
+    await api('POST', `/projects/${projectId}/ai/session/reset`, editor)
+    try {
+      faux.setResponses([light(), async () => {
+        await t.ai.setUserCustom(id, { policy: { mode: 'selected', providers: [], models: [autoPick.model] }, limits: null })
+        return failed('403 model unavailable')
+      }, fauxAssistantMessage('Unauthorized')])
+      const result = await askAuto('Try it')
+      const last = result.items.at(-1)
+      assert.ok(last?.kind === 'notice' && last.level === 'error' && last.text.includes('403'))
+      assert.equal(faux.getPendingResponseCount(), 1)
+    } finally {
+      await t.ai.setUserCustom(id, saved)
+      t.ai.health.reset('faux')
+    }
+  })
+
+  test('Auto also limits replacement attempts when compacting the transcript', async () => {
+    const path = `/projects/${projectId}/ai/session`
+    await api('POST', path + '/reset', editor)
+    faux.setResponses([light(), fauxAssistantMessage('Answer'), light(), failed('403 model unavailable'), fauxAssistantMessage('Summary')])
+    await askAuto('Question')
+    assert.equal((await api('POST', path + '/compact', editor, { preference: autoPick })).statusCode, 202)
+    await waitFor(async () => !(await state(editor)).running, 'compaction')
+    assert.equal((await state(editor)).items.at(-1)?.kind, 'compacted')
+    assert.equal(faux.getPendingResponseCount(), 0)
+    t.ai.health.reset('faux')
+  })
+
+  test('Stop cancels the judge before an answer and the same turn cannot be started twice', async () => {
+    const path = `/projects/${projectId}/ai/session`
+    await api('POST', path + '/reset', editor)
+    const started = Promise.withResolvers<void>()
+    let aborted = false
+    faux.setResponses([async (_context, options) => {
+      started.resolve()
+      await new Promise<void>(resolve => options!.signal!.addEventListener('abort', () => { aborted = true; resolve() }, { once: true }))
+      return light()
+    }, fauxAssistantMessage('Never')])
+    const send = () => api('POST', path + '/messages', editor, { text: 'Wait', preference: autoPick })
+    const pending = send().then(r => r.statusCode)
+    await started.promise
+    assert.ok((await state(editor)).running)
+    assert.equal((await send()).statusCode, 409)
+    await api('POST', path + '/abort', editor)
+    assert.equal(await pending, 202)
+    assert.ok(aborted)
+    assert.equal((await state(editor)).running, false)
+    assert.equal(faux.getPendingResponseCount(), 1)
+    assert.equal(t.ai.health.snapshot('faux').failures, 0)
+  })
+
+  test('manual picks are never silently switched, even while a provider circuit is open', async () => {
     const backup = fauxProvider({ provider: 'faux-backup', models: [{ id: 'backup-1' }] })
     t.ai.models.setProvider(backup.provider)
     const send = async (text: string) => {
@@ -1192,10 +1405,11 @@ describe('AI agent', () => {
         return fauxAssistantMessage('Backup here.')
       },
     ])
+    faux.setResponses([fauxAssistantMessage('Recovered.')])
     await send('try again')
-    assert.equal(answeredBy, 'backup-1')
-    const last = (await state(editor)).items.filter(i => i.kind === 'notice').at(-1)
-    assert.ok(last?.kind === 'notice' && last.text.includes('keeps failing; backup-1 answers'), JSON.stringify(last))
+    assert.equal(answeredBy, '')
+    assert.equal((await state(editor)).model?.id, 'faux-1')
+    t.ai.models.deleteProvider('faux-backup')
     t.ai.health.reset('faux')
   })
 })

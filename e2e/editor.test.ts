@@ -696,6 +696,9 @@ test('Agent picker follows the panel, keeps long names readable and reports cach
     assert.ok(Math.abs(box.width - width) < 2)
     await menu.evaluate(el => Promise.all(el.getAnimations().map((a: { finished: Promise<unknown> }) => a.finished)))
     const popup = (await menu.boundingBox())!
+    const trigger = (await model.boundingBox())!
+    assert.equal(await model.locator('svg.lucide-chevron-up').count(), 1)
+    assert.ok(popup.y + popup.height <= trigger.y + 1, JSON.stringify({ popup, trigger }))
     assert.ok(Math.abs(box.width - popup.width) < 2 && Math.abs(box.x - popup.x) < 2, JSON.stringify({ popup, box }))
     const option = menu.getByRole('option').filter({ hasText: strong.name })
     assert.ok(await option.evaluate(el => el.scrollWidth <= el.clientWidth && el.clientHeight >= 36))
@@ -706,6 +709,7 @@ test('Agent picker follows the panel, keeps long names readable and reports cach
     }
   }
   await panel.getByText('Manual', { exact: true }).waitFor()
+  assert.equal(await model.locator('svg.lucide-chevron-up').count(), 1)
   await model.click()
   await checkLayout(320)
   const auto = menu.getByRole('option', { name: 'Auto', exact: true })
@@ -1015,6 +1019,53 @@ test('gateway groups retain their provider while models show the vendor in Admin
   await checkMenu()
 })
 
+test('model lists keep search visible, follow collisions and open Strong below even after resize', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  const models = Array.from({ length: 120 }, (_, i) => ({
+    id: 'test-' + i, name: 'Model ' + i, provider: 'test', contextWindow: 8192, reasoning: true, thinkingLevels: ['off', 'high'],
+  }))
+  await page.route('**/api/admin/ai/models', route => route.fulfill({ json: models }))
+  await page.setViewportSize({ width: 930, height: 450 })
+  await page.goto(new URL(url).origin + '/#/admin/ai')
+  const menu = page.locator('[data-slot=popover-content][data-state=open]')
+  const search = menu.getByPlaceholder('Search models…')
+  for (const role of ['Judge', 'Light', 'Strong']) {
+    const trigger = page.getByRole('combobox', { name: role + ' model', exact: true })
+    await trigger.evaluate(el => el.scrollIntoView({ block: 'end' }))
+    await trigger.click()
+    await search.waitFor()
+    await menu.evaluate(el => Promise.all(el.getAnimations().map((a: { finished: Promise<unknown> }) => a.finished)))
+    const above = role !== 'Strong'
+    assert.equal(await menu.getAttribute('data-side'), above ? 'top' : 'bottom')
+    const rotation = await trigger.locator('svg.lucide-chevron-down').evaluate(el => el.ownerDocument.defaultView.getComputedStyle(el).rotate)
+    assert.equal(rotation, above ? '180deg' : 'none')
+    for (const height of role === 'Strong' ? [450, 780, 360] : [450]) {
+      await page.setViewportSize({ width: 930, height })
+      await page.waitForFunction(button => {
+        const popup = button.ownerDocument.getElementById(button.getAttribute('aria-controls'))
+        const { innerHeight, innerWidth } = button.ownerDocument.defaultView
+        const rect = popup.getBoundingClientRect()
+        const anchor = button.getBoundingClientRect()
+        return rect.top >= 0 && rect.bottom <= innerHeight && rect.left >= 0 && rect.right <= innerWidth &&
+          (popup.getAttribute('data-side') === 'top' ? rect.bottom <= anchor.top : rect.top >= anchor.bottom)
+      }, await trigger.elementHandle())
+      if (!above) assert.equal(await menu.getAttribute('data-side'), 'bottom')
+    }
+    const before = await search.boundingBox()
+    const list = menu.locator('[data-slot=command-list]')
+    assert.ok(await list.evaluate(el => {
+      el.scrollTop = el.scrollHeight
+      return el.clientHeight > 60 && el.scrollTop > 0
+    }))
+    assert.deepEqual(await search.boundingBox(), before)
+    await search.fill('Model 119')
+    await menu.getByRole('option').filter({ hasText: 'Model 119' }).waitFor()
+    await page.keyboard.press('Escape')
+    await menu.waitFor({ state: 'hidden' })
+  }
+})
+
 test('local endpoint presets, validated custom thinking and edit round trip', async t => {
   const page = await context.newPage()
   const saved = host.ai.getSettings()
@@ -1115,8 +1166,12 @@ test('Auto routing persists each role’s thinking level and limits it to suppor
   }
   for (const role of ['Judge model', 'Light model', 'Strong model']) await pick(role, 'Reasoning')
   const effort = (role: string) => role + ' model · Thinking'
-  assert.equal(await combo(effort('Strong')).innerText(), 'High')
   assert.equal(await combo(effort('Judge')).innerText(), 'Off')
+  assert.equal(await combo(effort('Light')).innerText(), 'Medium')
+  assert.equal(await combo(effort('Strong')).innerText(), 'High')
+  await combo(effort('Judge')).click()
+  assert.deepEqual(await page.getByRole('option').allTextContents(), ['Default · Off', 'Off', 'Minimal', 'Low', 'Medium', 'High'])
+  await page.keyboard.press('Escape')
   await pick(effort('Judge'), 'Minimal')
   await pick(effort('Light'), 'Low')
   await pick(effort('Strong'), 'Medium')
@@ -1127,8 +1182,28 @@ test('Auto routing persists each role’s thinking level and limits it to suppor
   await pick('Strong model', 'Simple')
   assert.ok(await combo(effort('Strong')).isDisabled())
   assert.equal(await combo(effort('Strong')).innerText(), 'Off')
-  assert.equal(host.ai.getSettings().auto.strong?.thinkingLevel, 'off')
+  await pick('Strong model', 'Reasoning')
+  assert.equal(await combo(effort('Strong')).innerText(), 'High')
   assert.equal(host.ai.getSettings().auto.judge?.thinkingLevel, 'minimal')
+  await pick(effort('Judge'), 'Default')
+  assert.equal(host.ai.getSettings().auto.judge?.thinkingLevel, undefined)
+
+  // Simulate a catalog change. The admin's explicit Light override survives
+  // while the two default roles follow the new range.
+  await page.route('**/api/admin/ai/models', async route => {
+    const models = await (await route.fetch()).json()
+    for (const m of models) if (m.id === 'Reasoning') m.thinkingLevels = ['off', 'low', 'medium', 'high', 'xhigh', 'max']
+    await route.fulfill({ json: models })
+  })
+  await page.reload()
+  assert.equal(await combo(effort('Judge')).innerText(), 'Off')
+  assert.equal(await combo(effort('Light')).innerText(), 'Low')
+  assert.equal(await combo(effort('Strong')).innerText(), 'High')
+  await combo(effort('Strong')).click()
+  assert.deepEqual(await page.getByRole('option').allTextContents(), ['Default · High', 'Off', 'Low', 'Medium', 'High'])
+  await page.keyboard.press('Escape')
+  await pick(effort('Light'), 'Default')
+  assert.equal(await combo(effort('Light')).innerText(), 'Medium')
 })
 
 test('Overview shows a single project total for CPU and memory, including on hover', async t => {

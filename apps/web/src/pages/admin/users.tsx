@@ -244,7 +244,7 @@ export function AdminUsersPage({ user: me }: { user: SessionUser }) {
                               ))}
                             {system && u.role === 'user' && (
                               <DropdownMenuSub>
-                                <DropdownMenuSubTrigger>
+                                <DropdownMenuSubTrigger closedSide="left">
                                   <Users /> {t('Team')}
                                 </DropdownMenuSubTrigger>
                                 <DropdownMenuSubContent className="w-48">

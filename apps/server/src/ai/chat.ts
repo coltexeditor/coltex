@@ -4,7 +4,10 @@ import type { AssistantMessage, SimpleStreamOptions, Usage } from '@earendil-wor
 import type { AiItem, AiSessionState, AiStreamEvent } from '@coltex/shared'
 import { contextTokens } from './compact.ts'
 import { SKILLS_SECTION, skillsSection } from './prompt.ts'
-import type { AiService } from './service.ts'
+import { ConflictError } from '../errors.ts'
+import type { AiService, MessagePlan } from './service.ts'
+import type { Tier } from './routing.ts'
+import type { FailureScope } from './health.ts'
 import type { LoadedSkill } from './skills.ts'
 import { describeToolCall, withoutPageImages } from './tools.ts'
 import { CacheReporting } from './runtime/provider.ts'
@@ -12,6 +15,8 @@ import type { Guard } from './runtime/process.ts'
 
 /** Tool calls a model may still try after the limit, refused, before its turn is cut off. */
 const OVER_LIMIT_GRACE = 3
+
+type Attempt = { committed: boolean; failure?: { scope: FailureScope; error: string } }
 /** Shown when a turn had to be cut off; translated in the web app. */
 export const STEP_LIMIT_NOTICE = 'The AI agent stopped at the limit of steps for one message. Send “continue” to let it go on.'
 
@@ -130,28 +135,103 @@ export abstract class AgentChat {
     this.abort()
   }
 
-  private remote?: { controller: AbortController; done: Promise<void> }
+  protected lastTier?: Tier
+  private turn?: { controller: AbortController; idle: PromiseWithResolvers<void> }
+  private attempt?: Attempt
 
-  protected prompt(agent: Agent, text: string, guard: Guard, search?: SimpleStreamOptions): Promise<void> {
-    const runtime = this.ai.runtime
-    if (!runtime) {
-      agent.beforeToolCall = async ({ toolCall }) => guard(toolCall)
-      return agent.prompt(text)
-    }
+  /** Acquire the turn before the first await, so Stop and concurrent sends
+   * also cover classification, preparing tools and switching models. */
+  protected async startTurn(prepare: (signal: AbortSignal) => Promise<() => Promise<void>>, persist: () => Promise<void>): Promise<void> {
+    if (this.running) throw new ConflictError('The assistant is still working on the previous message')
     const controller = new AbortController()
-    const done = runtime.prompt(agent, text, withoutPageImages(agent.state.messages), guard, event => this.onAgentEvent(event), controller.signal, search)
-      .finally(() => { this.remote = undefined })
-    this.remote = { controller, done }
-    return done
+    const idle = Promise.withResolvers<void>()
+    this.turn = { controller, idle }
+    this.lastActive = Date.now()
+    this.running = true
+    this.emit({ type: 'running', running: true })
+    const finish = () => {
+      this.turn = undefined
+      this.running = false
+      this.lastActive = Date.now()
+      this.emit({ type: 'running', running: false })
+      this.emit({ type: 'snapshot', state: this.state() })
+      idle.resolve()
+    }
+    try {
+      const run = await prepare(controller.signal)
+      controller.signal.throwIfAborted()
+      void run().catch((err: unknown) => {
+        if (!controller.signal.aborted) this.notice('error', err instanceof Error ? err.message : String(err))
+      }).finally(() => {
+        finish()
+        void persist()
+      })
+    } catch (err) {
+      finish()
+      if (!controller.signal.aborted) throw err
+    }
+  }
+
+  /** Includes native searches that do not pass through the local tool guard. */
+  protected commitAttempt(): void {
+    if (this.attempt) this.attempt.committed = true
+  }
+
+  protected get maxRetries() {
+    // Auto owns the retry budget. Manual chats keep the provider default.
+    return this.lastTier ? 0 : undefined
+  }
+
+  protected async prompt(agent: Agent, plan: MessagePlan, signal: AbortSignal, guard: Guard,
+    configure: () => Promise<{ text: string; search?: SimpleStreamOptions }>): Promise<void> {
+    const before = agent.state.messages.slice()
+    const routeId = shortId()
+    const checked: Guard = call => {
+      this.commitAttempt()
+      signal.throwIfAborted()
+      return guard(call)
+    }
+    for (;;) {
+      signal.throwIfAborted()
+      this.lastTier = plan.tier
+      agent.state.model = plan.model
+      agent.state.thinkingLevel = plan.thinkingLevel
+      const { text, search } = await configure()
+      signal.throwIfAborted()
+      if (plan.tier) {
+        const reason = plan.tier === 'light' ? 'a quick answer' : 'this task'
+        this.upsert({ kind: 'notice', id: routeId, level: 'info', text: `Auto: ${plan.model.name} for ${reason}` })
+      }
+      const attempt: Attempt = { committed: false }
+      this.attempt = attempt
+      try {
+        const runtime = this.ai.runtime
+        if (runtime) {
+          await runtime.prompt(agent, text, withoutPageImages(agent.state.messages), checked, e => this.onAgentEvent(e), signal, search, this.maxRetries)
+        } else {
+          agent.beforeToolCall = async ({ toolCall }) => checked(toolCall)
+          await agent.prompt(text)
+        }
+      } finally {
+        this.attempt = undefined
+      }
+      if (!attempt.failure || signal.aborted) return
+      const next = !attempt.committed && await plan.alternate?.(attempt.failure.scope)
+      if (!next) throw new Error(attempt.failure.error)
+      // Preserve usage for both requests but never replay the failed user
+      // turn or send a failed assistant message to a different model.
+      agent.state.messages = before
+      plan = next
+    }
   }
 
   abort(): void {
-    this.remote?.controller.abort()
+    this.turn?.controller.abort()
     this.agent?.abort()
   }
 
   async waitForIdle(): Promise<void> {
-    await (this.remote?.done ?? this.agent?.waitForIdle())
+    await this.turn?.idle.promise
   }
 
   protected recordUsage(model: { provider: string; id: string }, usage: Usage): void {
@@ -184,7 +264,8 @@ export abstract class AgentChat {
         break
       case 'message_update': {
         const e = event.assistantMessageEvent
-        if (e.type !== 'text_delta') break
+        if (e.type !== 'text_delta' || !e.delta) break
+        this.commitAttempt()
         if (!this.assistantItem) {
           this.assistantItem = { id: shortId(), text: '' }
           this.upsert({ kind: 'assistant', id: this.assistantItem.id, text: '' })
@@ -208,16 +289,16 @@ export abstract class AgentChat {
         this.assistantItem = undefined
         this.cacheReporting.finish(message.usage)
         this.context = contextTokens(message.usage) ?? this.context
-        if (message.stopReason === 'error') this.notice('error', message.errorMessage ?? 'The model request failed')
-        this.ai.recordOutcome(
-          message.provider,
-          message.stopReason === 'error' ? 'error' : message.stopReason === 'aborted' ? 'aborted' : 'ok',
-          message.errorMessage,
-        )
+        const stopped = this.turn?.controller.signal.aborted || message.stopReason === 'aborted'
+        const outcome = stopped ? 'aborted' : message.stopReason === 'error' ? 'error' : 'ok'
+        const scope = this.ai.health.outcome(this.agent!.state.model, outcome, message.errorMessage, true)
+        if (text || message.content.some(b => b.type === 'toolCall') || outcome !== 'error') this.commitAttempt()
+        if (scope && this.attempt) this.attempt.failure = { scope, error: message.errorMessage ?? 'The model request failed' }
         this.recordUsage({ provider: message.provider, id: message.model }, message.usage)
         break
       }
       case 'tool_execution_start':
+        this.commitAttempt()
         this.upsert({
           kind: 'tool',
           id: event.toolCallId,

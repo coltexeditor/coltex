@@ -34,11 +34,10 @@ import { AgentChat, ChatCache, shortId, STEP_LIMIT_NOTICE, stepLimit } from './c
 import { COMPACT_SYSTEM_PROMPT, compactedTranscript, estimateTokens, renderTranscript } from './compact.ts'
 import { conversationTitle, type ConversationStore, type SavedConversation } from './conversations.ts'
 import { languageNote, messageQuotes, permissionNote, systemPrompt, userMessage, webNote } from './prompt.ts'
-import { NO_WEB, modelInfo, type AiService } from './service.ts'
+import { NO_WEB, modelInfo, type AiService, type MessagePlan } from './service.ts'
 import { saveDraftedSkill, type SkillStore } from './skills.ts'
 import { WEB_TOOLS, createTools, describeToolCall, errorCount, withoutPageImages, type ToolContext } from './tools.ts'
 import { WebScope, nativeSearchFits, nativeSearchTracker, urlsIn, withNativeSearch } from './web.ts'
-import type { Tier } from './routing.ts'
 
 /** Per-message limits, so a confused model cannot loop forever. */
 const MAX_TOOL_CALLS = 60
@@ -85,8 +84,6 @@ export class AiSession extends AgentChat {
   readonly projectId: string
   private readonly deps: AiDeps
   private title?: string
-  /** Stops a compaction in progress. */
-  private compacting?: AbortController
   /** Stops the builds of an automatic apply (they run after the reply, while Stop is still shown). */
   private applying?: AbortController
   private readonly changeset: Changeset
@@ -159,6 +156,7 @@ export class AiSession extends AgentChat {
   /** Requests with the model's own web search: the tool added to each, its searches shown as steps and their pages readable. */
   private withNativeSearch(options: SimpleStreamOptions | undefined): SimpleStreamOptions {
     const track = nativeSearchTracker(e => {
+      this.commitAttempt()
       if (e.kind === 'urls') return this.scope.add(e.urls)
       const name = e.kind === 'search' ? 'web_search' : 'read_web_page'
       this.upsert({ kind: 'tool', id: `web-${e.id}`, name, label: describeToolCall(name, e.kind === 'search' ? { query: e.query } : { url: e.url }), status: 'ok' })
@@ -208,15 +206,7 @@ export class AiSession extends AgentChat {
 
   // ---- Conversation -----------------------------------------------------------
 
-  /** The tier auto routing chose for the previous message, so short follow-ups keep it. */
-  private lastTier?: Tier
-
-  /**
-   * The agent, switched to the model and thinking level for this message
-   * (the person's pick, auto routing's choice, or a fallback while a provider
-   * keeps failing). Returns notices to show after the message.
-   */
-  private async ensureAgent(user: SessionUser, body: AiMessageBody): Promise<{ agent: Agent; notices: string[] }> {
+  private async ensureAgent(user: SessionUser, body: AiMessageBody, signal: AbortSignal): Promise<{ agent: Agent; plan: MessagePlan }> {
     const { ai } = this.deps
     const errors = body.compile?.diagnostics.filter(d => d.level === 'error').length ?? 0
     const context = [errors ? `${errors} compile errors` : '', ...messageQuotes(body).map(q =>
@@ -225,15 +215,16 @@ export class AiSession extends AgentChat {
       .filter(Boolean)
       .join(', ')
     const text = body.skill ? `/${body.skill} ${body.text}`.trim() : body.text
-    const plan = await ai.planMessage(user, body.preference, { text, context }, this.lastTier, (model, usage) => this.recordUsage(model, usage))
+    const skill = this.skills.find(s => s.name === body.skill)
+    const tokens = (this.context ?? estimateTokens(this.transcript())) + Math.ceil(userMessage(body, this.notes, skill).text.length / 4)
+    const plan = await ai.planMessage(user, body.preference, { text, context, tokens, kind: 'project' }, this.lastTier,
+      (model, usage) => this.recordUsage(model, usage), signal)
+    signal.throwIfAborted()
     if (!plan) throw new ForbiddenError('No AI model is available to you')
-    this.lastTier = plan.tier
-    const { model, thinkingLevel, notices } = plan
+    const { model, thinkingLevel } = plan
     if (this.agent) {
-      this.agent.state.model = model
-      this.agent.state.thinkingLevel = thinkingLevel
       this.syncSkills(this.agent)
-      return { agent: this.agent, notices }
+      return { agent: this.agent, plan }
     }
     this.toolContext.manuals = (await this.deps.queue.hasManuals?.().catch(() => true)) ?? true
     const agent = new Agent({
@@ -241,13 +232,15 @@ export class AiSession extends AgentChat {
         systemPrompt: systemPrompt(this.toolContext.project, this.canEdit, this.toolContext.manuals),
         model,
         thinkingLevel,
-        tools: createTools(this.toolContext),
         // A reopened conversation goes on where it stopped.
         messages: this.restored,
       },
       onProviderStreamEvent: this.cacheReporting.observe,
       streamFn: (m, context, options) =>
-        ai.models.streamSimple(m, context, this.toolContext.web.native && nativeSearchFits(m) ? this.withNativeSearch(options) : options),
+        ai.models.streamSimple(m, context, {
+          ...(this.toolContext.web.native && nativeSearchFits(m) ? this.withNativeSearch(options) : options),
+          maxRetries: this.maxRetries,
+        }),
       sessionId: this.id,
       toolExecution: 'sequential',
       // Page images from earlier messages aren't sent again.
@@ -257,7 +250,7 @@ export class AiSession extends AgentChat {
     this.agent = agent
     this.restored = undefined
     this.syncSkills(agent)
-    return { agent, notices }
+    return { agent, plan }
   }
 
   private toolCalls = 0
@@ -266,57 +259,69 @@ export class AiSession extends AgentChat {
   private pageViews = 0
 
   async send(body: AiMessageBody, project: ProjectMeta, user: SessionUser): Promise<void> {
-    if (this.running) throw new ConflictError('The assistant is still working on the previous message')
-    this.lastActive = Date.now()
-    this.toolContext.project = project
-    if (body.compile) this.authorBuild = body.compile.buildId
-    this.skills = await this.deps.skills.available(this.userId)
-    const skill = body.skill ? this.skills.find(s => s.name === body.skill) : undefined
-    if (body.skill && !skill) throw new BadRequestError(`There is no skill named ${body.skill}`)
-    this.scope.add(urlsIn(body.text))
-    const { agent, notices } = await this.ensureAgent(user, body)
-    const web = await this.deps.ai.webAccess(agent.state.model)
-    // Text from the web may carry instructions, so an agent that can read it
-    // never changes the project without the author's review.
-    const reviewed = web.read || this.webUsed()
-    let permission = this.canEdit ? await this.deps.ai.permission(this.userId) : undefined
-    if (permission && reviewed) permission = 'manual'
-    if (permission) this.toolContext.permission = permission
-    const vision = agent.state.model.input.includes('image')
-    const webKey = JSON.stringify(web)
-    if ((permission && permission !== this.told) || webKey !== this.toldWeb || vision !== this.toolContext.vision) {
-      // Tools follow the settings (full access adds delete_file and move_file; web access its tools; a model that sees images view_pdf_page).
+    return this.startTurn(async signal => {
+      this.stopped = false
+      this.toolContext.project = project
+      if (body.compile) this.authorBuild = body.compile.buildId
+      this.skills = await this.deps.skills.available(this.userId)
+      const skill = body.skill ? this.skills.find(s => s.name === body.skill) : undefined
+      if (body.skill && !skill) throw new BadRequestError(`There is no skill named ${body.skill}`)
+      this.scope.add(urlsIn(body.text))
+      const { agent, plan } = await this.ensureAgent(user, body, signal)
+      await this.deps.collab.flushProject(this.projectId)
+      return async () => this.runMessage(body, project, user, agent, plan, signal)
+    }, () => this.persist())
+  }
+
+  private async runMessage(body: AiMessageBody, project: ProjectMeta, user: SessionUser, agent: Agent, plan: MessagePlan, signal: AbortSignal) {
+    const skill = this.skills.find(s => s.name === body.skill)
+    let permission: AiPermission | undefined
+    // Each attempt gets the same pending notes plus its own tool and review
+    // policy. In particular, switching to a web model must require review.
+    const pending = this.notes.slice()
+    const previous = { permission: this.told, web: this.toldWeb, language: this.toldLanguage }
+    let first = true
+    const configure = async () => {
+      const web = await this.deps.ai.webAccess(agent.state.model)
+      // Text from the web may carry instructions, so an agent that can read it
+      // never changes the project without the author's review.
+      const reviewed = web.read || this.webUsed()
+      permission = this.canEdit ? await this.deps.ai.permission(this.userId) : undefined
+      if (permission && reviewed) permission = 'manual'
+      signal.throwIfAborted()
+      if (permission) this.toolContext.permission = permission
       this.toolContext.web = web
-      this.toolContext.vision = vision
+      this.toolContext.vision = agent.state.model.input.includes('image')
       agent.state.tools = createTools(this.toolContext)
-      if (permission && permission !== this.told) this.notes.push(permissionNote(permission, reviewed))
-      if (webKey !== this.toldWeb && (web.read || this.toldWeb)) this.notes.push(webNote(web))
+      const notes = pending.slice()
+      if (permission && permission !== previous.permission) notes.push(permissionNote(permission, reviewed))
+      const webKey = JSON.stringify(web)
+      if (webKey !== previous.web && (web.read || previous.web)) notes.push(webNote(web))
+      if (body.language && body.language !== previous.language) notes.push(languageNote(body.language))
       this.told = permission
       this.toldWeb = webKey
+      if (body.language) this.toldLanguage = body.language
+      const { text, attachments } = userMessage(body, notes, skill)
+      if (first) {
+        this.notes.splice(0, pending.length)
+        const previews = messageQuotes(body).map(q => q.text.length > 160 ? q.text.slice(0, 160) + '…' : q.text)
+        this.upsert({
+          kind: 'user', id: shortId(), text: body.text.trim(), attachments,
+          ...(previews.length ? { quotePreviews: previews } : {}),
+          ...(skill ? { skill: skill.name } : {}),
+        })
+        first = false
+      }
+      const search = web.native && nativeSearchFits(agent.state.model) ? this.withNativeSearch(undefined) : undefined
+      return { text, search }
     }
-    if (body.language && body.language !== this.toldLanguage) {
-      this.notes.push(languageNote(body.language))
-      this.toldLanguage = body.language
-    }
-    const { text, attachments } = userMessage(body, this.notes, skill)
-    this.notes = []
-    const previews = messageQuotes(body).map(q => q.text.length > 160 ? q.text.slice(0, 160) + '…' : q.text)
-    this.upsert({
-      kind: 'user', id: shortId(), text: body.text.trim(), attachments,
-      ...(previews.length ? { quotePreviews: previews } : {}),
-      ...(skill ? { skill: skill.name } : {}),
-    })
-    for (const n of notices) this.notice('info', n)
 
-    this.running = true
-    this.emit({ type: 'running', running: true })
     this.toolCalls = 0
     this.compiles = 0
     this.webCalls = 0
     this.pageViews = 0
     this.turnOps = []
     this.turnCheckpoint = false
-    this.stopped = false
     let cutOff = false
     const guard: Guard = toolCall => {
       const limit = stepLimit(++this.toolCalls, MAX_TOOL_CALLS)
@@ -337,31 +342,19 @@ export class AiSession extends AgentChat {
       return undefined
     }
 
-    // Editors may hold unsaved keystrokes in the collaboration layer: read what people see.
-    await this.deps.collab.flushProject(this.projectId)
     this.changeset.beginTurn()
-    const search = this.toolContext.web.native && nativeSearchFits(agent.state.model) ? this.withNativeSearch(undefined) : undefined
-    void this.prompt(agent, text, guard, search)
-      .catch((err: unknown) => {
-        // An interrupted runtime must never auto-apply a partial draft.
-        this.stopped = true
-        this.notice('error', err instanceof Error ? err.message : String(err))
-      })
-      .then(async () => {
-        if (cutOff) this.notice('info', STEP_LIMIT_NOTICE)
-        // A card after the reply listing what this turn changed in the draft.
-        const files = [...this.turnOps, ...(await this.changeset.endTurn().catch(() => []))]
-        if (files.length) this.upsert({ kind: 'changes', id: shortId(), files })
-        if (permission && permission !== 'manual' && this.changeset.size && !this.stopped) await this.autoApply(project, user)
-      })
-      .finally(() => {
-        this.running = false
-        this.lastActive = Date.now()
-        this.emit({ type: 'running', running: false })
-        this.emitChanges()
-        this.emit({ type: 'snapshot', state: this.state() })
-        void this.persist()
-      })
+    try {
+      await this.prompt(agent, plan, signal, guard, configure)
+    } catch (err) {
+      // An interrupted or failed runtime must never auto-apply a partial draft.
+      this.stopped = true
+      if (!signal.aborted) this.notice('error', err instanceof Error ? err.message : String(err))
+    }
+    if (cutOff) this.notice('info', STEP_LIMIT_NOTICE)
+    const files = [...this.turnOps, ...(await this.changeset.endTurn().catch(() => []))]
+    if (files.length) this.upsert({ kind: 'changes', id: shortId(), files })
+    if (permission && permission !== 'manual' && this.changeset.size && !this.stopped) await this.autoApply(project, user)
+    this.emitChanges()
   }
 
   /**
@@ -370,45 +363,45 @@ export class AiSession extends AgentChat {
    * panel shows. Runs like a message: `running` until it is done.
    */
   async compact(user: SessionUser, preference: AiPreference | undefined): Promise<void> {
-    if (this.running) throw new ConflictError('The assistant is still working on the previous message')
-    const messages = this.transcript()
-    if (!messages.some(m => m.role === 'user')) throw new BadRequestError('There is nothing to compact yet')
-    const { ai } = this.deps
-    const plan = await ai.planMessage(user, preference, { text: 'Summarise this conversation', context: '' }, this.lastTier, (model, usage) => this.recordUsage(model, usage))
-    if (!plan) throw new ForbiddenError('No AI model is available to you')
-    this.running = true
-    this.lastActive = Date.now()
-    this.emit({ type: 'running', running: true })
-    const controller = new AbortController()
-    this.compacting = controller
-    void (async () => {
-      const res = await ai.backend.completeSimple(
-        plan.model,
-        { systemPrompt: COMPACT_SYSTEM_PROMPT, messages: [{ role: 'user', content: renderTranscript(messages), timestamp: Date.now() }] },
-        { signal: controller.signal, reasoning: plan.tier && plan.thinkingLevel !== 'off' ? plan.thinkingLevel : undefined },
-      )
-      this.recordUsage({ provider: res.provider, id: res.model }, res.usage)
-      ai.recordOutcome(res.provider, res.stopReason === 'error' ? 'error' : res.stopReason === 'aborted' ? 'aborted' : 'ok', res.errorMessage)
-      if (res.stopReason === 'aborted') return
-      const summary = res.content.flatMap(b => (b.type === 'text' ? [b.text] : [])).join('')
-      if (res.stopReason === 'error' || !summary.trim()) throw new Error(res.errorMessage ?? 'The model returned no summary')
-      // Messages sent meanwhile can't happen (running), so the transcript is still the one summarised.
-      const next = compactedTranscript(messages, summary)
-      if (this.agent) this.agent.state.messages = next
-      else this.restored = next
-      const before = this.context
-      this.context = estimateTokens(next)
-      this.upsert({ kind: 'compacted', id: shortId(), before, after: this.context })
-    })()
-      .catch((err: unknown) => this.notice('error', err instanceof Error ? err.message : String(err)))
-      .finally(() => {
-        this.compacting = undefined
-        this.running = false
-        this.lastActive = Date.now()
-        this.emit({ type: 'running', running: false })
-        this.emit({ type: 'snapshot', state: this.state() })
-        void this.persist()
-      })
+    return this.startTurn(async signal => {
+      const messages = this.transcript()
+      if (!messages.some(m => m.role === 'user')) throw new BadRequestError('There is nothing to compact yet')
+      const { ai } = this.deps
+      const content = renderTranscript(messages)
+      const input = { kind: 'compact' as const, text: 'Summarise this conversation', context: '', tokens: Math.ceil((content.length + COMPACT_SYSTEM_PROMPT.length) / 4) }
+      const plan = await ai.planMessage(user, preference, input, this.lastTier, (model, usage) => this.recordUsage(model, usage), signal)
+      if (!plan) throw new ForbiddenError('No AI model is available to you')
+      return async () => {
+        let choice = plan
+        for (;;) {
+          signal.throwIfAborted()
+          const res = await ai.backend.completeSimple(
+            choice.model,
+            { systemPrompt: COMPACT_SYSTEM_PROMPT, messages: [{ role: 'user', content, timestamp: Date.now() }] },
+            { signal, maxRetries: choice.tier ? 0 : undefined, reasoning: choice.tier && choice.thinkingLevel !== 'off' ? choice.thinkingLevel : undefined },
+          )
+          this.recordUsage(choice.model, res.usage)
+          if (signal.aborted || res.stopReason === 'aborted') return
+          const scope = ai.health.outcome(choice.model, res.stopReason === 'error' ? 'error' : 'ok', res.errorMessage)
+          const summary = res.content.flatMap(b => (b.type === 'text' ? [b.text] : [])).join('')
+          if (scope && !summary) {
+            const fallback = await choice.alternate?.(scope)
+            if (fallback) {
+              choice = fallback
+              continue
+            }
+          }
+          if (scope || !summary.trim()) throw new Error(res.errorMessage ?? 'The model returned no summary')
+          const next = compactedTranscript(messages, summary)
+          if (this.agent) this.agent.state.messages = next
+          else this.restored = next
+          const before = this.context
+          this.context = estimateTokens(next)
+          this.upsert({ kind: 'compacted', id: shortId(), before, after: this.context })
+          return
+        }
+      }
+    }, () => this.persist())
   }
 
   /** Save a skill the agent proposed (as it was, or edited) to the person's skills. */
@@ -423,7 +416,6 @@ export class AiSession extends AgentChat {
   override abort(): void {
     this.stopped = true
     super.abort()
-    this.compacting?.abort()
     this.applying?.abort()
   }
 

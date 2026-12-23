@@ -20,6 +20,7 @@ export type Turn = {
   tools: Omit<AgentTool, 'execute' | 'prepareArguments'>[]
   text: string
   nativeSearch: boolean
+  maxRetries?: number
 }
 export type Command =
   | { method: 'probe' }
@@ -27,7 +28,7 @@ export type Command =
   | { method: 'available' }
   | { method: 'auth' | 'key' | 'logout'; provider: string }
   | { method: 'login'; provider: string; type: AuthType; deviceId: string }
-  | { method: 'complete'; model: ChatModel; context: Context; reasoning?: Exclude<ThinkingLevel, 'off'> }
+  | { method: 'complete'; maxRetries?: number; model: ChatModel; context: Context; reasoning?: Exclude<ThinkingLevel, 'off'> }
   | Turn
   | { method: 'read' | 'delete' | 'modify'; provider: string }
   | { method: 'list' }

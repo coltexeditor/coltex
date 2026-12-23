@@ -16,7 +16,7 @@ export function judgePrompt(text: string, context: string, previous: Tier | unde
   const continuation = previous
     ? `\nThe previous message was classified as ${previous}. Short replies such as "continue", "go on", "ok", "yes", "do it", "好的", "继续", "可以", "开始" continue that task: return <tier>${previous}</tier> for them. Only choose another tier when the message starts a new task.\n`
     : ''
-  return `You route messages in a LaTeX editor's assistant to a model tier. Reply with exactly one tier wrapped in <tier>...</tier>.
+  return `You route messages in a LaTeX editor's assistant to a model tier. Choose exactly one tier wrapped in <tier>...</tier>.
 
 Tiers:
 ${TIERS}
@@ -26,10 +26,29 @@ Message:
 ${text.slice(0, 4000)}
 """
 ${context ? `\nAttached by the editor: ${context}\n` : ''}
-When unsure, choose strong. Respond with only <tier>NAME</tier>.`
+When unsure, choose strong. Respond with <tier>NAME</tier>. Append <vision/> only if you must see the rendered PDF page (not for quoted text). Append <web/> only if the task requires searching or reading the web.`
 }
 
 export function parseTier(reply: string): Tier | undefined {
   const m = /<tier>\s*(light|strong)\s*<\/tier>/i.exec(reply) ?? /\b(light|strong)\b/i.exec(reply)
   return m ? (m[1]!.toLowerCase() as Tier) : undefined
+}
+
+export type RoutingInput = {
+  text: string
+  context: string
+  /** Estimated input, including the previous conversation and quoted material. */
+  tokens: number
+  kind: 'project' | 'skills' | 'compact'
+}
+
+/** Explicit requests still work with older judges that only return a tier. */
+export function requiredTools(input: RoutingInput, reply: string) {
+  const project = input.kind === 'project'
+  const text = input.text
+  return {
+    vision: project && (/<vision\s*\/>/i.test(reply) ||
+      /view_pdf_page|(?:pdf|rendered page).{0,28}(?:layout|visually|排版|布局|重叠)|(?:visually inspect|visual(?:ly)? check|排版|布局).{0,28}pdf/i.test(text)),
+    web: project && (/<web\s*\/>/i.test(reply) || /\b(?:search the web|web search|search online)\b|联网搜索|上网查/i.test(text)),
+  }
 }

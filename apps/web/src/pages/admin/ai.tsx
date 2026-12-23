@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import {
   Check,
-  ChevronsUpDown,
+  ChevronDown,
   CircleCheck,
   ExternalLink,
   Globe,
@@ -27,7 +27,7 @@ import type {
   CustomAiProvider,
   WebSearchService,
 } from '@coltex/shared'
-import { AUTO_THINKING, ThinkingLevel, WEB_SEARCH_SERVICES } from '@coltex/shared'
+import { autoThinking, ThinkingLevel, WEB_SEARCH_SERVICES } from '@coltex/shared'
 import { confirmDialog } from '@/components/confirm'
 import { PiRuntimeCard } from './pi-runtime'
 import { ModelIcon, ProviderIcon, ToolIcon } from '@/components/provider-icon'
@@ -379,6 +379,7 @@ export function AdminAiPage() {
 /** Searchable model picker grouped by provider (OpenRouter alone lists hundreds). */
 function ModelPicker(props: {
   models: AiModelInfo[]
+  openBelow: boolean
   label: string
   disabled: boolean
   value?: AiModelInfo
@@ -386,6 +387,20 @@ function ModelPicker(props: {
   onChange: (m: AiModelInfo) => void
 }) {
   const [open, setOpen] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
+  useLayoutEffect(() => {
+    if (!open || !props.openBelow) return
+    // Leave room for search and several rows, scrolling the settings pane
+    // only when the trigger is too close to the bottom of the viewport.
+    const makeRoom = () => trigger.current?.scrollIntoView({ block: 'nearest', behavior: 'instant' })
+    makeRoom()
+    window.addEventListener('resize', makeRoom)
+    window.visualViewport?.addEventListener('resize', makeRoom)
+    return () => {
+      window.removeEventListener('resize', makeRoom)
+      window.visualViewport?.removeEventListener('resize', makeRoom)
+    }
+  }, [open, props.openBelow])
   const groups = useMemo(() => {
     const map = new Map<string, AiModelInfo[]>()
     for (const m of props.models) map.set(m.provider, [...(map.get(m.provider) ?? []), m])
@@ -395,7 +410,8 @@ function ModelPicker(props: {
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button variant="outline" role="combobox" aria-label={props.label} aria-expanded={open} disabled={props.disabled || !props.models.length} className="h-12 w-full justify-start gap-3 px-3">
+        <Button ref={trigger} variant="outline" role="combobox" aria-label={props.label} aria-expanded={open} disabled={props.disabled || !props.models.length}
+          className={cn('h-12 w-full justify-start gap-3 px-3', props.openBelow && 'scroll-mb-[min(14rem,40dvh)]')}>
           {props.value ? (
             <>
               <ModelIcon provider={props.value.provider} id={props.value.id} localService={props.value.localService} className="size-6" />
@@ -415,13 +431,14 @@ function ModelPicker(props: {
           ) : (
             <span className="text-muted-foreground">{props.models.length ? t('Choose a model…') : t('Connect a provider first')}</span>
           )}
-          <ChevronsUpDown className="ml-auto text-muted-foreground" />
+          <ChevronDown className="ml-auto text-muted-foreground" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent className="w-(--radix-popover-trigger-width) p-0" align="start">
-        <Command filter={modelFilter}>
+      <PopoverContent side="bottom" align="end" avoidCollisions={!props.openBelow} collisionPadding={8}
+        className="max-h-(--radix-popover-content-available-height) w-(--radix-popover-trigger-width) max-w-[calc(100dvw-1rem)] overflow-hidden p-0 sm:min-w-80">
+        <Command filter={modelFilter} className="h-auto min-h-0 [&>[data-slot=command-input-wrapper]]:shrink-0">
           <CommandInput placeholder={t('Search models…')} />
-          <CommandList className="max-h-80">
+          <CommandList className="min-h-0 max-h-80 overscroll-contain">
             <CommandEmpty>{t('No model found.')}</CommandEmpty>
             {groups.map(([provider, list]) => (
               <CommandGroup
@@ -731,16 +748,11 @@ function AutoRoutingCard({
   onSave: (patch: AiSettingsPatch, message?: string) => Promise<void>
 }) {
   const auto = settings.auto
-  const find = (ref: { provider: string; id: string } | null) => (ref ? models.find(m => m.provider === ref.provider && m.id === ref.id) : undefined)
+  const eligible = useMemo(() => models.filter(m => autoThinking('judge', m.thinkingLevels)), [models])
+  const find = (ref: { provider: string; id: string } | null) => (ref ? eligible.find(m => m.provider === ref.provider && m.id === ref.id) : undefined)
   const [saving, setSaving] = useState(false)
-  // Match Pi's clamping when a model changes or a runtime drops a level.
-  const levelFor = (key: keyof typeof auto, model: AiModelInfo) => {
-    const levels = model.thinkingLevels
-    const requested = auto[key]?.thinkingLevel ?? AUTO_THINKING[key]
-    return ThinkingLevel.options.slice(ThinkingLevel.options.indexOf(requested)).find(l => levels.includes(l)) ?? levels.at(-1) ?? 'off'
-  }
   const set = async (key: keyof typeof auto, model: AiModelInfo | null, level?: ThinkingLevel) => {
-    const choice = model && { provider: model.provider, id: model.id, thinkingLevel: level ?? levelFor(key, model) }
+    const choice = model && { provider: model.provider, id: model.id, thinkingLevel: level }
     setSaving(true)
     try {
       await onSave({ auto: { ...auto, [key]: choice } }, t('Auto model choice updated'))
@@ -767,7 +779,7 @@ function AutoRoutingCard({
       <CardContent className="grid gap-4">
         {rows.map(([key, label]) => {
           const model = find(auto[key])
-          const levels = model?.thinkingLevels ?? []
+          const effort = model && autoThinking(key, model.thinkingLevels, auto[key]?.thinkingLevel)
           return (
             <div key={key} className="grid min-w-0 gap-1.5">
               <div className="flex items-baseline justify-between gap-2">
@@ -778,16 +790,19 @@ function AutoRoutingCard({
                   </button>
                 )}
               </div>
-              <ModelPicker label={label} disabled={saving} models={models} value={model} providerName={providerName} onChange={m => set(key, m)} />
-              {model && (
+              <ModelPicker label={label} openBelow={key === 'strong'} disabled={saving} models={eligible} value={model} providerName={providerName}
+                onChange={m => { if (m !== model) void set(key, m) }} />
+              {model && effort && (
                 <div className="flex items-center justify-between gap-2">
                   <Label htmlFor={`thinking-${key}`} className="text-xs text-muted-foreground">{t('Thinking')}</Label>
-                  <Select disabled={saving || levels.length < 2} value={levelFor(key, model)} onValueChange={v => set(key, model, ThinkingLevel.parse(v))}>
+                  <Select disabled={saving || effort.levels.length < 2} value={effort.override ?? 'default'}
+                    onValueChange={v => set(key, model, v === 'default' ? undefined : ThinkingLevel.parse(v))}>
                     <SelectTrigger id={`thinking-${key}`} size="sm" className="w-32" aria-label={`${label} · ${t('Thinking')}`}>
-                      <SelectValue />
+                      <SelectValue>{thinkingLabel(effort.value, model.thinkingLevels)}</SelectValue>
                     </SelectTrigger>
                     <SelectContent position="popper" align="end">
-                      {levels.map(level => <SelectItem key={level} value={level}>{thinkingLabel(level, levels)}</SelectItem>)}
+                      <SelectItem value="default">{t('Default')} · {thinkingLabel(effort.recommended, model.thinkingLevels)}</SelectItem>
+                      {effort.levels.map(level => <SelectItem key={level} value={level}>{thinkingLabel(level, model.thinkingLevels)}</SelectItem>)}
                     </SelectContent>
                   </Select>
                 </div>

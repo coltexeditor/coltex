@@ -8,6 +8,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  ChevronUp,
   FolderTree,
   Search,
   FileDiff,
@@ -988,7 +989,7 @@ export function ModelPicker({ status, onChoose, permission, sidebar, allowance }
             <button ref={trigger} type="button" className={pickerButton} aria-label={t('Model')} disabled={!enabled}>
               {auto ? <Wand2 className="size-3.5 shrink-0" /> : model && <ModelIcon provider={model.provider} id={model.id} localService={model.localService} className="size-3.5 shrink-0" />}
               <span className="truncate">{auto ? t('Auto') : (model?.name ?? t('No model'))}</span>
-              {enabled && <ChevronDown className="size-3 shrink-0 opacity-60" />}
+              {enabled && <ChevronUp className="size-3 shrink-0 opacity-60" />}
             </button>
           </PopoverTrigger>
         </TooltipTrigger>
