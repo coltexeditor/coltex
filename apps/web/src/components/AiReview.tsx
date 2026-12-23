@@ -9,7 +9,7 @@ import { Button } from './ui/button.tsx'
 import { Checkbox } from './ui/checkbox.tsx'
 import { Tabs, TabsList, TabsTrigger } from './ui/tabs.tsx'
 
-export type ReviewScope = 'all' | 'turn'
+type ReviewScope = 'all' | 'turn'
 type File = AiChanges['files'][number]
 type Decision = { base: string; proposed: string; rejected: Set<number> }
 const empty = new Set<number>()
@@ -75,6 +75,7 @@ export function AiReview({ changes, draft, busy, error, onBack, onDiscard, onOpe
   const entries = files.flatMap(file => file.hunks.map(hunk => ({ file, hunk })))
   const total = entries.length
   const acceptedCount = entries.filter(({ file, hunk }) => !rejected(file).has(hunk.id)).length
+  const [applying, setApplying] = useState(false)
   const trial = changes.trial
   const jump = (i: number) => {
     const entry = entries[i]
@@ -90,7 +91,9 @@ export function AiReview({ changes, draft, busy, error, onBack, onDiscard, onOpe
       if (accepted.size === 0) return []
       return [{ path: f.path, content: accepted.size === f.hunks.length ? f.proposed : applyHunks(f.ops, accepted) }]
     })
-    if (out.length) void onApply(out)
+    if (!out.length) return
+    setApplying(true)
+    void onApply(out).finally(() => setApplying(false))
   }
 
   return (
@@ -111,8 +114,8 @@ export function AiReview({ changes, draft, busy, error, onBack, onDiscard, onOpe
         <div className="flex h-panel-tabs shrink-0 items-center border-b px-1">
           <Tabs value={turn ? 'turn' : 'all'} onValueChange={v => { setIndex(-1); draft.setScope(v as ReviewScope) }} className="min-w-0 flex-1">
             <TabsList className="w-full group-data-horizontal/tabs:h-7">
-              <TabsTrigger value="turn" className="min-w-0 text-xs"><span className="truncate" title={t('Latest turn')}>{t('Latest turn')}</span></TabsTrigger>
-              <TabsTrigger value="all" className="min-w-0 text-xs"><span className="truncate" title={t('Whole draft')}>{t('Whole draft')}</span></TabsTrigger>
+              <TabsTrigger value="turn" className="min-w-0 text-xs"><span className="truncate" title={t('Latest changes')}>{t('Latest changes')}</span></TabsTrigger>
+              <TabsTrigger value="all" className="min-w-0 text-xs"><span className="truncate" title={t('All changes')}>{t('All changes')}</span></TabsTrigger>
             </TabsList>
           </Tabs>
         </div>
@@ -141,17 +144,25 @@ export function AiReview({ changes, draft, busy, error, onBack, onDiscard, onOpe
         ))}
       </div>
       {error && <div role="alert" className="border-t px-3 py-1.5 text-destructive">{error}</div>}
-      <div className="flex shrink-0 flex-wrap items-center gap-2.5 border-t px-3 py-3.5">
-        {turn ? <Button className="ml-auto" onClick={() => { setIndex(-1); draft.setScope('all') }}>{t('Review changes')}</Button> : (
-          <>
-            <span className="w-full text-sm font-medium tabular-nums">{plural(total, '{accepted} of {n} change selected', '{accepted} of {n} changes selected', { accepted: acceptedCount })}</span>
-            <Button variant="outline" disabled={busy} onClick={onDiscard} className="min-h-9 flex-auto px-3 text-sm">{t('Discard all')}</Button>
-            <Button className="min-h-9 flex-auto px-3 text-sm" onClick={apply} disabled={busy || !acceptedCount} title={t('Snapshot the project, apply, and recompile. Changes that make the build worse are rolled back.')}>
-              {busy && <Loader2 className="animate-spin" />}{busy ? t('Applying and compiling…') : t('Apply selected')}
+      {!turn && (
+        <div className="grid shrink-0 grid-cols-1 gap-2.5 border-t px-3 py-3.5">
+          <div role="status" className="flex min-w-0 items-center gap-2 text-sm font-medium tabular-nums">
+            {busy && <Loader2 className="size-4 shrink-0 animate-spin" />}
+            <span className="truncate">
+              {applying ? t('Applying and compiling…') : plural(total, '{accepted} of {n} change selected', '{accepted} of {n} changes selected', { accepted: acceptedCount })}
+            </span>
+          </div>
+          <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)] gap-2.5">
+            <Button variant="outline" disabled={busy} onClick={onDiscard} className="h-auto min-h-9 min-w-0 px-2 text-sm leading-tight whitespace-normal wrap-anywhere">
+              {t('Discard all')}
             </Button>
-          </>
-        )}
-      </div>
+            <Button className="h-auto min-h-9 min-w-0 px-2 text-sm leading-tight whitespace-normal wrap-anywhere" onClick={apply}
+              disabled={busy || !acceptedCount} title={t('Snapshot the project, apply, and recompile. Changes that make the build worse are rolled back.')}>
+              {t('Apply selected')}
+            </Button>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

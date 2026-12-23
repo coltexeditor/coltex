@@ -2,7 +2,7 @@ import { changeEntries, type ChangeEntry } from '../lib/review-changes.ts'
 import { decideChanges } from '../lib/review-decision.ts'
 import { useComposerDraft } from './composer-height.tsx'
 import { PanelHeader } from './panel-header.tsx'
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import {
   Check,
@@ -13,7 +13,7 @@ import {
   MessageSquare,
   Pencil,
   RotateCcw,
-  Send,
+  SendHorizontal,
   Trash2,
   X,
   Undo2,
@@ -34,6 +34,7 @@ import { Button } from './ui/button.tsx'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from './ui/collapsible.tsx'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from './ui/dropdown-menu.tsx'
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover.tsx'
+import { Spinner } from './ui/spinner.tsx'
 import { Switch } from './ui/switch.tsx'
 import { Tabs, TabsList, TabsTrigger } from './ui/tabs.tsx'
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip.tsx'
@@ -183,7 +184,7 @@ export function ReviewPanel(props: Props) {
 
   return (
     <MentionContext.Provider value={mentions}>
-      <div className="flex h-full flex-col">
+      <div className="flex h-full min-h-0 flex-col overflow-hidden bg-sidebar">
         <PanelHeader onClose={props.onClose} leading={
           tab === 'file' && <ReviewNavigator compact index={activeIndex < 0 ? fileEntries.findIndex(isFocused) : activeIndex} count={fileEntries.length} onMove={jump} />
         }>
@@ -198,14 +199,14 @@ export function ReviewPanel(props: Props) {
           />
         </PanelHeader>
 
-        <div className="@container/review-tabs flex h-panel-tabs shrink-0 items-center gap-1 border-b px-1">
+        <div className="@container/review-tabs flex h-panel-tabs shrink-0 items-center gap-1 border-b bg-card px-2">
           <Tabs value={tab} onValueChange={v => setTab(v as 'file' | 'all')} className="min-w-0 flex-1">
-            <TabsList className="w-full group-data-horizontal/tabs:h-7">
-              <TabsTrigger value="file" className="min-w-0 gap-1 px-1 text-xs">
+            <TabsList variant="line" className="w-full group-data-horizontal/tabs:h-7">
+              <TabsTrigger value="file" className="min-w-0 gap-1.5 px-1 text-xs after:bottom-[-3px]">
                 <span className="truncate" title={t('This file')}>{t('This file')}</span>
                 <span className="tabular-nums text-muted-foreground">{fileEntries.length}</span>
               </TabsTrigger>
-              <TabsTrigger value="all" className="min-w-0 gap-1 px-1 text-xs">
+              <TabsTrigger value="all" className="min-w-0 gap-1.5 px-1 text-xs after:bottom-[-3px]">
                 <span className="truncate" title={t('All files')}>{t('All files')}</span>
                 <span className="tabular-nums text-muted-foreground">{totalOpen}</span>
               </TabsTrigger>
@@ -235,7 +236,7 @@ export function ReviewPanel(props: Props) {
           )}
         </div>
 
-        <div ref={listRef} className="min-h-0 flex-1 space-y-2 overflow-y-auto bg-muted/35 p-2.5 [overflow-wrap:anywhere]" onMouseLeave={() => props.onHover(null)}>
+        <div ref={listRef} data-review-list="" className="quiet-scrollbar min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain p-3 [overflow-wrap:anywhere]" onMouseLeave={() => props.onHover(null)}>
           <AnimatePresence initial={false}>
             {draft && tab === 'file' && (
               <motion.div key="draft" initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, height: 0 }}>
@@ -302,30 +303,30 @@ export function ReviewPanel(props: Props) {
               onDecide={(d, docId, ids) => void decide(d, { docId, ids })}
             />
           )}
-
-          {resolvedThreads.length > 0 && (
-            <Collapsible className="pt-2">
-              <CollapsibleTrigger className="group flex w-full items-center gap-1.5 rounded-md px-1 py-1 text-sm font-medium text-muted-foreground hover:text-foreground">
-                <ChevronRight className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
-                {t('Resolved comments')}
-                <span className="tabular-nums">{resolvedThreads.length}</span>
-              </CollapsibleTrigger>
-              <CollapsibleContent className="space-y-2 pt-2">
-                {resolvedThreads.map(th => (
-                  <ResolvedCard
-                    key={th.id}
-                    projectId={projectId}
-                    thread={th}
-                    userId={props.userId}
-                    canEdit={canEdit}
-                    onOpen={() => props.onOpenFile(th.path, th.line ?? undefined)}
-                    reload={props.reload}
-                  />
-                ))}
-              </CollapsibleContent>
-            </Collapsible>
-          )}
         </div>
+
+        {resolvedThreads.length > 0 && (
+          <Collapsible className="flex max-h-[45%] shrink-0 flex-col border-t bg-card">
+            <CollapsibleTrigger className="group flex w-full shrink-0 items-center gap-2 px-3 py-2.5 text-sm font-medium hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+              <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-90" />
+              <span className="min-w-0 truncate">{t('Resolved comments')}</span>
+              <span className="ml-auto text-xs text-muted-foreground tabular-nums">{resolvedThreads.length}</span>
+            </CollapsibleTrigger>
+            <CollapsibleContent className="quiet-scrollbar min-h-0 divide-y overflow-y-auto overscroll-contain px-3 wrap-anywhere">
+              {resolvedThreads.map(th => (
+                <ResolvedCard
+                  key={th.id}
+                  projectId={projectId}
+                  thread={th}
+                  userId={props.userId}
+                  canEdit={canEdit}
+                  onOpen={() => props.onOpenFile(th.path, th.line ?? undefined)}
+                  reload={props.reload}
+                />
+              ))}
+            </CollapsibleContent>
+          </Collapsible>
+        )}
       </div>
     </MentionContext.Provider>
   )
@@ -342,15 +343,13 @@ function EmptyState({ icon: Icon, text }: { icon: typeof MessageSquare; text: st
   )
 }
 
-function CardShell({ active, children, onClick, accent }: { active: boolean; children: ReactNode; onClick?: () => void; accent?: string }) {
+function CardShell({ active, children, onClick }: { active: boolean; children: ReactNode; onClick: () => void }) {
   return (
     <div
       onClick={onClick}
-      style={accent ? ({ '--accent-color': accent } as React.CSSProperties) : undefined}
       className={cn(
-        'group/card relative cursor-pointer rounded-lg border bg-card p-2.5 shadow-xs transition-[box-shadow,border-color]',
-        accent && 'border-l-[3px] border-l-[var(--accent-color)]',
-        active ? 'border-primary/50 shadow-md ring-2 ring-primary/15' : 'hover:shadow-sm',
+        'cursor-pointer rounded-xl border bg-card p-3 transition-colors',
+        active ? 'border-primary/60 ring-2 ring-primary/10' : 'hover:border-foreground/25',
       )}
     >
       {children}
@@ -362,7 +361,7 @@ function Who({ id, name, at, extra }: { id: string | null; name: string; at: str
   return (
     <div className="flex min-w-0 items-center gap-2">
       <UserAvatar id={id ?? name} name={name} className="size-6" />
-      <div className="min-w-0 leading-tight">
+      <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 leading-tight">
         <div className="wrap-anywhere text-sm font-semibold">{name}</div>
         <div className="wrap-anywhere text-xs text-muted-foreground">
           {timeAgo(new Date(at))}
@@ -461,6 +460,91 @@ function onEnterSend(e: KeyboardEvent<HTMLTextAreaElement>, send: () => void) {
   }
 }
 
+function fitInput(el: HTMLTextAreaElement) {
+  el.style.height = 'auto'
+  if (el.value) el.style.height = el.scrollHeight + 'px'
+}
+
+/** Keep replies compact when a file has many open threads. */
+function ReviewComposer({ mode, value, onChange, onSubmit, onCancel, busy }: {
+  mode: 'comment' | 'reply' | 'edit'
+  value: string
+  onChange: (value: string) => void
+  onSubmit: () => void
+  onCancel?: () => void
+  busy: boolean
+}) {
+  const { people } = useContext(MentionContext)
+  const compact = mode === 'reply'
+  const input = useRef<HTMLTextAreaElement>(null)
+  // Only observe non-empty fields in browsers without native content sizing.
+  const hasText = !!value
+  useLayoutEffect(() => {
+    const el = input.current
+    if (!el || !hasText || CSS.supports('field-sizing', 'content')) return
+    let width = el.clientWidth
+    const observer = new ResizeObserver(() => {
+      if (el.clientWidth !== width) {
+        width = el.clientWidth
+        fitInput(el)
+      }
+    })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [hasText])
+  useLayoutEffect(() => {
+    if (input.current && !CSS.supports('field-sizing', 'content')) fitInput(input.current)
+  }, [value])
+
+  const label = compact ? t('Send reply') : mode === 'edit' ? t('Save') : t('Comment')
+  const placeholder = compact ? t('Reply…') : mode === 'edit' ? t('Edit') : t('Add a comment…')
+  const submit = (
+    <Button type="button" size={compact ? 'icon-sm' : 'icon'} className="rounded-full" onClick={onSubmit}
+      disabled={!value.trim() || busy} aria-label={label} title={label}>
+      {busy ? <Spinner /> : mode === 'edit' ? <Check /> : <SendHorizontal />}
+    </Button>
+  )
+  return (
+    <div
+      className={cn(
+        'mt-3 cursor-text rounded-2xl border border-foreground/20 bg-background shadow-xs transition-shadow focus-within:border-primary/70 focus-within:ring-3 focus-within:ring-primary/10',
+        compact ? 'flex items-end gap-1.5 p-1.5' : 'grid grid-cols-1 gap-1 p-2',
+      )}
+      onClick={e => {
+        e.stopPropagation()
+        if (e.target === e.currentTarget) input.current?.focus()
+      }}
+    >
+      <MentionTextarea
+        textareaRef={input}
+        autoFocus={!compact}
+        people={people}
+        value={value}
+        onValueChange={onChange}
+        readOnly={busy}
+        onKeyDown={e => {
+          if (busy || e.nativeEvent.isComposing) return
+          if (e.key === 'Escape' && onCancel) onCancel()
+          else onEnterSend(e, onSubmit)
+        }}
+        placeholder={placeholder}
+        aria-label={placeholder}
+        rows={compact ? 1 : 2}
+        className={cn(
+          'quiet-scrollbar max-h-40 min-w-0 resize-none border-0 bg-transparent px-1.5 text-sm leading-5 shadow-none focus-visible:ring-0 dark:bg-transparent',
+          compact ? 'min-h-7 flex-1 py-1' : 'min-h-14 py-1.5',
+        )}
+      />
+      {compact ? submit : (
+        <div className="flex items-center justify-end gap-2">
+          <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={onCancel}>{t('Cancel')}</Button>
+          {submit}
+        </div>
+      )}
+    </div>
+  )
+}
+
 function NewComment({ projectId, draft, onDone, reload }: { projectId: string; draft: CommentDraft; onDone: () => void; reload: () => Promise<void> }) {
   const [text, setText] = useComposerDraft(draft.input)
   const [busy, setBusy] = useState(false)
@@ -479,35 +563,16 @@ function NewComment({ projectId, draft, onDone, reload }: { projectId: string; d
     }
   }
   return (
-    <div className="rounded-lg border border-primary/40 bg-card p-2.5 shadow-md ring-2 ring-primary/10">
+    <div className="rounded-xl border bg-card p-3">
       <Quote text={draft.quote} />
-      <MentionTextarea
-        autoFocus
-        people={people}
-        value={text}
-        onValueChange={setText}
-        onKeyDown={e => {
-          if (e.key === 'Escape') onDone()
-          else onEnterSend(e, () => void send())
-        }}
-        placeholder={t('Add a comment…')}
-        className="mt-2 min-h-24 resize-y text-sm leading-relaxed"
-      />
-      <div className="mt-2 flex justify-end gap-1.5">
-        <Button variant="ghost" size="sm" onClick={onDone}>
-          {t('Cancel')}
-        </Button>
-        <Button size="sm" onClick={() => void send()} disabled={!text.trim() || busy}>
-          <Send /> {t('Comment')}
-        </Button>
-      </div>
+      <ReviewComposer mode="comment" value={text} onChange={setText} onSubmit={send} onCancel={onDone} busy={busy} />
     </div>
   )
 }
 
 function Quote({ text }: { text: string }) {
   return text ? (
-    <div className="max-h-36 overflow-y-auto wrap-anywhere border-l-2 border-amber-400 pl-2 font-mono text-[13px] leading-snug text-muted-foreground">{text}</div>
+    <div className="quiet-scrollbar max-h-32 overflow-y-auto border-l-2 border-[var(--review-comment)] pl-2.5 font-mono text-[13px] leading-snug whitespace-pre-wrap wrap-anywhere text-muted-foreground">{text}</div>
   ) : (
     <div className="border-l-2 border-muted-foreground/30 pl-2 text-[13px] italic text-muted-foreground">{t('The commented text was deleted')}</div>
   )
@@ -529,16 +594,20 @@ function Message({
   reload: () => Promise<void>
 }) {
   const [editing, setEditing] = useState(false)
+  const [saving, setSaving] = useState(false)
   const [text, setText] = useState('')
   const { names, people, selfId } = useContext(MentionContext)
   const save = async () => {
-    if (!text.trim()) return
+    if (!text.trim() || saving) return
+    setSaving(true)
     try {
       await api.editMessage(projectId, threadId, m.id, textToMentions(text.trim(), people))
       setEditing(false)
       await reload()
     } catch (e) {
       toast.error((e as Error).message)
+    } finally {
+      setSaving(false)
     }
   }
   const remove = async () => {
@@ -557,7 +626,7 @@ function Message({
         {(mine || canDelete) && !editing && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild onClick={e => e.stopPropagation()}>
-              <Button variant="ghost" size="icon-xs" className="opacity-0 group-hover/msg:opacity-100 data-[state=open]:opacity-100" aria-label={t('Message actions')}>
+              <Button variant="ghost" size="icon-xs" className="opacity-0 group-hover/msg:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 [@media(hover:none)]:opacity-100" aria-label={t('Message actions')}>
                 <Ellipsis />
               </Button>
             </DropdownMenuTrigger>
@@ -580,29 +649,9 @@ function Message({
         )}
       </div>
       {editing ? (
-        <div className="mt-1.5" onClick={e => e.stopPropagation()}>
-          <MentionTextarea
-            autoFocus
-            people={people}
-            value={text}
-            onValueChange={setText}
-            onKeyDown={e => {
-              if (e.key === 'Escape') setEditing(false)
-              else onEnterSend(e, () => void save())
-            }}
-            className="min-h-12 resize-none text-sm"
-          />
-          <div className="mt-1.5 flex justify-end gap-1">
-            <Button variant="ghost" size="xs" onClick={() => setEditing(false)}>
-              {t('Cancel')}
-            </Button>
-            <Button size="xs" onClick={() => void save()}>
-              {t('Save')}
-            </Button>
-          </div>
-        </div>
+        <ReviewComposer mode="edit" value={text} onChange={setText} onSubmit={save} onCancel={() => setEditing(false)} busy={saving} />
       ) : (
-        <p className="mt-1.5 pl-8 text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere">
+        <p className="mt-0.5 pl-8 text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere">
           <MentionText content={m.content} names={names} selfId={selfId} />
         </p>
       )}
@@ -665,60 +714,40 @@ function ThreadCard({
   }
 
   return (
-    <CardShell active={active} onClick={onSelect} accent="var(--review-comment)">
-      <div className="mb-2 flex items-start gap-2">
+    <CardShell active={active} onClick={onSelect}>
+      <div className="mb-3 flex items-start gap-2 border-b pb-3">
         <div className="min-w-0 flex-1">
           <Quote text={thread.quote} />
         </div>
         {line !== null && <span className="shrink-0 text-[13px] text-muted-foreground tabular-nums">L{line}</span>}
         {canModerate && (
-          <div className="-mt-1 flex shrink-0 gap-0.5" onClick={e => e.stopPropagation()}>
+          <div className="-mt-1 -mr-1 flex shrink-0 gap-1 text-muted-foreground" onClick={e => e.stopPropagation()}>
             <Tooltip>
               <TooltipTrigger asChild>
-                <Button variant="ghost" size="icon-xs" disabled={busy} onClick={() => void act(() => api.resolveThread(projectId, thread.id, true))} aria-label={t('Resolve')}>
+                <Button variant="ghost" size="icon-sm" className="hover:text-emerald-600 dark:hover:text-emerald-400" disabled={busy} onClick={() => void act(() => api.resolveThread(projectId, thread.id, true))} aria-label={t('Resolve')}>
                   <CheckCheck />
                 </Button>
               </TooltipTrigger>
               <TooltipContent>{t('Resolve')}</TooltipContent>
             </Tooltip>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon-xs" aria-label={t('Thread actions')}>
-                  <Ellipsis />
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button variant="ghost" size="icon-sm" className="hover:bg-destructive/10 hover:text-destructive"
+                  disabled={busy} onClick={() => void remove()} aria-label={t('Delete thread')}>
+                  <Trash2 />
                 </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem onSelect={() => void act(() => api.resolveThread(projectId, thread.id, true))}>
-                  <CheckCheck /> {t('Resolve')}
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem variant="destructive" onSelect={() => void remove()}>
-                  <Trash2 /> {t('Delete thread')}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+              </TooltipTrigger>
+              <TooltipContent>{t('Delete thread')}</TooltipContent>
+            </Tooltip>
           </div>
         )}
       </div>
-      <div className="space-y-3">
+      <div className="space-y-3.5">
         {thread.messages.map(m => (
           <Message key={m.id} projectId={projectId} threadId={thread.id} m={m} mine={m.userId === userId} canDelete={canEdit} reload={reload} />
         ))}
       </div>
-      <div className="mt-2.5 flex items-end gap-1.5" onClick={e => e.stopPropagation()}>
-        <MentionTextarea
-          people={people}
-          value={reply}
-          onValueChange={setReply}
-          onKeyDown={e => onEnterSend(e, send)}
-          placeholder={t('Reply…')}
-          rows={1}
-          className="min-h-10 resize-y py-2 text-sm"
-        />
-        <Button size="icon-sm" variant={reply.trim() ? 'default' : 'ghost'} disabled={!reply.trim() || busy} onClick={send} aria-label={t('Send reply')}>
-          <Send />
-        </Button>
-      </div>
+      <ReviewComposer mode="reply" value={reply} onChange={setReply} onSubmit={send} busy={busy} />
     </CardShell>
   )
 }
@@ -750,7 +779,7 @@ function ResolvedCard({
     }
   }
   return (
-    <div className="rounded-lg border border-dashed bg-card/70 p-2.5 text-sm opacity-90">
+    <div className="py-3 text-sm">
       <button type="button" onClick={onOpen} className="flex w-full items-center gap-1.5 text-left text-[13px] text-muted-foreground hover:text-foreground">
         <FileText className="size-3" />
         <span className="wrap-anywhere font-mono">{thread.path}</span>
@@ -765,8 +794,8 @@ function ResolvedCard({
           {thread.messages.length > 1 && <span className="text-muted-foreground"> (+{thread.messages.length - 1})</span>}
         </p>
       )}
-      <div className="mt-2 flex items-center gap-1">
-        <span className="flex-1 text-[13px] text-muted-foreground">
+      <div className="mt-2 flex flex-wrap items-center gap-1">
+        <span className="min-w-24 flex-1 text-[13px] text-muted-foreground">
           {t('Resolved by {name}', { name: thread.resolved?.name ?? '' })} · {thread.resolved && timeAgo(thread.resolved.at)}
         </span>
         {canModerate && (

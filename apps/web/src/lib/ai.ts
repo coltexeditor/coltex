@@ -111,12 +111,16 @@ function upsert(items: AiItem[], item: AiItem): AiItem[] {
   return next
 }
 
-function reduce(prev: AiSessionState | undefined, e: AiStreamEvent): AiSessionState | undefined {
+// The server reports running before routing adds a user item. Keep the
+// previous reply's model visible during that interval.
+type ChatState = AiSessionState & { pendingPrompt?: boolean }
+
+function reduce(prev: ChatState | undefined, e: AiStreamEvent): ChatState | undefined {
   if (e.type === 'snapshot') return e.state
   if (!prev) return prev
   switch (e.type) {
     case 'item':
-      return { ...prev, items: upsert(prev.items, e.item) }
+      return { ...prev, pendingPrompt: prev.pendingPrompt && e.item.kind !== 'user', items: upsert(prev.items, e.item) }
     case 'delta':
       return {
         ...prev,
@@ -125,7 +129,7 @@ function reduce(prev: AiSessionState | undefined, e: AiStreamEvent): AiSessionSt
     case 'changes':
       return { ...prev, changes: e.changes }
     case 'running':
-      return { ...prev, running: e.running, phase: 'working', activePermission: undefined, reviewingWeb: undefined }
+      return { ...prev, running: e.running, pendingPrompt: e.running, phase: 'working', activePermission: undefined, reviewingWeb: undefined }
     case 'phase':
       return { ...prev, phase: e.phase }
     case 'turn':
@@ -141,7 +145,7 @@ function reduce(prev: AiSessionState | undefined, e: AiStreamEvent): AiSessionSt
  * so reconnecting (EventSource retries on its own) resynchronises.
  */
 export function useAiSession(projectId: string, enabled: boolean, onBuilt?: (compile: CompileResult) => void) {
-  const [state, setState] = useState<AiSessionState>()
+  const [state, setState] = useState<ChatState>()
   const [error, setError] = useState<string>()
   const [busy, setBusy] = useState(false)
   // Bumped after "new chat": the server replaced the session, so resubscribe.
@@ -225,7 +229,7 @@ export type AiSessionHandle = ReturnType<typeof useAiSession>
  * write skills. Like `useAiSession`, without a project or a draft.
  */
 export function useSkillChat() {
-  const [state, setState] = useState<AiSessionState>()
+  const [state, setState] = useState<ChatState>()
   const [error, setError] = useState<string>()
   const [busy, setBusy] = useState(false)
   const [epoch, setEpoch] = useState(0)

@@ -424,6 +424,23 @@
   }
 }
 
+/* Keep a readable minimum for wide tables. In two-column Agent replies,
+   reserve more space for results and let long labels wrap. */
+[data-agent-reply] th {
+  min-width: 4.5rem;
+}
+[data-agent-reply] th:first-child:nth-last-child(2) {
+  width: clamp(5.25rem, 32cqi, 12rem);
+}
+[data-agent-reply] th:nth-child(2):last-child {
+  min-width: 5.5rem;
+}
+@container (max-width: 16rem) {
+  [data-agent-reply] :is(th, td) {
+    padding-inline: 0.25rem;
+  }
+}
+
 /* pdf.js pages: a soft shadow instead of the default border. */
 .pdfViewer .page {
   border: none;

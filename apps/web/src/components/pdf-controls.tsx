@@ -13,6 +13,7 @@ export function PdfControls({ viewer, documentId }: { viewer: PDFViewer; documen
   const [editing, setEditing] = useState<string>()
   const [paired, setPaired] = useState(viewer.spreadMode === SpreadMode.ODD)
   const [scale, setScale] = useState(viewer.currentScale)
+  const [mode, setMode] = useState(viewer.currentScaleValue)
   const [search, setSearch] = useState(false)
   const [query, setQuery] = useState('')
   const [matches, setMatches] = useState<Matches>()
@@ -35,7 +36,10 @@ export function PdfControls({ viewer, documentId }: { viewer: PDFViewer; documen
 
   useEffect(() => {
     const changePage = () => setPage(viewer.currentPageNumber)
-    const changeScale = () => setScale(viewer.currentScale)
+    const changeScale = () => {
+      setScale(viewer.currentScale)
+      setMode(viewer.currentScaleValue)
+    }
     const changeSpread = () => setPaired(viewer.spreadMode === SpreadMode.ODD)
     const count = (event: { matchesCount: Matches; state?: number }) => {
       if (event.state !== FindState.PENDING) setMatches(event.matchesCount)
@@ -74,10 +78,15 @@ export function PdfControls({ viewer, documentId }: { viewer: PDFViewer; documen
     if (Number.isInteger(number) && number > 0 && number <= viewer.pagesCount) viewer.currentPageNumber = number
     setEditing(undefined)
   }
+  function setPercent(percent: number) {
+    viewer.currentScale = percent / 100
+    // Switching from fit to an equal fixed scale need not emit scalechanging.
+    setMode(viewer.currentScaleValue)
+  }
   const first = paired && page % 2 === 0 ? page - 1 : page
   const step = paired ? 2 : 1
   const icon = 'size-7 shrink-0'
-  const fit = viewer.currentScaleValue === 'page-fit' ? t('Fit page') : viewer.currentScaleValue === 'page-width' ? t('Fit width') : undefined
+  const fit = mode === 'page-fit' ? t('Fit page') : mode === 'page-width' ? t('Fit width') : undefined
   return (
     <div className="@container/pdfbar shrink-0 bg-card text-xs text-muted-foreground">
       <div className="flex h-panel-tabs items-center border-b gap-0.5 px-1">
@@ -110,7 +119,7 @@ export function PdfControls({ viewer, documentId }: { viewer: PDFViewer; documen
             )}
             <DropdownMenuSeparator />
             {[50, 75, 100, 125, 150, 200].map(percent => (
-              <DropdownMenuItem key={percent} onSelect={() => { viewer.currentScale = percent / 100 }}>{percent}%</DropdownMenuItem>
+              <DropdownMenuItem key={percent} onSelect={() => setPercent(percent)}>{percent}%</DropdownMenuItem>
             ))}
           </DropdownMenuContent>
         </DropdownMenu>

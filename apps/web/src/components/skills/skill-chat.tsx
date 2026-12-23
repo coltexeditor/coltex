@@ -35,7 +35,8 @@ export function SkillChat({ onSaved, prefill, back }: {
   const following = useRef(true)
   const turns = useMemo(() => state?.items.filter(i => i.kind === 'user') ?? [], [state?.items])
   const latest = turns.at(-1)?.id
-  const entries = useMemo(() => groupItems(state?.items ?? []), [state?.items])
+  const activeTurn = running && !state?.pendingPrompt
+  const entries = useMemo(() => groupItems(state?.items ?? [], activeTurn), [state?.items, activeTurn])
   const [narrow, setNarrow] = useState(true)
   const title = state?.title || turns[0]?.text || t('Agent')
 
@@ -129,7 +130,7 @@ export function SkillChat({ onSaved, prefill, back }: {
                 entry.kind === 'tools' ? (
                   <ToolGroup key={entry.id} items={entry.items} />
                 ) : (
-                  <Item key={entry.item.id} item={entry.item} autoModel={entry.autoModel}
+                  <Item key={entry.item.id} item={entry.item} footer={entry.footer}
                     onSaveSkill={async (body, replace) => {
                       await chat.saveSkill(entry.item.id, { ...body, replace })
                       onSaved()

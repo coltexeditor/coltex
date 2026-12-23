@@ -3,6 +3,7 @@ import * as pdfjs from 'pdfjs-dist'
 import { EventBus, LinkTarget, PDFFindController, PDFLinkService, PDFViewer, SpreadMode } from 'pdfjs-dist/web/pdf_viewer.mjs'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import 'pdfjs-dist/web/pdf_viewer.css'
+import { ScrollArea } from 'radix-ui'
 import { FileText, FileWarning, Bot } from 'lucide-react'
 import type { AiPdfSelection, PdfPosition } from '@coltex/shared'
 import { t } from '../lib/i18n.ts'
@@ -42,6 +43,7 @@ type Props = {
 
 export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({ url, compiling, onSyncToCode, onAskAi }, ref) {
   const container = useRef<HTMLDivElement>(null)
+  const pages = useRef<HTMLDivElement>(null)
   const viewer = useRef<PDFViewer>(null)
   const links = useRef<PDFLinkService>(null)
   const [failed, setFailed] = useState<string | null>(null)
@@ -80,7 +82,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({
     const linkService = new PDFLinkService({ eventBus, externalLinkTarget: LinkTarget.BLANK, externalLinkRel: 'noopener noreferrer nofollow' })
     const v = new PDFViewer({
       container: container.current!,
-      viewer: container.current!.firstElementChild as HTMLDivElement,
+      viewer: pages.current!,
       eventBus,
       linkService,
       findController: new PDFFindController({ eventBus, linkService }),
@@ -217,10 +219,17 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({
   return (
     <div className="absolute inset-0 flex flex-col">
       {url && !failed && documentId > 0 && viewer.current && <PdfControls viewer={viewer.current} documentId={documentId} />}
-      <div className="relative min-h-0 flex-1">
-        <div ref={container} className="absolute inset-0 overflow-auto bg-muted">
-          <div className="pdfViewer" />
-        </div>
+      <ScrollArea.Root type="auto" className="relative min-h-0 flex-1">
+        <ScrollArea.Viewport ref={container} className="absolute inset-0 bg-muted">
+          <div ref={pages} className="pdfViewer" />
+        </ScrollArea.Viewport>
+        {(['horizontal', 'vertical'] as const).map(orientation => (
+          <ScrollArea.Scrollbar key={orientation} orientation={orientation}
+            className="group z-10 flex touch-none p-1 select-none data-[orientation=horizontal]:h-3.5 data-[orientation=horizontal]:flex-col data-[orientation=vertical]:w-3.5">
+            <ScrollArea.Thumb className="flex-1 cursor-grab rounded-full bg-muted-foreground/35 transition-colors group-hover:bg-muted-foreground/60 active:cursor-grabbing active:bg-muted-foreground/80" />
+          </ScrollArea.Scrollbar>
+        ))}
+        <ScrollArea.Corner />
         {quote && onAskAi && (
           <button type="button" onMouseDown={e => e.preventDefault()} onClick={() => {
             onAskAi(quote)
@@ -240,7 +249,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, Props>(function PdfViewer({
             <div className="h-full w-1/3 animate-[coltex-progress_1.1s_ease-in-out_infinite] rounded-full bg-primary" />
           </div>
         )}
-      </div>
+      </ScrollArea.Root>
     </div>
   )
 })

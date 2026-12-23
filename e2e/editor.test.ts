@@ -456,6 +456,78 @@ test('compact quick open finds translated commands and keeps focus inside dialog
   await page.close()
 })
 
+test('compiled PDF zoom changes page size in both embedded and detached previews', async t => {
+  const page = await editor()
+  t.after(() => page.close())
+  const check = async (view: Page) => {
+    const sheet = view.locator('.pdfViewer .page').first()
+    await sheet.locator('canvas').first().waitFor()
+    const width = () => sheet.evaluate(el => el.clientWidth)
+    const percent = view.getByRole('button', { name: /^\d+%$/ })
+    assert.equal(await view.getByRole('textbox', { name: 'Zoom percentage' }).count(), 0)
+    const choose = async (name: string) => {
+      await percent.click()
+      await view.getByRole('menuitem', { name, exact: true }).click()
+    }
+    await choose('100%')
+    assert.equal(await percent.innerText(), '100%')
+    const normal = await width()
+    await button(view, 'Zoom in').click()
+    const larger = await width()
+    assert.ok(larger > normal && parseFloat(await percent.innerText()) > 100)
+    await button(view, 'Zoom out').click()
+    const smaller = await width()
+    assert.ok(smaller < larger)
+    await choose('50%')
+    assert.equal(await percent.innerText(), '50%')
+    assert.ok(Math.abs((await width()) * 2 - normal) < 4)
+    await choose('200%')
+    assert.equal(await percent.innerText(), '200%')
+    assert.ok(Math.abs(await width() - normal * 2) < 4)
+
+    // Both thumbs must be draggable before selecting any text, even with overlay scrollbars.
+    const viewport = view.locator('[data-radix-scroll-area-viewport]:has(.pdfViewer)')
+    const area = viewport.locator('..')
+    const horizontal = area.locator('[data-orientation=horizontal] > div')
+    const vertical = area.locator('[data-orientation=vertical] > div')
+    const offset = () => viewport.evaluate(el => [el.scrollLeft, el.scrollTop])
+    await viewport.evaluate(el => el.scrollTo(0, 0))
+    await horizontal.waitFor()
+    await vertical.waitFor()
+    const frame = (await viewport.boundingBox())!
+    const bottom = (await horizontal.boundingBox())!
+    const right = (await vertical.boundingBox())!
+    assert.ok(Math.abs(frame.y + frame.height - bottom.y) < 15)
+    assert.ok(Math.abs(frame.x + frame.width - right.x) < 15)
+    const drag = async (thumb: typeof bottom, dx: number, dy: number) => {
+      const x = thumb.x + thumb.width / 2
+      const y = thumb.y + thumb.height / 2
+      await view.mouse.move(x, y)
+      await view.mouse.down()
+      await view.mouse.move(x + dx, y + dy, { steps: 6 })
+      await view.mouse.up()
+    }
+    await drag(bottom, 65, 0)
+    const [left, top] = await offset()
+    assert.ok(left > 0 && top === 0)
+    await drag(right, 0, 70)
+    const [nextLeft, nextTop] = await offset()
+    assert.ok(nextTop > 0 && nextLeft === left)
+    await choose('Fit page')
+    await view.getByTitle('Fit page', { exact: true }).waitFor()
+    await horizontal.waitFor({ state: 'hidden' })
+    await vertical.waitFor()
+    await choose('Fit width')
+    await view.getByTitle('Fit width', { exact: true }).waitFor()
+  }
+  await check(page)
+  const popup = await detach(page)
+  await check(popup)
+  await popup.close()
+  await page.locator('.pdfViewer .page canvas').first().waitFor()
+  await button(page, 'Zoom in').waitFor()
+})
+
 test('two-page PDF layout advances a spread, survives recompile and stays local to each viewer', async () => {
   const page = await editor()
   const mode = async (view: Page, checked: boolean) => {
@@ -473,7 +545,7 @@ test('two-page PDF layout advances a spread, survives recompile and stays local 
   assert.ok(first && second && first.y === second.y && first.x + first.width < second.x)
   assert.ok(second.x + second.width <= page.viewportSize()!.width)
   const number = page.getByRole('textbox', { name: 'Page number' })
-  const offset = () => page.locator('.pdfViewer').evaluate(el => el.parentElement!.scrollTop)
+  const offset = () => page.locator('[data-radix-scroll-area-viewport]:has(.pdfViewer)').evaluate(el => el.scrollTop)
   // First the whole document fits, then the last page needs scrolling.
   for (const height of [950, 590]) {
     await page.setViewportSize({ width: 1500, height })
@@ -503,7 +575,7 @@ test('two-page PDF layout advances a spread, survives recompile and stays local 
   await page.close()
 })
 
-test('references locate duplicates and expose only the current build’s bibliography', async t => {
+test('references locate duplicates and only Build files exposes the generated bibliography', async t => {
   const page = await context.newPage()
   const id = url.split('/').at(-1)
   const source = [
@@ -540,21 +612,29 @@ test('references locate duplicates and expose only the current build’s bibliog
   await page.getByRole('button', { name: /Duplicate keys/ }).click()
   await button(page, 'library.bib:2').click()
   await page.locator('.cm-activeLine').filter({ hasText: 'Same key' }).waitFor()
-  await button(page, 'output.bbl').click()
-  const dialog = page.getByRole('dialog', { name: 'Build files' })
-  await dialog.getByText(/copy of your manuscript/).waitFor()
+  assert.equal(await page.locator('[data-tool="references"]').getByRole('button', { name: 'output.bbl' }).count(), 0)
+  await button(page, 'Build files').click()
+  const region = page.getByRole('region', { name: 'Build files' })
+  await region.getByRole('button', { name: 'output.bbl' }).click()
+  await region.getByText(/copy of your manuscript/).waitFor()
+  const body = page.locator('body')
+  await body.evaluate(el => Object.defineProperty(el.ownerDocument.defaultView!.navigator, 'clipboard', {
+    value: { writeText: async (s: string) => { el.dataset.clip = s } },
+  }))
+  await region.getByRole('button', { name: 'Copy', exact: true }).click()
+  await region.getByRole('button', { name: 'Copied' }).waitFor()
+  assert.equal(await body.getAttribute('data-clip'), bbl)
   const download = page.waitForEvent('download')
-  await dialog.getByRole('link', { name: 'Download' }).click()
+  await region.getByRole('link', { name: 'Download', exact: true }).click()
   const file = await download
   assert.equal(file.suggestedFilename(), 'output.bbl')
   assert.equal(await fs.readFile(await file.path(), 'utf8'), bbl)
   output = '% $ biblatex auxiliary file $\n\\refsection{0}'
-  await page.keyboard.press('Escape')
+  await button(page, 'Build files').click()
   const biber = page.waitForResponse(r => r.url().endsWith('/compile'))
   await button(page, 'Recompile').click()
   await biber
   await button(page, 'Build files').click()
-  const region = page.getByRole('region', { name: 'Build files' })
   await region.getByText(/biblatex data/).waitFor()
   const first = page.waitForResponse(r => r.url().endsWith('/output.aux'))
   await region.getByRole('button', { name: 'output.aux' }).click()
@@ -815,6 +895,95 @@ test('a comment in the left panel reselects its source after switching tools', a
   await button(page, 'Review').click()
   await review.getByText('Check wording').click()
   assert.ok(await source.evaluate(el => el.ownerDocument.getSelection()?.toString().trim()))
+})
+
+test('Review keeps resolved comments at the bottom with separate scrolling and inline composers', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  const base = new URL(url).origin
+  const project = await (await page.request.post(base + '/api/projects', { data: { name: 'Review layout' } })).json()
+  const threads = base + '/api/projects/' + project.id + '/review/threads'
+  await page.goto(base + '/#/project/' + project.id)
+  const source = page.locator('.cm-content[contenteditable=true]').first()
+  await source.getByText('ColTex!', { exact: false }).first().click({ clickCount: 3 })
+  await page.keyboard.press('ControlOrMeta+Alt+m')
+  const review = page.locator('[data-tool="review"]')
+  const draft = review.getByPlaceholder('Add a comment…')
+  await draft.fill('Please check this sentence.')
+  const sent = page.waitForRequest(r => r.url() === threads && r.method() === 'POST')
+  await review.getByRole('button', { name: 'Comment', exact: true }).click()
+  const data = (await sent).postDataJSON()
+  const reply = review.getByPlaceholder('Reply…')
+  await reply.waitFor()
+  const send = review.getByRole('button', { name: 'Send reply' })
+  const initial = (await reply.boundingBox())!
+  const icon = (await send.boundingBox())!
+  assert.ok(Math.abs(initial.y + initial.height / 2 - icon.y - icon.height / 2) < 1)
+  assert.equal(await reply.evaluate(el => el.ownerDocument.defaultView!.getComputedStyle(el).resize), 'none')
+  await reply.fill('Looks good.')
+  await reply.press('Shift+Enter')
+  await reply.pressSequentially('One detail.')
+  assert.ok((await reply.boundingBox())!.height > initial.height)
+  await reply.press('Enter')
+  const posted = review.locator('p').filter({ hasText: 'One detail.' })
+  await posted.waitFor()
+  assert.equal(await posted.textContent(), 'Looks good.\nOne detail.')
+  await review.getByRole('button', { name: 'Message actions' }).nth(1).click()
+  await page.getByRole('menuitem', { name: 'Edit' }).click()
+  const editing = review.getByPlaceholder('Edit')
+  assert.equal(await editing.inputValue(), 'Looks good.\nOne detail.')
+  await editing.fill('Edited reply.')
+  await review.getByRole('button', { name: 'Save', exact: true }).click()
+  await review.getByText('Edited reply.').waitFor()
+  const remove = review.getByRole('button', { name: 'Delete thread', exact: true })
+  await remove.click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).click()
+  await review.getByRole('button', { name: 'Resolve', exact: true }).click()
+  const toggle = review.getByRole('button', { name: /Resolved comments/ })
+  const bottom = async () => {
+    await toggle.waitFor()
+    const panel = (await review.boundingBox())!
+    const item = (await toggle.boundingBox())!
+    assert.ok(Math.abs(panel.y + panel.height - item.y - item.height) <= 2)
+  }
+  await bottom()
+  await toggle.click()
+  await review.getByRole('button', { name: 'Reopen' }).click()
+  await review.getByText('Edited reply.').waitFor()
+  await toggle.waitFor({ state: 'hidden' })
+
+  for (let i = 0; i < 8; i++) {
+    const created = await page.request.post(threads, { data: { ...data, content: 'Another comment ' + i } })
+    assert.ok(created.ok())
+    if (i < 5) {
+      const { id } = await created.json()
+      assert.ok((await page.request.post(threads + '/' + id + '/resolve', { data: { resolved: true } })).ok())
+    }
+  }
+  await page.setViewportSize({ width: 1210, height: 570 })
+  await page.reload()
+  await button(page, 'Find in PDF').waitFor()
+  if (!await review.isVisible()) await button(page, 'Review').click()
+  await bottom()
+  await toggle.click()
+  const resolved = review.locator('[data-slot=collapsible-content]')
+  await resolved.getByRole('button', { name: 'Reopen' }).last().waitFor()
+  const open = review.locator('[data-review-list]')
+  assert.ok(await open.evaluate(el => el.scrollHeight > el.clientHeight))
+  assert.ok(await resolved.evaluate(el => el.scrollHeight > el.clientHeight && el.clientHeight > 60))
+  const beforeScroll = await open.evaluate(el => el.scrollTop)
+  await resolved.evaluate(el => { el.scrollTop = el.scrollHeight })
+  assert.ok(await resolved.evaluate(el => el.scrollTop > 0))
+  assert.equal(await open.evaluate(el => el.scrollTop), beforeScroll)
+  await toggle.click()
+  await review.getByRole('tab', { name: /All files/ }).click()
+  await bottom()
+  await review.getByRole('tab', { name: /This file/ }).click()
+  await remove.first().click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Delete', exact: true }).click()
+  await page.getByRole('alertdialog').waitFor({ state: 'hidden' })
+  await open.locator('[data-focused]').nth(3).waitFor({ state: 'detached' })
+  assert.equal(await open.locator('[data-focused]').count(), 3)
 })
 
 test('settings separate sync services from account and retain activity links', async t => {
@@ -1269,6 +1438,101 @@ test('Agent keeps saved permissions separate from web review and navigates long 
   assert.equal(writes, 0)
 })
 
+test('Agent tables keep two columns readable and scroll wide results locally', async t => {
+  // Isolate the resized sidebar and Agent-only layout from the other editor tests.
+  const page = await browser.newPage({
+    storageState: { cookies: await context.cookies(), origins: [] }, viewport: { width: 1500, height: 950 }, locale: 'en-US',
+  })
+  page.setDefaultTimeout(10_000)
+  page.on('pageerror', error => errors.push(error.message))
+  t.after(() => page.close())
+  const key = 'section_results_comparison_experimental_data_2026_appendix'
+  const text = [
+    '| 检查项 | 结果 |',
+    '| --- | --- |',
+    '| 编译 | 已通过，0 个错误。 |',
+    '| 图表编号与交叉引用的一致性 | 缺少引用 `' + key + '`。请检查来源。 |',
+    '| 参考文献 | 见 [参考链接](https://example.org/paper) 和 `main.tex:2`。 |',
+    '',
+    '| Check | Result |',
+    '| --- | --- |',
+    '| Bibliography and cross-reference consistency | Found two unmatched citations in the introduction. |',
+    '| Build | See chapter two for details. |',
+    '',
+    '| Section | Figures | Tables | Notes | Labels | Status |',
+    '| --- | --- | --- | --- | --- | --- |',
+    '| Methods | 2 | 3 | One change | 4 | Complete |',
+  ].join('\n')
+  const items = [
+    { kind: 'user', id: 'u', text: 'Check the paper', attachments: [] },
+    { kind: 'assistant', id: 'a', text: 'Ready.' },
+    { kind: 'user', id: 'u2', text: 'Show the results', attachments: [] },
+    { kind: 'assistant', id: 'tables', text },
+  ]
+  await page.route('**/api/ai/status', r => r.fulfill({ json: {
+    available: true, model: null, models: [], thinkingLevel: 'off', auto: { on: false }, web: false,
+  } }))
+  await page.route('**/ai/session/events', r => r.fulfill({
+    contentType: 'text/event-stream',
+    body: 'retry: 60000\ndata: ' + JSON.stringify({ type: 'snapshot', state: { id: 's', running: false, items, changes: { files: [] } } }) + '\n\n',
+  }))
+  await page.goto(url)
+  await button(page, 'Agent').click()
+  const reply = page.locator('[data-agent-reply=tables]')
+  const tables = reply.getByRole('table')
+  await tables.nth(2).waitFor()
+  const panel = page.locator('[data-tool="ai"]')
+  const fits = async () => {
+    const available = (await reply.boundingBox())!.width
+    for (const table of [tables.first(), tables.nth(1)]) {
+      const columns = await table.getByRole('columnheader').evaluateAll(cells => cells.map(cell => cell.clientWidth))
+      assert.equal(columns.length, 2)
+      assert.ok(columns[0]! >= 70 && columns[0]! < columns[1]!)
+      assert.ok((await table.boundingBox())!.width <= available + 1)
+      assert.ok(await table.getByRole('cell').evaluateAll(cells => cells.every(c => c.scrollWidth <= c.clientWidth + 1)))
+    }
+    assert.ok(await panel.evaluate(el => el.scrollWidth <= el.clientWidth))
+  }
+  await fits()
+  await reply.getByText(key, { exact: true }).waitFor()
+  await reply.getByRole('button', { name: 'main.tex:2' }).waitFor()
+  assert.equal(await reply.getByRole('link', { name: '参考链接' }).getAttribute('href'), 'https://example.org/paper')
+  const edge = (await panel.boundingBox())!
+  await page.mouse.move(edge.x + edge.width, 300)
+  await page.mouse.down()
+  await page.mouse.move(edge.x + edge.width - 120, 300, { steps: 6 })
+  await page.mouse.up()
+  assert.ok((await panel.boundingBox())!.width < edge.width)
+  await fits()
+  const wide = tables.nth(2)
+  const thumb = reply.locator('[data-orientation=horizontal] > div')
+  await thumb.waitFor()
+  await thumb.scrollIntoViewIfNeeded()
+  const rect = (await thumb.boundingBox())!
+  await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(rect.x + rect.width / 2 + 500, rect.y + rect.height / 2, { steps: 6 })
+  await page.mouse.up()
+  const last = (await wide.getByText('Complete').boundingBox())!
+  const bounds = (await reply.boundingBox())!
+  assert.ok(last.x + last.width <= bounds.x + bounds.width + 1)
+
+  const body = page.locator('body')
+  await body.evaluate(el => Object.defineProperty(el.ownerDocument.defaultView!.navigator, 'clipboard', {
+    value: { writeText: async (s: string) => { el.dataset.clip = s } },
+  }))
+  await reply.locator('..').getByRole('button', { name: 'Copy', exact: true }).click()
+  assert.equal(await body.getAttribute('data-clip'), text)
+  await button(page, 'View').click()
+  await page.getByRole('menuitemradio', { name: 'Agent only', exact: true }).click()
+  await button(page, 'Back to editor').waitFor()
+  await thumb.waitFor({ state: 'hidden' })
+  assert.ok((await wide.boundingBox())!.width <= (await reply.boundingBox())!.width + 1)
+  await page.setViewportSize({ width: 390, height: 760 })
+  await thumb.waitFor()
+  await fits()
+})
+
 test('Agent only keeps the draft, copies individual blocks and retains review and layout controls', async t => {
   const page = await browser.newPage({
     storageState: await context.storageState(), viewport: { width: 1500, height: 950 }, locale: 'en-US', hasTouch: true,
@@ -1284,7 +1548,13 @@ test('Agent only keeps the draft, copies individual blocks and retains review an
   const first = 'a < b && c\n  second line\n\n  last line\n'
   const second = '\\[ x^2 \\]\n'
   const text = 'First\n\n```latex\n' + first + '```\n\nNext\n\n~~~tex\n' + second + '~~~\n\n> Quoted text\n\n$$\ny^2\n$$'
-  const items = [{ kind: 'user', id: 'u', text: 'Show an example', attachments: [] }, { kind: 'assistant', id: 'a', text }]
+  const items = [
+    { kind: 'user', id: 'u', text: 'Show an example', attachments: [] },
+    { kind: 'assistant', id: 'progress', text: 'Checking the source.' },
+    { kind: 'tool', id: 'read1', name: 'read_file', label: 'Read main.tex', status: 'ok' },
+    { kind: 'tool', id: 'read2', name: 'read_file', label: 'Read chapter.tex', status: 'ok' },
+    { kind: 'assistant', id: 'a', text },
+  ]
   const files = [{ path: 'chapter.tex', base: 'Old', proposed: 'New', kind: 'modified' }]
   await page.route('**/ai/session/events', r => r.fulfill({
     contentType: 'text/event-stream',
@@ -1304,9 +1574,28 @@ test('Agent only keeps the draft, copies individual blocks and retains review an
     await button(page, 'View').click()
     await page.getByRole('menuitemradio', { name, exact: true }).click()
   }
+  const checkProgress = async () => {
+    const progress = panel.locator('[data-agent-reply=progress]')
+    const steps = panel.getByRole('button', { name: /2 steps/ })
+    await progress.hover()
+    assert.equal(await panel.getByRole('button', { name: 'Copy', exact: true }).count(), 1)
+    const gap = async () => {
+      const reply = (await progress.boundingBox())!
+      return (await steps.boundingBox())!.y - reply.y - reply.height
+    }
+    const hovered = await gap()
+    assert.ok(hovered >= 8 && hovered <= 14)
+    await steps.hover()
+    assert.equal(await gap(), hovered)
+    await steps.click()
+    await panel.getByRole('button', { name: 'main.tex', exact: true }).waitFor()
+    await steps.click()
+  }
+  await checkProgress()
   await choose('Agent only')
   const back = button(page, 'Back to editor')
   await back.waitFor()
+  await checkProgress()
   assert.equal(await composer.inputValue(), 'Still drafting')
   assert.ok((await panel.boundingBox())!.width > 1200)
   assert.equal(await page.locator('#editor').isVisible(), false)
@@ -1539,11 +1828,16 @@ test('Agent shows the edit hint, review actions and a single muted undone result
     { kind: 'notice', id: 'done', outcome: 'undone', level: 'info', text: "Undid the AI agent's changes." },
   ]
   let phase = 'editing'
+  const message = 'Applied changes to chapter.tex. Build: 2 → 1 errors.'
+  const applied = [...items, results[0], { kind: 'notice', id: 'ok', outcome: 'applied', level: 'success', text: message }]
   await page.route('**/ai/session/events', r => r.fulfill({
     contentType: 'text/event-stream',
-    body: 'data: ' + JSON.stringify({ type: 'snapshot', state: {
-      id: 'one', title, running: phase === 'editing', items: phase === 'undone' ? [...items, ...results] : items,
-      changes: { files: phase === 'review' ? files : [] },
+    body: 'retry: 60000\ndata: ' + JSON.stringify({ type: 'snapshot', state: {
+      id: 'one', title, running: phase === 'editing',
+      items: phase === 'undone' ? [...items, ...results] : phase === 'applied' ? applied : phase === 'editing' ? items : [...items, results[0]],
+      changes: phase === 'review' || phase === 'trial'
+        ? { files, turn: { base: { 'chapter.tex': 'Previous draft' } }, trial: phase === 'trial' ? { errors: 0 } : undefined }
+        : { files: [] },
     } }) + '\n\n',
   }))
   const panel = page.locator('[data-tool="ai"]')
@@ -1562,11 +1856,54 @@ test('Agent shows the edit hint, review actions and a single muted undone result
   phase = 'review'
   await page.goto('about:blank')
   await visit()
+  const draft = panel.getByText('1 file changed', { exact: true }).locator('..')
+  const bounds = await draft.boundingBox()
+  phase = 'trial'
+  await page.goto('about:blank')
+  await visit()
+  assert.deepEqual(await draft.boundingBox(), bounds)
+  assert.doesNotMatch(await draft.innerText(), /test build/i)
+  const summary = panel.getByText('Changed 1 file in the draft', { exact: true })
+  await summary.waitFor()
+  assert.ok(await summary.evaluate(el => el.scrollWidth <= el.clientWidth && el.ownerDocument.defaultView!.getComputedStyle(el).whiteSpace === 'nowrap'))
+  assert.equal(await panel.getByRole('button', { name: 'View diff' }).count(), 0)
   await panel.getByRole('button', { name: 'Review', exact: true }).click()
-  for (const name of ['Discard all', 'Apply selected']) {
-    const action = panel.getByRole('button', { name, exact: true })
-    assert.ok((await action.boundingBox())!.height >= 36)
+  await panel.getByText('Test build: passes').waitFor()
+  await panel.getByRole('tab', { name: 'All changes', selected: true }).waitFor()
+  await panel.getByRole('tab', { name: 'Latest changes' }).click()
+  await panel.getByText('Previous draft', { exact: true }).waitFor()
+  for (const name of ['Review changes', 'Discard all', 'Apply selected']) {
+    assert.equal(await panel.getByRole('button', { name, exact: true }).count(), 0)
   }
+  await panel.getByRole('tab', { name: 'All changes' }).click()
+  await panel.getByText('1 of 1 change selected', { exact: true }).waitFor()
+  await panel.getByText('Old', { exact: true }).waitFor()
+  assert.equal(await panel.getByText('Previous draft', { exact: true }).count(), 0)
+  const buttons = ['Discard all', 'Apply selected'].map(name => panel.getByRole('button', { name, exact: true }))
+  const actions = () => Promise.all(buttons.map(b => b.boundingBox()))
+  const oldBounds = await actions()
+  const [discard, apply] = oldBounds
+  assert.ok(discard && apply && discard.height >= 36 && apply.height >= 36)
+  assert.ok(discard.y === apply.y && discard.x + discard.width < apply.x)
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/ai/session/apply', async route => {
+    await gate
+    await route.fulfill({ json: { outcome: 'applied', message } })
+  })
+  try {
+    await buttons[1].click()
+    await panel.getByText('Applying and compiling…').waitFor()
+    assert.deepEqual(await actions(), oldBounds)
+    for (const action of buttons) assert.ok(await action.isDisabled())
+  } finally {
+    release()
+  }
+  await panel.getByText('Applying and compiling…').waitFor({ state: 'hidden' })
+  phase = 'applied'
+  await page.goto('about:blank')
+  await visit()
+  await panel.getByText(message, { exact: true }).waitFor()
   phase = 'undone'
   await page.goto('about:blank')
   await visit()
@@ -1792,6 +2129,68 @@ test('Agent picker follows the panel, keeps long names readable and reports cach
   await meter.filter({ hasText: '1.5k' }).hover()
   await tooltip.filter({ hasText: 'Last model request' }).waitFor()
   assert.equal((await tooltip.innerText()).match(/Unavailable/g)?.length, 3)
+})
+
+test('Auto labels stay on completed replies and wait for the next turn to finish', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  await page.route('**/api/ai/status', r => r.fulfill({ json: {
+    available: true, model: null, models: [], thinkingLevel: 'off', auto: { on: true }, web: false,
+  } }))
+  // Drive the production EventSource handler one update at a time without a model.
+  await page.addInitScript(() => {
+    globalThis.EventSource = class extends EventSource {
+      constructor(url: string | URL, options?: EventSourceInit) {
+        super(url, options)
+        if (this.url.endsWith('/ai/session/events')) Object.assign(globalThis, { agentStream: this })
+      }
+    }
+  })
+  const emit = (event: object) => page.evaluate(data => {
+    const { agentStream } = globalThis as typeof globalThis & { agentStream: EventSource }
+    agentStream.dispatchEvent(new MessageEvent('message', { data }))
+  }, JSON.stringify(event))
+  const items = [
+    { kind: 'user', id: 'u', text: 'First question', attachments: [] },
+    { kind: 'notice', id: 'n', level: 'info', text: 'Auto: Quick for a quick answer' },
+    { kind: 'assistant', id: 'a', text: 'First answer' },
+  ]
+  await page.route('**/ai/session/events', r => r.fulfill({
+    contentType: 'text/event-stream',
+    body: 'retry: 60000\ndata: ' + JSON.stringify({ type: 'snapshot', state: { id: 's', running: false, items, changes: { files: [] } } }) + '\n\n',
+  }))
+  await page.goto(url)
+  await button(page, 'Agent').click()
+  const panel = page.locator('[data-tool="ai"]')
+  const previous = panel.getByText('Auto · Quick', { exact: true })
+  const current = panel.getByText('Auto · Strong', { exact: true })
+  await previous.waitFor()
+  await emit({ type: 'running', running: true })
+  await panel.getByText('Working…').waitFor()
+  assert.ok(await previous.isVisible())
+  await emit({ type: 'item', item: { kind: 'user', id: 'u2', text: 'Second question', attachments: [] } })
+  await emit({ type: 'item', item: { kind: 'notice', id: 'n2', level: 'info', text: 'Auto: Strong for this task' } })
+  await emit({ type: 'phase', phase: 'replying' })
+  await emit({ type: 'item', item: { kind: 'assistant', id: 'a2', text: '' } })
+  await emit({ type: 'delta', id: 'a2', text: 'Partial' })
+  await panel.getByText('Partial', { exact: true }).waitFor()
+  const copies = panel.getByRole('button', { name: 'Copy', exact: true })
+  assert.equal(await copies.count(), 1)
+  assert.ok(await previous.isVisible())
+  assert.equal(await current.count(), 0)
+  await emit({ type: 'delta', id: 'a2', text: ' answer' })
+  await panel.getByText('Partial answer', { exact: true }).waitFor()
+  assert.equal(await current.count(), 0)
+  await emit({ type: 'item', item: { kind: 'tool', id: 'r', name: 'read_file', label: 'Read main.tex', status: 'ok' } })
+  await emit({ type: 'item', item: { kind: 'assistant', id: 'final', text: 'Final answer' } })
+  await panel.getByText('Final answer', { exact: true }).waitFor()
+  assert.equal(await copies.count(), 1)
+  await emit({ type: 'running', running: false })
+  await current.waitFor()
+  assert.equal(await copies.count(), 2)
+  assert.equal(await panel.locator('[data-agent-reply=a2]').locator('..').getByRole('button', { name: 'Copy' }).count(), 0)
+  assert.equal(await current.count(), 1)
+  assert.ok(await previous.isVisible())
 })
 
 test('Agent collects exact excerpts, removes individual quotes and follows up below the answer', async t => {

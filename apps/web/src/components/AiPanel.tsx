@@ -43,7 +43,7 @@ import { ChatsDialog, ContextMeter, ConversationStats, tokens } from './ai-chats
 import { confirmDialog } from './confirm.tsx'
 import { intlLocale, plural, t, tk, translateServerMessage } from '../lib/i18n.ts'
 import { cn } from '../lib/utils.ts'
-import { AiReview, type DraftReview, type ReviewScope } from './AiReview.tsx'
+import { AiReview, type DraftReview } from './AiReview.tsx'
 import { Markdown, type InlineReference } from './Markdown.tsx'
 import { aiReference } from '../lib/ai-reference.ts'
 import { SkillEditor } from './skills/skill-editor.tsx'
@@ -90,8 +90,8 @@ export function AiPanel(props: Props) {
     if (!target) return null
     return <button className="text-left text-primary hover:underline" onClick={() => props.onOpenFile(target.path, target.line)}>{code}</button>
   }, [props.paths, props.onOpenFile])
-  const review = (next: ReviewScope) => {
-    props.draft.setScope(next)
+  const review = () => {
+    props.draft.setScope('all')
     setReviewing(true)
   }
   const { state, error, busy } = session
@@ -119,7 +119,6 @@ export function AiPanel(props: Props) {
   const limited = !!allowance?.exceeded
   const changes = state?.changes
   const changed = changes?.files.length ?? 0
-  const latestTurnCard = state?.items.findLast(i => i.kind === 'changes')?.id
   const { focus } = props
   const [chatsOpen, setChatsOpen] = useState(false)
   /** The highlighted entry of the "/" menu. */
@@ -279,7 +278,7 @@ export function AiPanel(props: Props) {
     ) : reviewPane
   }
 
-  const entries = groupItems(state?.items ?? [])
+  const entries = groupItems(state?.items ?? [], running && !state?.pendingPrompt)
   const applied = state?.lastApplied
   const undo = applied && !changed && (
     <Button variant="ghost" size="xs" disabled={busy || running} onClick={async () => props.onUndone(await session.undo())}>
@@ -325,7 +324,7 @@ export function AiPanel(props: Props) {
                   <Item
                     key={entry.item.id}
                     item={entry.item}
-                    autoModel={entry.autoModel}
+                    footer={entry.footer}
                     muted={entry.result?.outcome === 'undone' || entry.result?.outcome === 'restored'}
                     result={entry.result && (
                       <div data-outcome={entry.result.outcome} className={cn('flex items-center gap-2 border-t px-3 py-2 text-[13px]',
@@ -340,8 +339,6 @@ export function AiPanel(props: Props) {
                     onSaveSkill={(body, replace) => session.saveSkill(entry.item.id, { ...body, replace }).then(() => undefined)}
                     onOpenFile={props.onOpenFile}
                     reference={reference}
-                    // Only the latest card can show its diff: the draft has moved on since older turns.
-                    onReviewTurn={entry.item.id === latestTurnCard && changed && state.changes.turn ? () => review('turn') : undefined}
                   />
                 ),
               )}
@@ -362,7 +359,7 @@ export function AiPanel(props: Props) {
 
         {changes && changed > 0 && (
           <div className={focus ? 'mx-auto w-[calc(100%-1.5rem)] max-w-3xl shrink-0 overflow-hidden rounded-lg' : 'contents'}>
-            <DraftCard state={state!} running={running} busy={busy} onReview={() => review('all')} onDiscard={() => void session.discard()} />
+            <DraftCard state={state!} running={running} busy={busy} onReview={review} onDiscard={() => void session.discard()} />
           </div>
         )}
 
@@ -715,33 +712,20 @@ function Chip({ active, icon: Icon, onClick, children }: { active: boolean; icon
 }
 
 function DraftCard(props: { state: AiSessionState; running: boolean; busy: boolean; onReview: () => void; onDiscard: () => void }) {
-  const { files, trial } = props.state.changes
+  const { files } = props.state.changes
   return (
-    <div className="shrink-0 border-t border-primary/30 bg-accent px-3 py-2 text-sm">
-      <div className="flex flex-wrap items-center gap-2">
-        <FileDiff className="size-4 shrink-0 text-primary" />
-        <div className="min-w-0 flex-[1_1_9rem]">
-          <div>
-            <span className="font-medium text-accent-foreground">
-              {plural(files.length, '{n} file changed', '{n} files changed')}
-            </span>
-            {trial && (
-              <span className={trial.errors ? 'text-red-700 dark:text-red-400' : 'text-emerald-700 dark:text-emerald-400'}>
-                {' · '}
-                {trial.errors ? plural(trial.errors, 'test build: {n} error', 'test build: {n} errors') : t('test build: no errors')}
-              </span>
-            )}
-          </div>
-          <div className="truncate text-[13px] text-muted-foreground" title={files.map(f => f.path).join(', ')}>{files.map(f => f.path).join(', ')}</div>
-        </div>
-        <div className="ml-auto flex shrink-0 gap-1.5">
-          <Button variant="ghost" size="sm" onClick={props.onDiscard} disabled={props.running || props.busy}>
-            {t('Discard')}
-          </Button>
-          <Button size="sm" onClick={props.onReview} disabled={props.running}>
-            {t('Review')}
-          </Button>
-        </div>
+    <div className="flex shrink-0 items-center gap-2 border-t border-primary/30 bg-accent px-3 py-2 text-sm">
+      <FileDiff className="size-4 shrink-0 text-primary" />
+      <span className="min-w-0 flex-1 truncate font-medium text-accent-foreground tabular-nums" title={files.map(f => f.path).join(', ')}>
+        {plural(files.length, '{n} file changed', '{n} files changed')}
+      </span>
+      <div className="flex shrink-0 gap-1.5">
+        <Button variant="ghost" size="sm" onClick={props.onDiscard} disabled={props.running || props.busy}>
+          {t('Discard')}
+        </Button>
+        <Button size="sm" onClick={props.onReview} disabled={props.running}>
+          {t('Review')}
+        </Button>
       </div>
     </div>
   )
@@ -751,24 +735,18 @@ function DraftCard(props: { state: AiSessionState; running: boolean; busy: boole
  * What one turn changed: files in the draft with lines added and removed,
  * and files deleted or moved in the project (full access).
  */
-function TurnCard({ item, onOpenFile, onReview, result, muted }: { muted?: boolean; result?: ReactNode; item: Extract<AiItem, { kind: 'changes' }>; onOpenFile: (path: string) => void; onReview?: () => void }) {
+function TurnCard({ item, onOpenFile, result, muted }: { muted?: boolean; result?: ReactNode; item: Extract<AiItem, { kind: 'changes' }>; onOpenFile: (path: string) => void }) {
   const label = { modified: '', created: t('new file'), reverted: t('undone'), deleted: t('deleted'), moved: t('moved') }
   const inDraft = item.files.every(f => f.kind !== 'deleted' && f.kind !== 'moved')
+  const summary = inDraft && !result
+    ? plural(item.files.length, 'Changed {n} file in the draft', 'Changed {n} files in the draft')
+    : plural(item.files.length, 'Changed {n} file', 'Changed {n} files')
   return (
     <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className={cn('overflow-hidden rounded-md border text-sm',
       muted ? 'bg-muted/50 text-muted-foreground grayscale' : 'bg-card')}>
       <div className="flex items-center gap-2 border-b px-3 py-2">
-        <FileDiff className="size-4 text-muted-foreground" />
-        <span className="flex-1 font-medium">
-          {inDraft && !result
-            ? plural(item.files.length, 'Changed {n} file in the draft', 'Changed {n} files in the draft')
-            : plural(item.files.length, 'Changed {n} file', 'Changed {n} files')}
-        </span>
-        {onReview && (
-          <Button variant="ghost" size="xs" className="text-primary" onClick={onReview}>
-            {t('View diff')}
-          </Button>
-        )}
+        <FileDiff className="size-4 shrink-0 text-muted-foreground" />
+        <span className="min-w-0 truncate font-medium" title={summary}>{summary}</span>
       </div>
       <ul className="divide-y">
         {item.files.map(f => (
@@ -877,22 +855,20 @@ function SkillCard({ item, onSave }: { item: Extract<AiItem, { kind: 'skill' }>;
 /** One entry of a conversation with the agent (also used by the skills chat). */
 export function Item({
   item,
-  autoModel,
+  footer,
   onSaveSkill,
   onOpenFile,
   reference,
-  onReviewTurn,
   result,
   muted,
 }: {
   muted?: boolean
   result?: ReactNode
   item: AiItem
-  autoModel?: string
+  footer?: ReplyFooter
   onSaveSkill: SaveDraftedSkill
   onOpenFile?: (path: string) => void
   reference?: InlineReference
-  onReviewTurn?: () => void
 }) {
   switch (item.kind) {
     case 'skill':
@@ -907,7 +883,7 @@ export function Item({
         </div>
       )
     case 'changes':
-      return <TurnCard item={item} onOpenFile={onOpenFile ?? (() => {})} onReview={onReviewTurn} result={result} muted={muted} />
+      return <TurnCard item={item} onOpenFile={onOpenFile ?? (() => {})} result={result} muted={muted} />
     case 'user':
       return (
         <motion.div
@@ -936,7 +912,7 @@ export function Item({
         </motion.div>
       )
     case 'assistant':
-      return <AssistantReply id={item.id} text={item.text} reference={reference} autoModel={autoModel} />
+      return <AssistantReply id={item.id} text={item.text} reference={reference} footer={footer} />
     case 'tool':
       return <ToolStep item={item} onOpenFile={onOpenFile} />
     case 'notice': {
@@ -963,16 +939,18 @@ function resultText(item: Notice) {
   return item.level === 'error' ? item.text : translateServerMessage(item.text)
 }
 
-type Entry = { kind: 'item'; item: AiItem; autoModel?: string; result?: Notice } | { kind: 'tools'; id: string; items: ToolItem[] }
+type ReplyFooter = { autoModel?: string }
+type Entry = { kind: 'item'; item: AiItem; footer?: ReplyFooter; result?: Notice } | { kind: 'tools'; id: string; items: ToolItem[] }
 
-/** Group successive tools and put the Auto choice on the last reply of its turn.
+/** Group successive tools. Only the final answer in a completed turn gets copy actions and a model label.
  * Existing conversations store this as a notice just after the user message. */
-export function groupItems(items: AiItem[]): Entry[] {
+export function groupItems(items: AiItem[], activeTurn: boolean): Entry[] {
   const out: Entry[] = []
   let model: string | undefined
   let reply: Extract<Entry, { kind: 'item' }> | undefined
   for (const item of items) {
     if (item.kind === 'user') {
+      if (reply) reply.footer = { autoModel: model }
       model = undefined
       reply = undefined
     }
@@ -983,12 +961,13 @@ export function groupItems(items: AiItem[]): Entry[] {
         continue
       }
     }
-    if (item.kind === 'assistant' && model) {
-      if (reply) delete reply.autoModel
-      reply = { kind: 'item', item, autoModel: model }
+    if (item.kind === 'assistant') {
+      reply = { kind: 'item', item }
       out.push(reply)
       continue
     }
+    // A turn may stop after a tool without ever producing a final answer.
+    if (item.kind === 'tool') reply = undefined
     const last = out.at(-1)
     if (last?.kind === 'item' && last.item.kind === 'changes' && !last.result &&
         item.kind === 'notice' && (item.outcome || (item.level === 'success' && item.text.startsWith('Applied changes to ')))) {
@@ -1005,6 +984,7 @@ export function groupItems(items: AiItem[]): Entry[] {
     else if (item.kind === 'tool' && last?.kind === 'item' && last.item.kind === 'tool') out[out.length - 1] = { kind: 'tools', id: last.item.id, items: [last.item, item] }
     else out.push({ kind: 'item', item })
   }
+  if (reply && !activeTurn) reply.footer = { autoModel: model }
   return out
 }
 
@@ -1100,30 +1080,31 @@ export function ToolGroup({ items, onOpenFile }: { items: ToolItem[]; onOpenFile
 const pickerButton =
   'flex h-8 min-w-0 max-w-full items-center gap-1.5 rounded-md px-2 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none data-[state=open]:bg-muted'
 
-/** A reply, with a button to copy its Markdown. */
-function AssistantReply({ id, text, reference, autoModel }: { id: string; text: string; reference?: InlineReference; autoModel?: string }) {
+function AssistantReply({ id, text, reference, footer }: { id: string; text: string; reference?: InlineReference; footer?: ReplyFooter }) {
   return (
-    <div className="group relative">
-      <div data-agent-reply={id}><Markdown copyBlocks className="min-w-0 text-[15px] [&_pre]:whitespace-pre-wrap [&_pre]:wrap-anywhere [&_pre]:text-[13px]" text={text} reference={reference} /></div>
-      <div className="mt-1 flex items-center gap-1.5">
-        {autoModel && <span className="min-w-0 truncate text-[13px] text-muted-foreground" title={autoModel}>{t('Auto')} · {autoModel}</span>}
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              className="opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
-              aria-label={t('Copy')}
-              onClick={async () => {
-                if (await copyText(text)) toast.success(t('Copied'))
-              }}
-            >
-              <Copy />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>{t('Copy')}</TooltipContent>
-        </Tooltip>
-      </div>
+    <div className={footer ? 'group relative' : 'mb-3'}>
+      <div data-agent-reply={id}><Markdown copyBlocks={!!footer} className="min-w-0 text-[15px] [&_pre]:whitespace-pre-wrap [&_pre]:wrap-anywhere [&_pre]:text-[13px]" text={text} reference={reference} /></div>
+      {footer && (
+        <div className="mt-1 flex items-center gap-1.5">
+          {footer.autoModel && <span className="min-w-0 truncate text-[13px] text-muted-foreground" title={footer.autoModel}>{t('Auto')} · {footer.autoModel}</span>}
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                className="opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+                aria-label={t('Copy')}
+                onClick={async () => {
+                  if (await copyText(text)) toast.success(t('Copied'))
+                }}
+              >
+                <Copy />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>{t('Copy')}</TooltipContent>
+          </Tooltip>
+        </div>
+      )}
     </div>
   )
 }

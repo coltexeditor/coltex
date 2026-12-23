@@ -1,4 +1,5 @@
 import { memo, useMemo, useRef, type ComponentProps, type ReactNode } from 'react'
+import { ScrollArea } from 'radix-ui'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
@@ -120,9 +121,14 @@ function components(katex: KatexModule | undefined, reference?: InlineReference,
         ? <CopyBlock>{quote}</CopyBlock> : quote
     },
     table: ({ node: _node, ...props }) => (
-      <div className="overflow-x-auto">
-        <table className="w-full border-collapse text-xs" {...props} />
-      </div>
+      <ScrollArea.Root type="auto" className="@container min-w-0 has-[[data-orientation=horizontal]]:pb-3">
+        <ScrollArea.Viewport className="w-full">
+          <table className="w-full border-collapse text-xs wrap-anywhere" {...props} />
+        </ScrollArea.Viewport>
+        <ScrollArea.Scrollbar orientation="horizontal" className="group/table flex h-3 touch-none flex-col py-0.5 select-none">
+          <ScrollArea.Thumb className="flex-1 cursor-grab rounded-full bg-muted-foreground/40 group-hover/table:bg-muted-foreground/65 active:cursor-grabbing" />
+        </ScrollArea.Scrollbar>
+      </ScrollArea.Root>
     ),
     th: ({ node: _node, ...props }) => <th className="border px-2 py-1 text-left font-semibold" {...props} />,
     td: ({ node: _node, ...props }) => <td className="border px-2 py-1 align-top" {...props} />,

@@ -15,7 +15,6 @@ import { Spinner } from '@/components/ui/spinner'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { api } from '@/lib/api'
 import { intlLocale, plural, t, tr } from '@/lib/i18n'
-import { BibliographyOutput } from '@/components/build-files'
 import { duplicateEntries, filterEntries, missingJournal, parseBib, type BibEntry } from './bib'
 
 const NEW_FILE = 'references.bib'
@@ -64,7 +63,6 @@ export function ReferencesPanel({
   bibPaths,
   bibSources,
   getView,
-  bblBuild,
   onJump,
 }: {
   projectId: string
@@ -75,7 +73,6 @@ export function ReferencesPanel({
   bibPaths: string[]
   bibSources: BibSources
   getView: () => EditorView | null | undefined
-  bblBuild?: string
   onJump: (file: string, line: number) => void
 }) {
   const [selected, setTab] = useState<Tab>('cite')
@@ -105,7 +102,7 @@ export function ReferencesPanel({
         </Tabs>
       </div>
       {tab === 'cite' && <CiteTab bibSources={bibSources} canType={canType} getView={getView}
-        onJump={onJump} projectId={projectId} bblBuild={bblBuild} />}
+        onJump={onJump} />}
       {tab === 'add' && (links ? <AddTab projectId={projectId} bibPaths={writable} newPath={newPath} /> : <Spinner className="m-3" />)}
       {tab === 'zotero' && canEdit && <ZoteroTab projectId={projectId} links={links} onChanged={loadLinks} />}
     </div>
@@ -113,15 +110,11 @@ export function ReferencesPanel({
 }
 
 function CiteTab({
-  projectId,
-  bblBuild,
   onJump,
   bibSources,
   canType,
   getView,
 }: {
-  projectId: string
-  bblBuild?: string
   onJump: (file: string, line: number) => void
   bibSources: BibSources
   canType: boolean
@@ -146,11 +139,10 @@ function CiteTab({
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="grid shrink-0 gap-1.5 p-3 pb-2">
         <Input value={query} onChange={e => setQuery(e.target.value)} placeholder={t('Search by author, title, year or key')} className="h-8" autoFocus />
-        <div className="flex flex-wrap items-center justify-between gap-1 text-xs text-muted-foreground">
+        <div className="text-xs text-muted-foreground">
           {entries.length
             ? t('{n} of {total} entries.', { n: Math.min(shown.length, limit), total: entries.length })
             : t('No .bib entries in this project yet.')}
-          {bblBuild && <BibliographyOutput projectId={projectId} buildId={bblBuild} />}
         </div>
         {(duplicates.key.size > 0 || duplicates.doi.size > 0) && (
           <div className="flex flex-wrap gap-1">

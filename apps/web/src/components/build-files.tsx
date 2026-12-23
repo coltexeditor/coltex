@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Check, ChevronDown, ChevronUp, Copy, Download, FileArchive, FileOutput, Search, X } from 'lucide-react'
+import { Check, ChevronDown, ChevronUp, Copy, Download, FileArchive, Search, X } from 'lucide-react'
 import { EditorState } from '@codemirror/state'
 import { drawSelection, EditorView, lineNumbers } from '@codemirror/view'
 import { toast } from 'sonner'
@@ -10,27 +10,7 @@ import { copyText } from '../lib/clipboard.ts'
 import { formatBytes } from '../lib/format.ts'
 import { t } from '../lib/i18n.ts'
 import { Button } from './ui/button.tsx'
-import { Dialog, DialogContent, DialogTitle, DialogTrigger } from './ui/dialog.tsx'
 import { Input } from './ui/input.tsx'
-
-/** Open the current build's bibliography without leaving the citation picker. */
-export function BibliographyOutput({ projectId, buildId }: { projectId: string; buildId: string }) {
-  const url = api.buildUrl(projectId, buildId, TEXT_OUTPUT.bbl)
-  return (
-    <Dialog>
-      <DialogTrigger asChild>
-        <Button variant="outline" size="sm" className="h-7 font-mono text-xs"><FileOutput />{TEXT_OUTPUT.bbl}</Button>
-      </DialogTrigger>
-      <DialogContent className="flex h-[min(75dvh,40rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl" aria-describedby={undefined}
-        onEscapeKeyDown={event => {
-          if (event.target instanceof HTMLInputElement && event.target.type === 'search') event.preventDefault()
-        }}>
-        <DialogTitle className="border-b p-4 text-sm">{t('Build files')}</DialogTitle>
-        <Preview key={url} name={TEXT_OUTPUT.bbl} url={url} />
-      </DialogContent>
-    </Dialog>
-  )
-}
 
 function bibliographyHint(text: string) {
   const command = '\\bibliography{…}'

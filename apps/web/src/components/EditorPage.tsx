@@ -1217,7 +1217,6 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
       bibPaths={files.filter(f => /\.bib$/i.test(f.path)).map(f => f.path)}
       bibSources={bibSources}
       getView={() => editor.current?.getView()}
-      bblBuild={result?.status === 'success' && result.outputFiles.includes(OUTPUT.bbl) ? result.buildId : undefined}
       onJump={(file, line) => {
         if (compact) openPanel(null)
         if (layout === 'pdf') changeLayout(narrow ? 'editor' : 'split')
