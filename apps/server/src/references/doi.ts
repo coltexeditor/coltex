@@ -21,7 +21,11 @@ export function normalizeDoi(input: string): string {
   if (arxiv) return `10.48550/arXiv.${arxiv[1]}`
   const doi = /^(?:doi:\s*|https?:\/\/(?:dx\.)?doi\.org\/)?(10\.\d{4,9}\/\S+)$/i.exec(s)
   if (!doi) throw new BadRequestError('Not a DOI or an arXiv id')
-  return decodeURIComponent(doi[1]!)
+  try {
+    return decodeURIComponent(doi[1]!)
+  } catch {
+    throw new BadRequestError('Invalid DOI encoding')
+  }
 }
 
 const allowed = (url: URL, base: URL) =>
@@ -102,7 +106,7 @@ export function keyWithDoi(text: string, doi: string): string | undefined {
  * One field per line (doi.org's BibTeX comes on a single line), with the key
  * changed to `key`.
  */
-export function formatEntry(entry: string, key: string): string {
+export function formatEntry(entry: string, key: string, journal?: string): string {
   const open = entry.indexOf('{')
   const type = entry.slice(0, open).trim()
   const body = entry.slice(open + 1, entry.lastIndexOf('}'))
@@ -133,5 +137,10 @@ export function formatEntry(entry: string, key: string): string {
     .map(f => f.replace(/^(\w[\w-]*)\s*=\s*/, (_, name: string) => `${name.toLowerCase()} = `))
     // BibTeX knows months as jan…dec; Crossref writes e.g. "month = Sept".
     .map(f => f.replace(/^month = ([A-Za-z]+)$/, (all, m: string) => (MONTHS.includes(m.slice(0, 3).toLowerCase()) ? `month = ${m.slice(0, 3).toLowerCase()}` : all)))
+  // Never overwrite supplied metadata or treat a proceedings title as a journal.
+  if (journal && /^@article$/i.test(type) && !rest.some(f => /^(journal|journaltitle) = /.test(f))) {
+    const safe = journal.replace(/[\\{}~^]/g, ' ').replace(/[&%$#_]/g, '\\$&').trim()
+    if (safe) rest.push('journal = {' + safe + '}')
+  }
   return `${type}{${key},\n${rest.map(f => `  ${f}`).join(',\n')}\n}\n`
 }

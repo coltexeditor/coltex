@@ -1,7 +1,8 @@
-import { useEffect, useSyncExternalStore } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { toast } from 'sonner'
 import type { ThemeChoice } from '@coltex/shared'
 import { api } from './api.ts'
+import { browserLocale, setLocale, type Locale } from './i18n.ts'
 
 export type { ThemeChoice }
 
@@ -95,21 +96,40 @@ export function forgetTheme(): void {
   remember(null, null)
 }
 
-/**
- * Follow who is signed in (`undefined` while that isn't known yet): their
- * account's theme, or the default when nobody is.
- */
-export function useAccountTheme(userId: string | null | undefined): void {
+// Save even if this is already the browser's language. Another device may use a different one.
+export async function setAccountLocale(locale: Locale) {
+  const user = owner
+  if (!user) return
+  await api.setPreferences({ locale })
+  if (owner === user) await setLocale(locale)
+}
+
+/** Resolve both preferences together before mounting a signed-in page.
+ * A late language change would otherwise remount an already active editor. */
+export function useAccountAppearance(userId: string | null | undefined): boolean {
+  const [readyFor, setReadyFor] = useState<string | null>(null)
   useEffect(() => {
     if (userId === undefined) return
-    owner = userId
-    if (!userId) {
-      show(DEFAULT_THEME)
-      return
+    const controller = new AbortController()
+    const { signal } = controller
+    const finish = async (locale: Locale) => {
+      try {
+        await setLocale(locale, signal)
+      } catch {
+        if (!signal.aborted) await setLocale(browserLocale, signal).catch(() => {})
+      }
+      if (!signal.aborted) setReadyFor(userId)
     }
+    const previous = owner
+    owner = userId
+    if (userId === null) {
+      show(DEFAULT_THEME)
+      if (previous) void finish(browserLocale)
+      return () => controller.abort()
+    }
+
     const local = cached()
-    if (local?.user === userId) show(local.theme)
-    let gone = false
+    show(local?.user === userId ? local.theme : DEFAULT_THEME)
     const sync = (event: StorageEvent) => {
       if (event.key !== STORAGE_KEY || event.storageArea !== localStorage) return
       const latest = cached()
@@ -117,12 +137,16 @@ export function useAccountTheme(userId: string | null | undefined): void {
     }
     window.addEventListener('storage', sync)
     const initial = state
-    api.preferences().then(
-      ({ theme }) => {
-        if (gone || initial !== state) return
-        if (theme) {
-          remember(userId, theme)
-          show(theme)
+    // A stalled preferences request must not prevent access to the workspace.
+    const request = new AbortController()
+    const timeout = window.setTimeout(() => request.abort(), 10_000)
+    void api.preferences(request.signal).catch(() => null).then(prefs => {
+      clearTimeout(timeout)
+      if (signal.aborted) return
+      if (prefs && initial === state) {
+        if (prefs.theme) {
+          remember(userId, prefs.theme)
+          show(prefs.theme)
         } else if (local && local.user === null) {
           // Never chosen with the account: keep what this browser had chosen before.
           setTheme(local.theme)
@@ -130,14 +154,17 @@ export function useAccountTheme(userId: string | null | undefined): void {
           remember(userId, null)
           show(DEFAULT_THEME)
         }
-      },
-      () => {},
-    )
+      }
+      return finish(prefs?.locale ?? browserLocale)
+    })
     return () => {
-      gone = true
+      request.abort()
+      controller.abort()
+      clearTimeout(timeout)
       window.removeEventListener('storage', sync)
     }
   }, [userId])
+  return userId === readyFor
 }
 
 export function useTheme() {

@@ -875,14 +875,17 @@ export type LearnedWordsImported = z.infer<typeof LearnedWordsImported>
 /** The interface's colour themes (the web app's lib/theme.ts): blue, green and violet, each light and dark. */
 export const ThemeChoice = z.enum(['light', 'dark', 'forest', 'moss', 'lavender', 'plum'])
 export type ThemeChoice = z.infer<typeof ThemeChoice>
+/** An explicit interface language. With no selection, use the browser's language. */
+export const InterfaceLocale = z.enum(['zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de', 'pt-BR', 'it', 'ru', 'tr', 'vi', 'id'])
+export type InterfaceLocale = z.infer<typeof InterfaceLocale>
 /** The hue of a person's avatar and cursor colour (hsl(hue 70% 42%)), chosen in their profile. */
 export const AvatarHue = z.number().int().min(0).max(359)
-/** A person's settings kept with their account; null: never chosen (the default: Light, a hue made from their id). */
 export const AVATAR_SIZE = 128
-export const UserPreferences = z.object({ theme: ThemeChoice.nullable(), avatarHue: AvatarHue.nullable() })
+/** Unset preferences use Light, the browser language and an avatar hue derived from the user id. */
+export const UserPreferences = z.object({ theme: ThemeChoice.nullable(), locale: InterfaceLocale.nullable(), avatarHue: AvatarHue.nullable() })
 export type UserPreferences = z.infer<typeof UserPreferences>
 /** Change some of them; what is left out stays. */
-export const UserPreferencesPatch = z.object({ theme: ThemeChoice.nullable().optional(), avatarHue: AvatarHue.nullable().optional() })
+export const UserPreferencesPatch = UserPreferences.partial()
 export type UserPreferencesPatch = z.infer<typeof UserPreferencesPatch>
 /** The avatar hues people chose, by user id (everyone else has the one made from their id). */
 export const AvatarHues = z.record(z.string(), AvatarHue)

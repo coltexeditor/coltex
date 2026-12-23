@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { brotliCompressSync, constants, gzipSync } from 'node:zlib'
 import { createRequire } from 'node:module'
 import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
@@ -70,8 +71,28 @@ function dictionaries(): Plugin {
   }
 }
 
+// On a relayed tailnet connection the first visit can be bandwidth-bound.
+// Prepare both encodings once, without spending CPU on each request.
+function compressedAssets(): Plugin {
+  return {
+    name: 'coltex-compressed-assets',
+    apply: 'build',
+    writeBundle({ dir }, bundle) {
+      if (!dir) return
+      for (const name of Object.keys(bundle)) {
+        if (!/^assets\/.*\.(js|css)$/.test(name)) continue
+        const file = path.join(dir, name)
+        const data = fs.readFileSync(file)
+        if (data.length < 1024) continue
+        fs.writeFileSync(file + '.br', brotliCompressSync(data, { params: { [constants.BROTLI_PARAM_QUALITY]: 5 } }))
+        fs.writeFileSync(file + '.gz', gzipSync(data))
+      }
+    },
+  }
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss(), pdfjsAssets(), dictionaries()],
+  plugins: [react(), tailwindcss(), pdfjsAssets(), dictionaries(), compressedAssets()],
   resolve: { alias: { '@': path.resolve(import.meta.dirname, 'src') } },
   server: {
     port: 5173,

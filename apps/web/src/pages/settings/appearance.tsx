@@ -1,7 +1,9 @@
+import { useState } from 'react'
+import { toast } from 'sonner'
 import { Check } from 'lucide-react'
-import { useTheme, type ThemeChoice } from '@/lib/theme'
+import { setAccountLocale, useTheme, type ThemeChoice } from '@/lib/theme'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { LOCALES, setLocale, t, tk, useLocale } from '@/lib/i18n'
+import { LOCALES, t, tk, useLocale, type Locale } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 
 /** The colours of each theme's miniature: page, panels, text lines and accent (its tokens in index.css). */
@@ -49,6 +51,17 @@ function Preview({ palette }: { palette: Palette }) {
 export function AppearanceSettingsPage() {
   const { theme, setTheme } = useTheme()
   const locale = useLocale()
+  const [saving, setSaving] = useState(false)
+  async function chooseLanguage(next: Locale) {
+    setSaving(true)
+    try {
+      await setAccountLocale(next)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err))
+    } finally {
+      setSaving(false)
+    }
+  }
 
   return (
     <>
@@ -90,7 +103,8 @@ export function AppearanceSettingsPage() {
                 key={x.id}
                 type="button"
                 lang={x.id}
-                onClick={() => void setLocale(x.id)}
+                disabled={saving}
+                onClick={() => void chooseLanguage(x.id)}
                 aria-pressed={locale === x.id}
                 className={cn(
                   'flex min-h-11 items-center gap-2 rounded-lg border px-4 py-2.5 text-left text-sm transition-colors hover:border-primary/50 focus-visible:ring-2 focus-visible:ring-ring',

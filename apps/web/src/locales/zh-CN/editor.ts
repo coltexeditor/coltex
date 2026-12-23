@@ -1,5 +1,9 @@
 // Chinese (Simplified) messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'Unconfirmed edits in {path}. Download a copy before leaving.': '{path} 中的修改尚未确认保存。离开前请下载副本。',
+  'Download copy': '下载副本',
+  'In normal text, press Enter twice to start a new paragraph in the PDF.': '在普通正文中连按两次 Enter，即可在 PDF 中另起一段。',
+  'Journal missing. Check the entry before citing.': '缺少期刊名称，请在引用前核对条目。',
   'From previous': '与上一版比较',
   'To current': '与当前版比较',
   'Empty project': '空项目',

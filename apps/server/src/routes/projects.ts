@@ -110,6 +110,7 @@ export const projectRoutes: FastifyPluginAsyncZod<Deps> = async (app, { projects
       const me = requireUser(req)
       await projects.requireAccess(req.params.id, me.id, 'owner')
       const member = await projects.addMember(req.params.id, req.body.email, req.body.role)
+      collab.closeUser(req.params.id, member.userId)
       await notifications.membership(req.params.id, me.id, member.userId, { kind: 'added', role: member.role })
       return reply.code(201).send(member)
     },
@@ -148,6 +149,7 @@ export const projectRoutes: FastifyPluginAsyncZod<Deps> = async (app, { projects
       const me = requireUser(req)
       await projects.requireAccess(req.params.id, me.id, 'owner')
       await projects.transferOwnership(req.params.id, me.id, req.body.userId)
+      collab.closeUser(req.params.id, me.id)
       collab.closeUser(req.params.id, req.body.userId)
       await notifications.membership(req.params.id, me.id, req.body.userId, { kind: 'owner' })
       return reply.code(204).send()

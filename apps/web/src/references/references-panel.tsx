@@ -16,7 +16,7 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { api } from '@/lib/api'
 import { intlLocale, plural, t, tr } from '@/lib/i18n'
 import { BibliographyOutput } from '@/components/build-files'
-import { duplicateEntries, filterEntries, parseBib, type BibEntry } from './bib'
+import { duplicateEntries, filterEntries, missingJournal, parseBib, type BibEntry } from './bib'
 
 const NEW_FILE = 'references.bib'
 const WHOLE_LIBRARY = '__all__'
@@ -78,15 +78,21 @@ export function ReferencesPanel({
   bblBuild?: string
   onJump: (file: string, line: number) => void
 }) {
-  const [tab, setTab] = useState<Tab>('cite')
+  const [selected, setTab] = useState<Tab>('cite')
+  const tab = canEdit ? selected : 'cite'
   const [links, setLinks] = useState<ReferenceLink[]>()
 
   const loadLinks = useCallback(() => {
     api.referenceLinks(projectId).then(setLinks, () => setLinks([]))
   }, [projectId])
-  useEffect(loadLinks, [loadLinks])
+  useEffect(() => {
+    if (tab !== 'cite' && !links) loadLinks()
+  }, [tab, links, loadLinks])
   const linked = useMemo(() => new Set(links?.map(l => l.path)), [links])
 
+  const writable = bibPaths.filter(p => !linked.has(p))
+  let newPath = NEW_FILE
+  for (let n = 2; linked.has(newPath); n++) newPath = 'references-' + n + '.bib'
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="grid h-panel-bar shrink-0 items-center border-b px-2">
@@ -100,7 +106,7 @@ export function ReferencesPanel({
       </div>
       {tab === 'cite' && <CiteTab bibSources={bibSources} canType={canType} getView={getView}
         onJump={onJump} projectId={projectId} bblBuild={bblBuild} />}
-      {tab === 'add' && canEdit && <AddTab projectId={projectId} bibPaths={bibPaths.filter(p => !linked.has(p))} />}
+      {tab === 'add' && (links ? <AddTab projectId={projectId} bibPaths={writable} newPath={newPath} /> : <Spinner className="m-3" />)}
       {tab === 'zotero' && canEdit && <ZoteroTab projectId={projectId} links={links} onChanged={loadLinks} />}
     </div>
   )
@@ -218,24 +224,33 @@ function authorList(authors: string[]): string {
  * Add references to a .bib file: search Crossref and arXiv by title, authors
  * or keywords and add a hit, or paste a DOI or an arXiv id to add it directly.
  */
-function AddTab({ projectId, bibPaths }: { projectId: string; bibPaths: string[] }) {
+function AddTab({ projectId, bibPaths, newPath }: { projectId: string; bibPaths: string[]; newPath: string }) {
   const [text, setText] = useState('')
-  const [path, setPath] = useState(bibPaths[0] ?? NEW_FILE)
+  const [target, setPath] = useState<string>()
+  const path = target && bibPaths.includes(target) ? target : (bibPaths[0] ?? newPath)
   const [searching, setSearching] = useState(false)
   const [result, setResult] = useState<LiteratureSearchResult & { query: string }>()
   const [adding, setAdding] = useState<string>()
   const [added, setAdded] = useState<Record<string, string>>({})
   const [entry, setEntry] = useState<string>()
 
+  const importId = (id: string) => JSON.stringify([projectId, path, id.toLowerCase()])
   const add = async (id: string) => {
+    if (adding) return
+    const notice = { id: importId(id) }
     setAdding(id)
     try {
       const res = await api.addDoi(projectId, id, path)
-      setAdded(a => ({ ...a, [id]: res.key }))
-      toast.success(t('Added {key} to {path}', { key: res.key, path: res.path }))
+      setAdded(a => ({ ...a, [notice.id]: res.key }))
+      const message = t('Added {key} to {path}', { key: res.key, path: res.path })
+      if (missingJournal(res.entry)) {
+        toast.warning(message + '. ' + t('Journal missing. Check the entry before citing.'), notice)
+      } else {
+        toast.success(message, notice)
+      }
       return res
     } catch (e) {
-      toast.error((e as Error).message)
+      toast.error((e as Error).message, notice)
     } finally {
       setAdding(undefined)
     }
@@ -247,7 +262,7 @@ function AddTab({ projectId, bibPaths }: { projectId: string; bibPaths: string[]
   // Both a search and adding a DOI or arXiv id directly take a few seconds (the sources are asked
   // over the internet): the field's button shows it is working.
   const submit = async () => {
-    if (query.length < 2 || searching) return
+    if (query.length < 2 || searching || adding) return
     setSearching(true)
     try {
       if (direct) {
@@ -289,14 +304,14 @@ function AddTab({ projectId, bibPaths }: { projectId: string; bibPaths: string[]
               autoFocus
             />
           </InputGroup>
-          <Button type="submit" size="sm" className="h-8 shrink-0" disabled={searching || query.length < 2}>
+          <Button type="submit" size="sm" className="h-8 shrink-0" disabled={searching || !!adding || query.length < 2}>
             {searching ? <Spinner /> : direct ? <Plus /> : <Search />}
             {direct ? t('Add') : t('Search')}
           </Button>
         </div>
         <div className="flex items-center gap-2">
           <Label className="shrink-0 text-xs text-muted-foreground">{t('Add to')}</Label>
-          <BibSelect value={path} onChange={setPath} paths={bibPaths.length ? bibPaths : [NEW_FILE]} />
+          <BibSelect value={path} onChange={setPath} paths={bibPaths.length ? bibPaths : [newPath]} />
         </div>
         {!bibPaths.includes(path) && <p className="text-xs text-muted-foreground">{t('The file is created.')}</p>}
       </form>
@@ -324,9 +339,9 @@ function AddTab({ projectId, bibPaths }: { projectId: string; bibPaths: string[]
                         {SOURCE_NAME[hit.source]} · {hit.id}
                       </span>
                     </div>
-                    {added[hit.id] ? (
+                    {added[importId(hit.id)] ? (
                       <span className="flex shrink-0 items-center gap-1 pt-0.5 font-mono text-[11px] text-emerald-700 dark:text-emerald-400" title={t('Added')}>
-                        <Check className="size-3.5" /> {added[hit.id]}
+                        <Check className="size-3.5" /> {added[importId(hit.id)]}
                       </span>
                     ) : (
                       <Button
@@ -334,7 +349,7 @@ function AddTab({ projectId, bibPaths }: { projectId: string; bibPaths: string[]
                         variant="ghost"
                         size="icon-sm"
                         className="shrink-0"
-                        disabled={adding !== undefined}
+                        disabled={searching || adding !== undefined}
                         onClick={() => void add(hit.id)}
                         aria-label={t('Add “{title}”', { title: hit.title })}
                         title={t('Add to {path}', { path })}

@@ -21,6 +21,7 @@ describe('DOI helpers', () => {
     assert.equal(normalizeDoi('arXiv:hep-th/9901001v1'), '10.48550/arXiv.hep-th/9901001')
     assert.equal(normalizeDoi('math.AG/0101001'), '10.48550/arXiv.math.AG/0101001')
     assert.throws(() => normalizeDoi('hello'))
+    assert.throws(() => normalizeDoi('10.1000/bad%xx'), /Invalid DOI encoding/)
   })
 
   test('entries are laid out one field per line, under a new key', () => {
@@ -219,6 +220,35 @@ describe('references: Zotero and DOI', () => {
     const again = await api('POST', `/projects/${id}/references/doi`, { id: 'doi:10.1000/A', path: 'new.bib' })
     assert.equal(again.statusCode, 400)
     assert.match(again.json().error, /already in new.bib as Smith_2020/)
+  })
+
+  test('concurrent DOI imports keep both papers and reuse only journal metadata from Crossref', async () => {
+    const items = ['journal-article', 'proceedings-article'].map((type, i) => ({
+      DOI: '10.1000/Paper' + i, type, title: ['Paper ' + i], 'container-title': ['Science &amp; Art'],
+    }))
+    t.referenceFakes.search = async url => url.includes('arxiv')
+      ? new Response('<feed/>') : Response.json({ message: { items } })
+    await api('GET', '/projects/' + id + '/references/search?q=sample+articles')
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    let calls = 0
+    t.referenceFakes.doi = async doi => {
+      if (++calls === 3) release()
+      await gate
+      return '@article{Same, title={Title}, DOI={' + doi + '}}'
+    }
+    const add = (i: number) => api('POST', '/projects/' + id + '/references/doi', { id: '10.1000/paper' + i, path: 'papers.bib' })
+    const responses = await Promise.all([add(0), add(1), add(0)])
+    assert.deepEqual(responses.map(r => r.statusCode).sort(), [200, 200, 400])
+    const text = await read('papers.bib')
+    assert.deepEqual(bibKeys(text), new Set(['Same', 'Samea']))
+    assert.equal(text.match(/@article/g)?.length, 2)
+    for (const r of responses.filter(r => r.statusCode === 200)) {
+      const { entry } = r.json()
+      assert.equal(entry.includes('journal = {Science \\& Art}'), entry.includes('paper0'))
+      assert.ok(text.includes(entry))
+    }
+    assert.doesNotMatch(formatEntry('@article{k, journal={Original}}', 'k', 'Different'), /Different/)
   })
 
   test('searching asks Crossref and arXiv, and says which didn’t answer', async () => {

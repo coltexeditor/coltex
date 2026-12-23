@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { MAX_AI_QUOTES, MAX_AI_QUOTE_CHARS, type AiQuote } from '@coltex/shared'
 import type { AiApplyBody, AiItem, AiMessageBody, AiPreference, AiSaveProposedSkill, AiSessionState, AiStatus, AiStreamEvent, CompileResult, ThinkingLevel } from '@coltex/shared'
 import { toast } from 'sonner'
 import { api } from './api.ts'
@@ -94,6 +95,12 @@ export function aiPick(status: AiStatus | undefined): AiPreference | undefined {
   return status?.model
     ? { model: { provider: status.model.provider, id: status.model.id }, thinkingLevel: status.thinkingLevel, auto: status.auto.on }
     : undefined
+}
+
+export function quotesFit(items: AiQuote[]) {
+  if (items.length <= MAX_AI_QUOTES && items.reduce((n, q) => n + q.text.length, 0) <= MAX_AI_QUOTE_CHARS) return true
+  toast.error(`Use up to ${MAX_AI_QUOTES} quotes and ${MAX_AI_QUOTE_CHARS} characters in total.`)
+  return false
 }
 
 function upsert(items: AiItem[], item: AiItem): AiItem[] {
@@ -245,8 +252,10 @@ export function useSkillChat() {
   const reset = useCallback(
     () =>
       guard(async () => {
-        setState(await api.skillChatReset())
+        const next = await api.skillChatReset()
+        setState(next)
         setEpoch(n => n + 1)
+        return next
       }),
     [guard],
   )

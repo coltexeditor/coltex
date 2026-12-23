@@ -1,6 +1,6 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { duplicateEntries, filterEntries, parseBib } from '../src/references/bib.ts'
+import { duplicateEntries, filterEntries, missingJournal, parseBib } from '../src/references/bib.ts'
 
 const BIB = String.raw`% A comment
 @string{nat = "Nature"}
@@ -57,4 +57,12 @@ describe('bibliography parsing for the citation picker', () => {
     assert.deepEqual(filterEntries(entries, '深度').map(e => e.key), ['张三2021'])
     assert.equal(filterEntries(entries, '').length, 3)
   })
+})
+
+test('only article entries without journal metadata prompt for a check', () => {
+  assert.ok(missingJournal('@article{k, title={Work}, publisher={Press}}'))
+  assert.ok(missingJournal('@ARTICLE{k, journal={ }}'))
+  assert.ok(!missingJournal('@article{k, title={A, B}, journal="Science"}'))
+  assert.ok(!missingJournal('@article{k, journaltitle={Journal}}'))
+  assert.ok(!missingJournal('@inproceedings{k, booktitle={Conference}}'))
 })

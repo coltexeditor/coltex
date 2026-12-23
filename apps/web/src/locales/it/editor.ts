@@ -1,5 +1,9 @@
 // Italian messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'Unconfirmed edits in {path}. Download a copy before leaving.': 'Modifiche non confermate in {path}. Scarica una copia prima di uscire.',
+  'Download copy': 'Scarica copia',
+  'In normal text, press Enter twice to start a new paragraph in the PDF.': 'Nel testo normale, premi Invio due volte per iniziare un nuovo paragrafo nel PDF.',
+  'Journal missing. Check the entry before citing.': 'Rivista mancante. Controlla la voce prima di citarla.',
   'From previous': 'Dalla precedente',
   'To current': 'A quella attuale',
   'Empty project': 'Progetto vuoto',

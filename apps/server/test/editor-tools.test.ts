@@ -206,15 +206,20 @@ describe('compile options, sources, spelling', () => {
     assert.equal((await patch({ name: 'Not mine' }, bob)).statusCode, 404)
   })
 
-  test('the theme and avatar colour are kept with each account', async () => {
+  test('the language, theme and avatar colour are kept with each account', async () => {
     const prefs = (method: 'GET' | 'PUT', cookie: string, payload?: object) =>
       t.app.inject({ method, url: '/api/me/preferences', headers: { cookie }, ...(payload ? { payload } : {}) })
-    assert.deepEqual((await prefs('GET', admin)).json(), { theme: null, avatarHue: null })
-    assert.deepEqual((await prefs('PUT', admin, { theme: 'plum' })).json(), { theme: 'plum', avatarHue: null })
-    // Each setting on its own: changing one leaves the other.
-    assert.deepEqual((await prefs('PUT', admin, { avatarHue: 145 })).json(), { theme: 'plum', avatarHue: 145 })
-    assert.deepEqual((await prefs('PUT', admin, { theme: 'forest' })).json(), { theme: 'forest', avatarHue: 145 })
-    assert.deepEqual((await prefs('GET', bob)).json(), { theme: null, avatarHue: null })
+    assert.deepEqual((await prefs('GET', admin)).json(), { theme: null, locale: null, avatarHue: null })
+    assert.deepEqual((await prefs('PUT', admin, { theme: 'plum' })).json(), { theme: 'plum', locale: null, avatarHue: null })
+    // An explicit choice persists even when other preferences change.
+    assert.deepEqual((await prefs('PUT', admin, { locale: 'zh-TW' })).json(), { theme: 'plum', locale: 'zh-TW', avatarHue: null })
+    assert.deepEqual((await prefs('PUT', admin, { avatarHue: 145 })).json(), { theme: 'plum', locale: 'zh-TW', avatarHue: 145 })
+    assert.deepEqual((await prefs('PUT', admin, { theme: 'forest' })).json(), { theme: 'forest', locale: 'zh-TW', avatarHue: 145 })
+    assert.deepEqual((await prefs('GET', bob)).json(), { theme: null, locale: null, avatarHue: null })
+    assert.equal((await prefs('PUT', admin, { locale: 'invalid' })).statusCode, 400)
+    assert.equal((await prefs('GET', admin)).json().locale, 'zh-TW')
+    assert.deepEqual((await prefs('PUT', admin, { locale: null })).json(), { theme: 'forest', locale: null, avatarHue: 145 })
+    assert.equal((await t.app.inject({ method: 'PUT', url: '/api/me/preferences', payload: { locale: 'en' } })).statusCode, 401)
     assert.equal((await prefs('PUT', admin, { theme: 'sepia' })).statusCode, 400)
     assert.equal((await prefs('PUT', admin, { avatarHue: 360 })).statusCode, 400)
     assert.equal((await t.app.inject({ method: 'GET', url: '/api/me/preferences' })).statusCode, 401)

@@ -1,7 +1,7 @@
 import { createPortal } from 'react-dom'
 import { COMPACT_QUERY, useMediaQuery } from '../lib/use-media-query.ts'
 import { PanelHeader } from './panel-header.tsx'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEventHandler, type ReactNode } from 'react'
 import {
   AlertTriangle,
   ArrowLeft,
@@ -376,8 +376,32 @@ export function AiPanel(props: Props) {
             </div>
           )}
           {quotes.length > 0 && <QuoteTray quotes={quotes} remove={props.onRemoveQuote} />}
-          <div className={cn('relative rounded-2xl border border-foreground/20 bg-card shadow-sm transition-shadow focus-within:border-primary/70 focus-within:ring-3 focus-within:ring-primary/10', focus && 'rounded-xl bg-background')}>
-            {box.handle}
+          <AgentComposer box={box} text={text} onChange={setText} focus={!!focus}
+            running={running} disabled={busy || limited} onSend={() => submit()} onStop={() => void session.abort()}
+            placeholder={editing ? t('Try to avoid editing the same text while the Agent works.') : t('Describe a task, debug an error or ask a question…')}
+            model={(
+              <ModelPicker sidebar={!focus} allowance={allowance} status={status} onChoose={props.onChoose} permission={permissionChoice}
+                web={{ on: props.webSearch, disabled: !state || running || busy, onChange: props.onWebSearch }} />
+            )}
+            onKeyDown={e => {
+              if (matches.length > 0 && !e.nativeEvent.isComposing) {
+                if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                  e.preventDefault()
+                  setCommand(i => (i + (e.key === 'ArrowDown' ? 1 : matches.length - 1)) % matches.length)
+                  return
+                }
+                if (e.key === 'Enter' || e.key === 'Tab') {
+                  e.preventDefault()
+                  matches[command]?.run()
+                  return
+                }
+                if (e.key === 'Escape') {
+                  e.preventDefault()
+                  setText('')
+                  return
+                }
+              }
+            }}>
             {matches.length > 0 && (
               <div role="listbox" aria-label={t('Commands')} className="absolute inset-x-0 bottom-full z-10 mb-1.5 max-h-72 overflow-y-auto rounded-lg border bg-popover p-1 text-popover-foreground shadow-md">
                 {matches.map((c, i) => (
@@ -398,56 +422,62 @@ export function AiPanel(props: Props) {
                 ))}
               </div>
             )}
-            <textarea
-              value={text}
-              onChange={e => setText(e.target.value)}
-              onKeyDown={e => {
-                if (matches.length > 0 && !e.nativeEvent.isComposing) {
-                  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-                    e.preventDefault()
-                    setCommand(i => (i + (e.key === 'ArrowDown' ? 1 : matches.length - 1)) % matches.length)
-                    return
-                  }
-                  if (e.key === 'Enter' || e.key === 'Tab') {
-                    e.preventDefault()
-                    matches[command]?.run()
-                    return
-                  }
-                  if (e.key === 'Escape') {
-                    e.preventDefault()
-                    setText('')
-                    return
-                  }
-                }
-                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                  e.preventDefault()
-                  submit()
-                }
-              }}
-              rows={2}
-              ref={box.ref}
-              style={box.style}
-              aria-label={t('Agent')}
-              placeholder={editing ? t('Try to avoid editing the same text while the Agent works.') : t('Describe a task, debug an error or ask a question…')}
-              className={cn('block min-h-16 w-full bg-transparent p-3 text-sm leading-relaxed outline-none placeholder:text-muted-foreground/85', focus && 'sm:min-h-20')}
-            />
-            <div className="flex items-center gap-2 px-2 pb-2">
-              <ModelPicker sidebar={!focus} allowance={allowance} status={status} onChoose={props.onChoose} permission={permissionChoice}
-                web={{ on: props.webSearch, disabled: !state || running || busy, onChange: props.onWebSearch }} />
-              <span className="flex-1" />
-              {running ? (
-                <Button variant="secondary" size="icon-sm" onClick={() => void session.abort()} aria-label={t('Stop')}>
-                  <Square className="fill-current" />
-                </Button>
-              ) : (
-                <Button size="icon" className={focus ? undefined : 'rounded-full'} onClick={() => submit()} disabled={!text.trim() || busy || limited} aria-label={t('Send')}>
-                  <ArrowUp />
-                </Button>
-              )}
-            </div>
-          </div>
+          </AgentComposer>
           <SessionStatus focus={!!focus} className="pt-2" status={status} state={state} permission={permissionChoice && effective} />
         </div>
+      </div>
+    </div>
+  )
+}
+
+/** Common composer for project and personal Skill conversations. */
+export function AgentComposer({ box, text, onChange, focus, running, disabled, onSend, onStop, placeholder, model, onKeyDown, children }: {
+  box: ReturnType<typeof useComposerHeight>
+  text: string
+  onChange: (text: string) => void
+  focus: boolean
+  running: boolean
+  disabled: boolean
+  onSend: () => void
+  onStop: () => void
+  placeholder: string
+  model: ReactNode
+  onKeyDown?: KeyboardEventHandler<HTMLTextAreaElement>
+  children?: ReactNode
+}) {
+  return (
+    <div className={cn('relative rounded-2xl border border-foreground/20 bg-card shadow-sm transition-shadow focus-within:border-primary/70 focus-within:ring-3 focus-within:ring-primary/10', focus && 'rounded-xl bg-background')}>
+      {box.handle}
+      {children}
+      <textarea
+        value={text}
+        onChange={e => onChange(e.target.value)}
+        onKeyDown={e => {
+          onKeyDown?.(e)
+          if (!e.defaultPrevented && e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+            e.preventDefault()
+            if (!running && !disabled && text.trim()) onSend()
+          }
+        }}
+        rows={2}
+        ref={box.ref}
+        style={box.style}
+        aria-label={t('Agent')}
+        placeholder={placeholder}
+        className={cn('block min-h-16 w-full bg-transparent p-3 text-sm leading-relaxed outline-none placeholder:text-muted-foreground/85', focus && 'sm:min-h-20')}
+      />
+      <div className="flex items-center gap-2 px-2 pb-2">
+        {model}
+        <span className="flex-1" />
+        {running ? (
+          <Button variant="secondary" size="icon-sm" onClick={onStop} aria-label={t('Stop')}>
+            <Square className="fill-current" />
+          </Button>
+        ) : (
+          <Button size="icon" className={focus ? undefined : 'rounded-full'} onClick={onSend} disabled={!text.trim() || disabled} aria-label={t('Send')}>
+            <ArrowUp />
+          </Button>
+        )}
       </div>
     </div>
   )
@@ -468,16 +498,18 @@ export function SessionStatus({
   state,
   permission,
   focus,
+  narrow,
   className,
 }: {
   status: AiStatus
   state: AiSessionState | undefined
   permission?: AiPermission
   focus?: boolean
+  narrow?: boolean
   className?: string
 }) {
   const compact = useMediaQuery(COMPACT_QUERY)
-  const showStats = focus && !compact
+  const showStats = focus && !compact && !narrow
   // Use the last model's context window, or the next model's before the first reply.
   const next = status.auto.on ? status.auto.strong : status.model
   const window = (state?.model?.contextWindow ?? next?.contextWindow) || null
@@ -548,15 +580,19 @@ function AllowanceMeter({ allowance: a }: { allowance: AiAllowance }) {
 }
 
 /** Suggestions populate the composer for editing before sending. */
-function Suggestions({ onPick, wide }: { wide?: boolean; onPick: (prompt: string) => void }) {
-  const actions = [
+export function Suggestions({ onPick, wide, actions }: {
+  wide?: boolean
+  onPick: (prompt: string) => void
+  actions?: { title: string; prompt?: string; icon: LucideIcon }[]
+}) {
+  const suggestions = actions ?? [
     { title: t('Explore this project'), prompt: t('Give me an overview of this project: files, packages and structure.'), icon: FolderTree },
     { title: t('Check cross-references'), prompt: t('Are there labels that are never referenced, or references to missing labels?'), icon: Search },
   ]
   return (
     <div className={cn('mx-auto grid w-fit max-w-full gap-1', wide && 'sm:flex sm:gap-3')}>
-      {actions.map(action => (
-        <button key={action.title} type="button" onClick={() => onPick(action.prompt)}
+      {suggestions.map(action => (
+        <button key={action.title} type="button" onClick={() => onPick(action.prompt ?? action.title)}
           className={cn('flex items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-muted-foreground hover:bg-muted hover:text-foreground', wide && 'rounded-md')}>
           <action.icon className="size-4 shrink-0" />
           {action.title}
@@ -567,7 +603,7 @@ function Suggestions({ onPick, wide }: { wide?: boolean; onPick: (prompt: string
 }
 
 /** Keep native Markdown selection intact until the author chooses to quote it. */
-function FollowUp({ scroller, onQuote }: { scroller: React.RefObject<HTMLDivElement | null>; onQuote: (quote: AiQuote) => void }) {
+export function FollowUp({ scroller, onQuote }: { scroller: React.RefObject<HTMLDivElement | null>; onQuote: (quote: AiQuote) => void }) {
   const [target, setTarget] = useState<{ quote: AiQuote; x: number; y: number; above: boolean }>()
   useEffect(() => {
     const read = () => {
@@ -617,7 +653,7 @@ function quoteLabel(quote: AiQuote) {
 }
 
 /** Collapse all excerpts to a single line. Only the summary is shortened. */
-function QuoteTray({ quotes, remove }: { quotes: AiQuote[]; remove: (index: number) => void }) {
+export function QuoteTray({ quotes, remove }: { quotes: AiQuote[]; remove: (index: number) => void }) {
   const [expanded, setExpanded] = useState(false)
   const latest = quotes.at(-1)!
   const single = quotes.length === 1

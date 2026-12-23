@@ -68,9 +68,9 @@ ADD --chmod=644 --checksum=sha256:939f6b46bd2b8bec3cf7c5ceb8ba782266ae9b1f35b5ba
     https://raw.githubusercontent.com/lionsoul2014/ip2region/1bf6cabfb63c1a14af0971749c2120a3e5c77d72/data/ip2region_v6.xdb /app/apps/server/vendor/ip2region/
 COPY --from=web /app/apps/web/dist /app/apps/web/dist
 # The built-in Tailscale (Settings → Network): tailscaled only, run by the server when turned on.
-COPY --from=tailscale/tailscale:v1.104.2 /usr/local/bin/tailscaled /usr/local/bin/tailscaled
+COPY --from=tailscale/tailscale:v1.106.6 /usr/local/bin/tailscaled /usr/local/bin/tailscaled
 # The built-in Cloudflare Tunnel (a tunnel only; ColTex's accounts sign people in).
-COPY --from=cloudflare/cloudflared:2026.10.3 /usr/local/bin/cloudflared /usr/local/bin/cloudflared
+COPY --from=cloudflare/cloudflared:2026.12.2 /usr/local/bin/cloudflared /usr/local/bin/cloudflared
 RUN mkdir -p /data && chown node:node /data
 # Only the public trust anchor belongs in the image; without it Pi stays bundled.
 ARG PI_RUNTIME_PUBLIC_KEY

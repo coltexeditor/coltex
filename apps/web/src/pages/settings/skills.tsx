@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { ArrowLeft, Sparkles, Upload } from 'lucide-react'
+import { ArrowLeft, Bot, Upload } from 'lucide-react'
 import type { AiSkill } from '@coltex/shared'
 import { SkillActions } from '@/components/skills/skill-actions'
 import { SkillChat } from '@/components/skills/skill-chat'
@@ -53,12 +53,12 @@ export function SkillsSettingsPage() {
 
   return (
     <>
-      <div className="flex h-[calc(100dvh-6.25rem)] min-h-[520px] overflow-hidden rounded-xl border bg-card">
+      <div className="flex h-[calc(100dvh-6.25rem)] min-h-[22rem] overflow-hidden rounded-xl border bg-card">
         {showList && (
-          <nav className={cn('flex min-h-0 flex-col overflow-y-auto p-2', wide ? 'w-72 shrink-0 border-r' : 'w-full')}>
+          <nav className={cn('flex min-h-0 flex-col quiet-scrollbar overflow-y-auto p-2', wide ? 'w-72 shrink-0 border-r' : 'w-full')}>
             <ListButton selected={wide && selection.kind === 'chat'} onClick={() => select({ kind: 'chat' })}>
               <span className="flex items-center gap-2 text-sm font-medium">
-                <Sparkles className="size-4 text-primary" /> {t('Create with AI')}
+                <Bot className="size-4 text-primary" /> {t('Create with AI')}
               </span>
             </ListButton>
             <SkillActions
@@ -94,33 +94,31 @@ export function SkillsSettingsPage() {
           </nav>
         )}
 
-        {showPane && (
-          <section className="flex min-w-0 flex-1 flex-col">
-            {!wide && (
-              <div className="shrink-0 border-b px-2 py-1.5">
-                <Button variant="ghost" size="sm" onClick={() => setOpened(false)}>
-                  <ArrowLeft /> {t('All skills')}
-                </Button>
-              </div>
-            )}
-            <div className="min-h-0 flex-1">
-              {/* The chat stays mounted, so a reply keeps streaming while a skill is shown. */}
-              <div className={cn('h-full', current && 'hidden')}>
-                <SkillChat onSaved={() => setSaved(n => n + 1)} prefill={prefill} />
-              </div>
-              {current && (
-                <SkillDetail
-                  base={BASE}
-                  skill={current}
-                  canEdit
-                  onEdit={() => setEditing(current)}
-                  onDelete={() => void skills.remove(current).then(gone => gone && select({ kind: 'chat' }))}
-                  onImprove={() => improve(current)}
-                />
-              )}
+        <section className={cn('min-w-0 flex-1 flex-col', showPane ? 'flex' : 'hidden')}>
+          {!wide && current && (
+            <div className="shrink-0 border-b px-2 py-1.5">
+              <Button variant="ghost" size="sm" onClick={() => setOpened(false)}>
+                <ArrowLeft /> {t('All skills')}
+              </Button>
             </div>
-          </section>
-        )}
+          )}
+          <div className="min-h-0 flex-1">
+            {/* The chat stays mounted, so a reply keeps streaming while a skill is shown. */}
+            <div className={cn('h-full', current && 'hidden')}>
+              <SkillChat back={wide ? undefined : () => setOpened(false)} onSaved={() => setSaved(n => n + 1)} prefill={prefill} />
+            </div>
+            {current && (
+              <SkillDetail
+                base={BASE}
+                skill={current}
+                canEdit
+                onEdit={() => setEditing(current)}
+                onDelete={() => void skills.remove(current).then(gone => gone && select({ kind: 'chat' }))}
+                onImprove={() => improve(current)}
+              />
+            )}
+          </div>
+        </section>
       </div>
 
       <SkillEditor

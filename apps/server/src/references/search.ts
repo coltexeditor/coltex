@@ -25,7 +25,7 @@ export function plainText(s: string): string {
     .replace(/&(#x[0-9a-f]+|#\d+|\w+);/gi, (m, e: string) => {
       if (e[0] === '#') {
         const code = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10)
-        return Number.isFinite(code) ? String.fromCodePoint(code) : m
+        return code <= 0x10ffff ? String.fromCodePoint(code) : m
       }
       return ENTITIES[e.toLowerCase()] ?? m
     })
@@ -50,8 +50,13 @@ type CrossrefWork = {
   type?: string
 }
 
-export function parseCrossref(json: string): LiteratureHit[] {
+export function parseCrossref(json: string, onJournal?: (doi: string, name: string) => void): LiteratureHit[] {
   const items = (JSON.parse(json) as { message?: { items?: CrossrefWork[] } }).message?.items ?? []
+  for (const item of items) {
+    if (item.type === 'journal-article' && item.DOI && item['container-title']?.[0]) {
+      onJournal?.(item.DOI, plainText(item['container-title'][0]))
+    }
+  }
   return items
     .filter(w => w.DOI && w.title?.[0])
     .map(w => ({
@@ -118,6 +123,14 @@ export class LiteratureSearch {
   private readonly userAgent: string
   private readonly cache = new Map<string, { at: number; result: Promise<LiteratureSearchResult> }>()
 
+  // Reuse publication metadata without another external lookup.
+  private readonly journals = new Map<string, { at: number; name: string }>()
+
+  journal(doi: string): string | undefined {
+    const found = this.journals.get(doi.toLowerCase())
+    return found && Date.now() - found.at < CACHE_MS ? found.name : undefined
+  }
+
   constructor(opts: { fetch?: SearchFetch; version?: string } = {}) {
     this.fetch = opts.fetch ?? ((url, init) => globalThis.fetch(url, init))
     // Crossref asks API users to say who they are.
@@ -144,7 +157,11 @@ export class LiteratureSearch {
     const terms = words.length ? `ti:"${words.join(' ')}" OR (${words.map(w => `all:${w}`).join(' AND ')})` : ''
     const arxivUrl = `${ARXIV}?${new URLSearchParams({ search_query: terms, start: '0', max_results: String(PER_SOURCE) })}`
     const [crossref, arxiv] = await Promise.allSettled([
-      getText(this.fetch, crossrefUrl, 'application/json', this.userAgent).then(parseCrossref),
+      getText(this.fetch, crossrefUrl, 'application/json', this.userAgent).then(json => parseCrossref(json, (doi, name) => {
+        if (!name || name.length > 1000 || doi.length > 1000) return
+        this.journals.set(doi.toLowerCase(), { at: Date.now(), name })
+        if (this.journals.size > CACHE_SIZE * PER_SOURCE) this.journals.delete(this.journals.keys().next().value!)
+      })),
       terms ? getText(this.fetch, arxivUrl, 'application/atom+xml', this.userAgent).then(parseArxiv) : Promise.resolve([]),
     ])
     const unavailable: LiteratureSearchResult['unavailable'] = []

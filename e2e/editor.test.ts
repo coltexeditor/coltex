@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { brotliDecompressSync, gunzipSync } from 'node:zlib'
 import { after, before, test } from 'node:test'
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright'
 
@@ -85,6 +86,198 @@ async function detach(page: Page) {
   await button(page, 'Show the PDF here').waitFor()
   return pdf
 }
+
+test('remote entry assets negotiate compressed content without caching the HTML or touching API responses', async () => {
+  const request = (url: string, encoding: string) => host.app.inject({
+    method: 'GET', url, headers: { host: 'coltex.example.ts.net', 'x-forwarded-proto': 'https', 'accept-encoding': encoding },
+  })
+  const page = await request('/', 'br, gzip')
+  assert.equal(page.statusCode, 200)
+  assert.doesNotMatch(String(page.headers['cache-control']), /immutable/)
+  const assets = [...page.body.matchAll(/(?:src|href)="(\/assets\/[^"]+\.(?:js|css))"/g)].map(m => m[1]!)
+  assert.ok(assets.length > 1)
+  let uncompressed = 0
+  let transferred = 0
+  for (const asset of assets) {
+    const raw = await request(asset, 'identity')
+    assert.equal(raw.statusCode, 200)
+    assert.match(String(raw.headers['content-type']), asset.endsWith('.css') ? /text\/css/ : /javascript/)
+    assert.match(String(raw.headers['cache-control']), /immutable/)
+    uncompressed += raw.rawPayload.length
+    const br = await request(asset, 'br, gzip')
+    transferred += br.rawPayload.length
+    assert.match(String(br.headers.vary), /accept-encoding/i)
+    if (raw.rawPayload.length < 1024) continue
+    assert.equal(br.headers['content-encoding'], 'br')
+    assert.deepEqual(brotliDecompressSync(br.rawPayload), raw.rawPayload)
+    const gz = await request(asset, 'gzip')
+    assert.equal(gz.headers['content-encoding'], 'gzip')
+    assert.deepEqual(gunzipSync(gz.rawPayload), raw.rawPayload)
+  }
+  assert.ok(transferred < uncompressed / 2)
+  const health = await request('/api/health', 'br, gzip')
+  assert.equal(health.headers['content-encoding'], undefined)
+  assert.deepEqual(health.json(), { ok: true })
+})
+
+test('a phone can retry only after a module or startup request fails', async t => {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, locale: 'zh-CN', isMobile: true })
+  t.after(() => page.close())
+  page.on('pageerror', e => errors.push(e.message))
+  await page.addInitScript(() => localStorage.setItem('coltex:locale', 'en'))
+  await page.clock.install()
+  let dropModule!: () => void
+  const download = new Promise<void>(resolve => { dropModule = resolve })
+  await page.route('**/assets/index-*.js', async route => {
+    await download
+    await route.abort('connectionreset')
+  }, { times: 1 })
+  await page.goto(url, { waitUntil: 'commit' })
+  const retry = button(page, '重试')
+  const brand = page.locator('#startup strong')
+  await page.getByText('加载中…', { exact: true }).waitFor()
+  await page.clock.fastForward(30_000)
+  assert.equal(await page.locator('#startup-retry').isVisible(), false)
+  dropModule()
+  await page.getByText('页面加载失败', { exact: true }).waitFor()
+  assert.equal(await brand.innerText(), 'ColTex')
+  assert.equal(await page.locator('#startup-track').isVisible(), false)
+  assert.ok((await retry.boundingBox())!.height >= 44)
+  await retry.focus()
+  await page.keyboard.press('Enter')
+  await page.locator('input[type=password]').waitFor()
+  assert.equal(await page.locator('#startup').count(), 0)
+  assert.equal(page.url(), url)
+  let release!: () => void
+  const stalled = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/api/setup', async route => {
+    await stalled
+    await route.abort()
+  }, { times: 1 })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await page.getByText('正在连接…').waitFor()
+  const position = await brand.boundingBox()
+  assert.equal(await retry.isVisible(), false)
+  const track = page.locator('#startup-track')
+  assert.ok(await track.isVisible())
+  assert.equal(await track.evaluate(el => el.ownerDocument.defaultView!.getComputedStyle(el, '::after').animationName), 'none')
+  await page.clock.fastForward(30_000)
+  assert.equal(await retry.isVisible(), false)
+  assert.ok(await track.isVisible())
+  release()
+  await page.getByText('连接失败', { exact: true }).waitFor()
+  await retry.waitFor()
+  assert.deepEqual(await brand.boundingBox(), position)
+  assert.equal(await track.isVisible(), false)
+  await retry.click()
+  await page.locator('input[type=password]').waitFor()
+  assert.equal(page.url(), url)
+})
+
+test('startup session failure offers retry while a signed-out response opens sign-in', async t => {
+  const page = await browser.newPage({ locale: 'en-US' })
+  t.after(() => page.close())
+  page.on('pageerror', e => errors.push(e.message))
+  let status = 503
+  await page.route('**/api/auth/get-session*', route => route.fulfill({ status, json: { message: 'Session unavailable' } }))
+  await page.goto(url)
+  await page.getByText('Connection failed', { exact: true }).waitFor()
+  status = 401
+  await page.clock.install()
+  let resume!: () => void
+  const slow = new Promise<void>(resolve => { resume = resolve })
+  await page.route('**/api/setup', async route => {
+    await slow
+    await route.continue()
+  }, { times: 1 })
+  await button(page, 'Try again').click()
+  await page.getByText('Connecting…', { exact: true }).waitFor()
+  await page.clock.fastForward(30_000)
+  assert.equal(await page.locator('#startup-retry').isVisible(), false)
+  resume()
+  await page.locator('input[type=password]').waitFor()
+  assert.equal(await page.locator('#startup').count(), 0)
+})
+
+test('account language follows sign-in across browsers and stays out of the public page', async t => {
+  const base = new URL(url).origin
+  const preferences = base + '/api/me/preferences'
+  const email = 'language@example.test'
+  const password = 'Testing-only-003'
+  const invite = await (await context.request.post(base + '/api/admin/invites', { data: { email } })).json()
+  const first = await browser.newPage({ locale: 'en-US' })
+  const other = await browser.newPage({ locale: 'ja-JP' })
+  for (const page of [first, other]) {
+    t.after(() => page.close())
+    page.setDefaultTimeout(6000)
+    page.on('pageerror', e => errors.push(e.message))
+    await page.addInitScript(() => localStorage.setItem('coltex:locale', 'de'))
+  }
+  const language = (page: Page) => page.locator('html').getAttribute('lang')
+  const signIn = async (page: Page, address: string, secret: string) => {
+    await page.locator('#email').fill(address)
+    await page.locator('#password').fill(secret)
+    await page.locator('form button[type=submit]').click()
+    await page.getByText(address, { exact: true }).waitFor()
+  }
+  const appearance = base + '/#/settings/appearance'
+  assert.ok((await first.request.post(base + '/api/invites/' + invite.token + '/accept', {
+    data: { name: 'Languages', email, password },
+  })).ok())
+  let reads = 0
+  first.on('request', req => { if (req.url() === preferences && req.method() === 'GET') reads++ })
+  await first.goto(appearance)
+  const selected = first.locator('[data-setting=language] button[aria-pressed=true]')
+  await selected.waitFor()
+  assert.equal(await language(first), 'en')
+  assert.equal((await (await first.request.get(preferences)).json()).locale, null)
+  // Clicking the already displayed browser language must still pin it to this account.
+  const saved = first.waitForResponse(r => r.url() === preferences && r.request().method() === 'PUT')
+  await button(first, 'English').click()
+  assert.equal((await (await saved).json()).locale, 'en')
+  await button(first, '简体中文').click()
+  await first.locator('html[lang=zh-CN] [data-setting=language] button[lang=zh-CN][aria-pressed=true]').waitFor()
+  assert.equal(reads, 1)
+
+  let publicReads = 0
+  other.on('request', req => { if (req.url() === preferences) publicReads++ })
+  await other.goto(base)
+  await other.locator('#email').waitFor()
+  assert.equal(await language(other), 'ja')
+  assert.equal(publicReads, 0)
+  await signIn(other, email, password)
+  assert.equal(await language(other), 'zh-CN')
+  await other.reload()
+  await other.getByText(email, { exact: true }).waitFor()
+  assert.equal(await language(other), 'zh-CN')
+
+  await other.getByText(email, { exact: true }).click()
+  await other.getByRole('menuitem', { name: '退出登录' }).click()
+  await other.locator('#email').waitFor()
+  assert.equal(await language(other), 'ja')
+  await button(other, '言語').click()
+  await other.getByRole('menuitem', { name: 'English' }).click()
+  await other.locator('html[lang=en] #email').waitFor()
+  await signIn(other, 'author@example.test', 'Correct-horse-1')
+  assert.equal(await language(other), 'ja')
+  assert.equal((await (await other.request.get(preferences)).json()).locale, null)
+  assert.equal((await (await first.request.get(preferences)).json()).locale, 'zh-CN')
+
+  // A temporary preference failure uses the browser without overwriting the account.
+  await first.route('**/api/me/preferences', route => route.fulfill({ status: 503, json: {} }), { times: 1 })
+  await first.reload()
+  await selected.waitFor()
+  assert.equal(await language(first), 'en')
+  await first.reload()
+  await selected.waitFor()
+  assert.equal(await language(first), 'zh-CN')
+  // Simulate an expired session without navigating away.
+  await first.context().clearCookies()
+  await first.locator('html').evaluate(el => el.ownerDocument.defaultView!.dispatchEvent(new Event('coltex:unauthorized')))
+  await first.locator('#email').waitFor()
+  assert.equal(await language(first), 'en')
+})
 
 test('the log stays in the editor and typing during a build leaves the preview stale', async () => {
   const page = await editor()
@@ -240,7 +433,7 @@ test('workspace branding scales together and the shortcuts list scrolls below it
 
 test('compact quick open finds translated commands and keeps focus inside dialogs', async () => {
   const page = await context.newPage()
-  await page.addInitScript(() => localStorage.setItem('coltex:locale', 'zh-CN'))
+  await page.route('**/api/me/preferences', route => route.fulfill({ json: { theme: null, locale: 'zh-CN', avatarHue: null } }))
   await page.setViewportSize({ width: 360, height: 720 })
   await page.goto(url)
   await page.locator('.cm-content').first().waitFor()
@@ -259,7 +452,6 @@ test('compact quick open finds translated commands and keeps focus inside dialog
   assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth))
   await input.press('Enter')
   await page.getByRole('dialog', { name: /字数统计/ }).waitFor()
-  await page.evaluate(() => localStorage.removeItem('coltex:locale'))
   await page.keyboard.press('Escape')
   await page.close()
 })
@@ -612,6 +804,11 @@ test('a comment in the left panel reselects its source after switching tools', a
   assert.equal(await field.inputValue(), 'Check wording')
   await field.press('Enter')
   await review.getByText('Check wording').waitFor()
+  const badge = button(page, 'Review').getByText('1', { exact: true })
+  await badge.waitFor()
+  const bounds = (await badge.boundingBox())!
+  assert.equal(bounds.width, bounds.height, 'a single-digit notification is circular')
+  assert.equal(await badge.evaluate(el => el.ownerDocument.defaultView!.getComputedStyle(el).justifyContent), 'center')
   await button(page, 'Chat').click()
   assert.equal(await chat.inputValue(), 'Unsent text')
   await source.click()
@@ -649,6 +846,261 @@ test('settings separate sync services from account and retain activity links', a
     await page.locator('[data-setting="activity"][data-located]').waitFor()
     await page.locator('a[href="#/settings"][aria-current="page"]').waitFor()
   }
+})
+
+test('admin settings: profile photo upload, replace and remove are anchored on the avatar', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  await page.goto(new URL(url).origin + '/#/settings')
+  const upload = button(page, 'Upload photo')
+  await upload.locator('.lucide-camera').waitFor()
+  const file = { name: 'test.png', mimeType: 'image/png', buffer: await upload.screenshot() }
+  const pick = async (trigger: ReturnType<typeof button>) => {
+    const chooser = page.waitForEvent('filechooser')
+    const uploaded = page.waitForResponse(r => r.url().endsWith('/api/me/avatar'))
+    await trigger.click()
+    await (await chooser).setFiles(file)
+    assert.equal((await uploaded).status(), 200)
+  }
+  await pick(upload)
+  const change = button(page, 'Change photo')
+  await change.locator('img').waitFor()
+  await change.click()
+  await pick(page.getByRole('menuitem', { name: 'Change photo' }))
+  await change.click()
+  await page.getByRole('menuitem', { name: 'Remove photo' }).click()
+  await upload.waitFor()
+})
+
+test('admin settings: the live clock advances between polls without refreshing resource data', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  let polls = 0
+  page.on('request', r => { if (r.url().endsWith('/api/admin/stats')) polls++ })
+  await page.clock.install()
+  await page.goto(new URL(url).origin + '/#/admin')
+  const clock = page.locator('time').filter({ hasText: 'Live' })
+  await clock.waitFor()
+  const start = await clock.innerText()
+  const lastPoll = await clock.locator('..').getAttribute('title')
+  assert.match(lastPoll!, /updated/)
+  await page.clock.fastForward(1100)
+  assert.notEqual(await clock.innerText(), start)
+  assert.equal(await clock.locator('..').getAttribute('title'), lastPoll)
+  assert.equal(polls, 1)
+})
+
+// A long or constrained menu may flip, but must stay clear of its trigger.
+async function adminMenu(page: Page, name: string) {
+  await page.getByRole('combobox', { name, exact: true }).click()
+  const trigger = page.locator('[data-admin-trigger][aria-expanded=true]')
+  const menu = page.getByRole('listbox')
+  await menu.waitFor()
+  await menu.evaluate(async el => { await Promise.allSettled(el.getAnimations().map((a: { finished: Promise<unknown> }) => a.finished)) })
+  const side = await menu.getAttribute('data-side')
+  const a = (await trigger.boundingBox())!
+  const b = (await menu.boundingBox())!
+  assert.ok(b.y >= 0 && b.y + b.height <= page.viewportSize()!.height + 1)
+  assert.ok(side === 'top' ? b.y + b.height <= a.y + 1 : b.y >= a.y + a.height - 1)
+  const angle = await trigger.locator('svg').last().evaluate(el => el.ownerDocument.defaultView!.getComputedStyle(el).rotate)
+  assert.equal(angle === '180deg', side === 'top')
+  return side
+}
+
+test('admin settings: invitations can be created, found and revoked on a narrow screen', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  await page.goto(new URL(url).origin + '/#/admin/invites')
+  const email = 'invited-person-with-long-email@university.example.test'
+  await page.locator('#invite-email').fill(email)
+  for (const name of ['Role', 'AI group']) {
+    assert.equal(await adminMenu(page, name), 'bottom')
+    await page.keyboard.press('Escape')
+  }
+  await adminMenu(page, 'Expires')
+  await page.getByRole('option', { name: 'In 1 day' }).click()
+  const sent = page.waitForRequest(r => r.url().endsWith('/api/admin/invites') && r.method() === 'POST')
+  await button(page, 'Create link').click()
+  assert.equal((await sent).postDataJSON().expiresInDays, 1)
+  await page.getByText('Invitation link', { exact: true }).waitFor()
+  await page.keyboard.press('Escape')
+  const search = page.getByRole('searchbox', { name: 'Search' })
+  await search.fill('missing-address')
+  await page.getByText('No results', { exact: true }).waitFor()
+  await search.fill('Invited-person')
+  const row = page.getByRole('row').filter({ hasText: email })
+  await row.waitFor()
+  const form = await page.locator('form:has(#invite-email)').boundingBox()
+  const record = await row.boundingBox()
+  assert.ok(form && record && form.x + form.width < record.x)
+  await page.setViewportSize({ width: 390, height: 720 })
+  assert.ok(await row.evaluate(el => el.closest('table')!.scrollWidth <= el.closest('table')!.parentElement!.clientWidth))
+  await row.getByRole('button', { name: 'Revoke' }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Revoke' }).click()
+  await row.waitFor({ state: 'detached' })
+})
+
+test('admin settings: WebDAV setup is visible and only shows the recovery hint when entering a password', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  const config = { url: '', username: '', hasPassword: false, encrypted: false, schedule: 'off', hour: 9, weekday: 1, keep: 14, timeZone: 'UTC' }
+  const storage = { driver: 'local', location: '/data/projects' }
+  const calls: string[] = []
+  await page.route('**/api/admin/backup**', r => {
+    calls.push(r.request().method())
+    return r.fulfill({ json: { storage, config, nextRun: null, runs: [] } })
+  })
+  await page.goto(new URL(url).origin + '/#/admin/backups')
+  await page.locator('#dav-url').waitFor()
+  assert.ok(await button(page, 'Back up now').isDisabled())
+  assert.equal(await page.getByText(/operations\.md|AES-256/).count(), 0)
+  assert.equal(await page.locator('#encryption-hint').count(), 0)
+  await page.locator('#dav-url').fill('https://storage.example.test/dav/')
+  await page.locator('#dav-encryption').fill('draft password')
+  await page.locator('#encryption-hint').waitFor()
+  await page.locator('#dav-encryption').fill('')
+  assert.equal(await page.locator('#encryption-hint').count(), 0)
+  assert.deepEqual(calls, ['GET'])
+})
+
+test('admin settings: WebDAV menus follow space and saving a schedule preserves stored passwords', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  const config = { url: 'https://storage.example.test/dav/', username: 'user', hasPassword: true, encrypted: true,
+    keep: 14, schedule: 'off', hour: 9, weekday: 1, timeZone: 'UTC' }
+  const storage = { driver: 'local', location: '/data/projects' }
+  const patches: Record<string, unknown>[] = []
+  await page.route('**/api/admin/backup', r => {
+    if (r.request().method() === 'PUT') {
+      patches.push(r.request().postDataJSON())
+      Object.assign(config, patches.at(-1))
+      return r.fulfill({ json: config })
+    }
+    return r.fulfill({ json: { storage, config, nextRun: null, runs: [] } })
+  })
+  await page.goto(new URL(url).origin + '/#/admin/backups')
+  await page.getByText('No backups yet.').waitFor()
+  const form = await page.locator('[data-setting="webdav"]').boundingBox()
+  const list = await page.locator('[data-setting="backups"]').boundingBox()
+  assert.ok(form && list && form.x + form.width < list.x)
+  assert.equal(await adminMenu(page, 'Keep'), 'bottom')
+  await page.getByRole('option', { name: 'Latest 30 backups' }).click()
+  await adminMenu(page, 'Schedule')
+  await page.getByRole('option', { name: 'Every week' }).click()
+  await adminMenu(page, 'Day')
+  await page.keyboard.press('Escape')
+  await page.setViewportSize({ width: 1360, height: 510 })
+  assert.equal(await adminMenu(page, 'Time'), 'top')
+  await page.keyboard.press('Escape')
+  assert.ok(await button(page, 'Back up now').isDisabled())
+  await button(page, 'Save').click()
+  await page.getByText('Backup settings saved').waitFor()
+  assert.equal(patches.length, 1)
+  assert.equal(patches[0]!.keep, 30)
+  assert.equal(patches[0]!.schedule, 'weekly')
+  assert.ok(!('password' in patches[0]!) && !('encryptionPassword' in patches[0]!))
+  assert.ok(await button(page, 'Back up now').isEnabled())
+  assert.equal(await page.locator('#dav-url').inputValue(), config.url)
+  assert.equal(await page.getByRole('combobox', { name: 'Keep' }).innerText(), 'Latest 30 backups')
+  await page.setViewportSize({ width: 390, height: 720 })
+  await adminMenu(page, 'Keep')
+  await page.keyboard.press('Escape')
+  assert.ok(await page.locator('body').evaluate(el => el.scrollWidth <= el.clientWidth))
+})
+
+test('AI skills shares the Agent composer, turn rail, follow-ups and responsive usage display', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  const model = { provider: 'test', id: 'quick', name: 'Quick', contextWindow: 8000, reasoning: true, thinkingLevels: ['off', 'high'] }
+  await page.route('**/api/ai/status', r => r.fulfill({ json: {
+    available: true, model, models: [model], thinkingLevel: 'off', auto: { on: false, available: false }, web: true,
+  } }))
+  await page.route('**/api/me/ai/skills', r => r.fulfill({ json: [] }))
+  const empty = { id: 'empty', running: false, items: [], changes: { files: [] } }
+  const history = {
+    ...empty, id: 'sample', title: 'Polish my abstract', contextTokens: 1200, conversationTokens: 4200,
+    lastRequestCache: { read: 90, input: 100 }, lastRequestOutputRate: 33,
+    items: Array.from({ length: 10 }, (_, i) => [
+      { kind: 'user', id: 'q' + i, text: 'Edit paragraph ' + (i + 1), attachments: [] },
+      { kind: 'assistant', id: 'a' + i, text: 'Keep the key result. Clarify the scope.' },
+    ]).flat(),
+  }
+  let active = false
+  await page.route('**/api/me/ai/skill-chat/events', r => r.fulfill({
+    contentType: 'text/event-stream',
+    body: 'data: ' + JSON.stringify({ type: 'snapshot', state: active ? history : empty }) + '\n\n',
+  }))
+  let resets = 0
+  await page.route('**/api/me/ai/skill-chat/reset', r => {
+    resets++
+    active = false
+    return r.fulfill({ json: empty })
+  })
+  const requests: { text: string; quotes?: unknown[] }[] = []
+  await page.route('**/api/me/ai/skill-chat/messages', r => {
+    requests.push(r.request().postDataJSON())
+    return requests.length === 1 ? r.fulfill({ status: 503, json: { error: 'Try later' } }) : r.fulfill({ status: 202, json: { ok: true } })
+  })
+  await page.goto(new URL(url).origin + '/#/settings/skills')
+  const composer = page.getByRole('textbox', { name: 'Agent' })
+  const suggestion = page.getByRole('button', { name: /Help me write a skill/ })
+  await suggestion.waitFor()
+  const stats = page.locator('[data-conversation-stats]')
+  await stats.getByText('0 tokens').waitFor()
+  assert.ok((await suggestion.boundingBox())!.y < (await composer.boundingBox())!.y)
+  await suggestion.click()
+  assert.match(await composer.inputValue(), /polishing/)
+  assert.equal(requests.length, 0)
+  assert.ok(await composer.locator('..').getByRole('button', { name: 'Model' }).isVisible())
+  await button(page, 'Model').click()
+  await page.getByText('Thinking', { exact: true }).waitFor()
+  assert.equal(await page.getByRole('switch', { name: 'Web search' }).count(), 0)
+  assert.equal(await page.getByRole('radiogroup', { name: 'Permissions' }).count(), 0)
+  await page.keyboard.press('Escape')
+  await composer.press('Enter')
+  await page.getByText('Try later').waitFor()
+  assert.match(await composer.inputValue(), /polishing/)
+  active = true
+  await page.reload()
+  await stats.getByText('33 tok/s').waitFor()
+  assert.match(await stats.innerText(), /4.2k tokens/)
+  assert.match(await stats.innerText(), /Cache 90%/)
+  assert.ok((await stats.boundingBox())!.y > (await button(page, 'Send').boundingBox())!.y)
+  const rail = page.getByRole('navigation', { name: 'Conversation turns' })
+  await rail.getByRole('button', { name: /^1 · / }).click()
+  await rail.getByRole('button', { name: /^10 · / }).click()
+  const reply = page.locator('[data-agent-reply=a9] p')
+  await reply.evaluate(el => {
+    const range = el.ownerDocument.createRange()
+    range.setStart(el.firstChild!, 5)
+    range.setEnd(el.firstChild!, 19)
+    el.ownerDocument.getSelection()!.removeAllRanges()
+    el.ownerDocument.getSelection()!.addRange(range)
+  })
+  await button(page, 'Follow up').click()
+  await button(page, 'Remove quote').waitFor()
+  await composer.fill('How?')
+  await composer.press('Enter')
+  await button(page, 'Remove quote').waitFor({ state: 'hidden' })
+  assert.deepEqual(requests[1]?.quotes, [{ replyId: 'a9', text: 'the key result' }])
+  await page.setViewportSize({ width: 390, height: 760 })
+  await button(page, 'Create with AI').click()
+  await button(page, 'Context').click()
+  await page.getByRole('dialog', { name: 'Context' }).getByText('33 tok/s').waitFor()
+  await page.keyboard.press('Escape')
+  await composer.fill('Keep my draft')
+  await button(page, 'All skills').click()
+  await button(page, 'Create with AI').click()
+  assert.equal(await composer.inputValue(), 'Keep my draft')
+  assert.ok(await page.locator('body').evaluate(el => el.scrollWidth <= el.clientWidth))
+  await button(page, 'New chat').click()
+  await button(page, 'Cancel').click()
+  assert.equal(resets, 0)
+  await button(page, 'New chat').click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'New chat' }).click()
+  await suggestion.waitFor()
+  assert.equal(await composer.inputValue(), '')
+  assert.equal(resets, 1)
 })
 
 test('Agent keeps the prompts above the composer, centers the actions and shares the width of all left tools', async t => {
@@ -791,6 +1243,9 @@ test('Agent keeps saved permissions separate from web review and navigates long 
   }))
   assert.equal((await scrollbar()).width, 'none')
   await panel.locator('[data-conversation-stats]').getByText('Manual', { exact: true }).waitFor()
+  // Radix still captures wheel events during the layout menu's exit animation.
+  await page.locator('[data-slot="dropdown-menu-content"]').waitFor({ state: 'detached' })
+  assert.ok(await transcript.evaluate(el => el.scrollTop < 20))
   await transcript.hover()
   await page.mouse.wheel(0, 480)
   await page.waitForFunction(el => el.scrollTop > 100, await transcript.elementHandle())
@@ -2074,4 +2529,159 @@ test('Main document filters fragments, resolves shared chapters and persists a f
   await below('Spell check')
   await page.keyboard.press('Escape')
   await below('Main document')
+})
+
+test('membership changes reach the open file, including an unacknowledged draft', async t => {
+  const request = context.request
+  const base = new URL(url).origin + '/api'
+  const email = 'second@lab.test'
+  const invite = await (await request.post(base + '/admin/invites', { data: { email } })).json()
+  const guest = await browser.newContext({ viewport: { width: 1360, height: 850 }, locale: 'en-US' })
+  guest.setDefaultTimeout(6000)
+  const owner = await context.newPage()
+  t.after(async () => { await guest.close(); await owner.close() })
+  assert.ok((await guest.request.post(base + '/invites/' + invite.token + '/accept', {
+    data: { name: 'Second', email, password: 'Testing-only-002' },
+  })).ok())
+  const project = await (await request.post(base + '/projects', { data: { name: 'Role testing' } })).json()
+  const members = base + '/projects/' + project.id + '/members'
+  const member = await (await request.post(members, { data: { email, role: 'editor' } })).json()
+  const change = async (role: string) => {
+    const res = await request.patch(members + '/' + member.userId, { data: { role } })
+    assert.equal(res.status(), 204)
+  }
+  const page = await guest.newPage()
+  page.on('pageerror', error => errors.push(error.message))
+  // Hold only the old session's updates. Reauthentication uses a fresh document session.
+  let pauseWrites = false
+  await page.routeWebSocket('**/api/collab', ws => {
+    const server = ws.connectToServer()
+    ws.onMessage(message => {
+      if (pauseWrites && Buffer.from(message).includes('private draft')) return
+      server.send(message)
+    })
+  })
+  for (const p of [owner, page]) {
+    await p.goto(new URL(url).origin + '/#/project/' + project.id)
+    await p.locator('.cm-content').first().waitFor()
+    await p.getByText('Saved', { exact: true }).waitFor()
+  }
+  const source = page.locator('.cm-content').first()
+  const readonly = page.getByText('Read only', { exact: true })
+  const insert = async (text: string) => {
+    await source.focus()
+    await page.keyboard.press('ControlOrMeta+Home')
+    await page.keyboard.insertText(text)
+  }
+  await insert('% synced\n')
+  await owner.locator('.cm-content').getByText('% synced', { exact: true }).first().waitFor()
+  await page.getByText('Saved', { exact: true }).waitFor()
+  await change('viewer')
+  await readonly.waitFor()
+  await source.waitFor()
+  await insert('read only test')
+  assert.doesNotMatch(await source.innerText(), /read only test/)
+  await change('editor')
+  await readonly.waitFor({ state: 'hidden' })
+  await page.getByText('Saved', { exact: true }).waitFor()
+  await insert('% restored\n')
+  await owner.locator('.cm-content').getByText('% restored', { exact: true }).first().waitFor()
+  await page.getByText('Saved', { exact: true }).waitFor()
+  pauseWrites = true
+  await insert('% private draft\n')
+  await page.getByText('Saving…', { exact: true }).waitFor()
+  await change('viewer')
+  await readonly.waitFor()
+  pauseWrites = false
+  const download = button(page, 'Download copy')
+  await download.waitFor()
+  await page.getByRole('link', { name: 'Back to workspace' }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).click()
+  await download.waitFor()
+  const file = page.waitForEvent('download')
+  await download.click()
+  assert.match(await fs.readFile(await (await file).path(), 'utf8'), /private draft/)
+  assert.doesNotMatch(await owner.locator('.cm-content').first().innerText(), /private draft/)
+  await change('editor')
+  await readonly.waitFor({ state: 'hidden' })
+  await page.getByText('Saved', { exact: true }).waitFor()
+  await insert('% edit again\n')
+  await owner.locator('.cm-content').getByText('% edit again', { exact: true }).first().waitFor()
+  assert.doesNotMatch(await owner.locator('.cm-content').first().innerText(), /private draft/)
+  await button(page, 'Discard draft').click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Discard' }).click()
+  await download.waitFor({ state: 'hidden' })
+  await change('reviewer')
+  await page.getByText('Reviewing', { exact: true }).first().waitFor()
+  await change('viewer')
+  await readonly.waitFor()
+  await change('editor')
+  await readonly.waitFor({ state: 'hidden' })
+  await page.getByText('Saved', { exact: true }).waitFor()
+})
+
+test('repeated navigation, visual paragraphs and reference retries', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  let lookups = 0
+  page.on('request', req => { if (req.url().endsWith('/references')) lookups++ })
+  const base = new URL(url).origin
+  const project = await (await page.request.post(base + '/api/projects', { data: { name: 'Navigation' } })).json()
+  const write = await page.request.put(base + '/api/projects/' + project.id + '/files/chapter.tex', {
+    data: 'First line\nSecond line\nThird line\n', headers: { 'content-type': 'text/plain' },
+  })
+  assert.ok(write.ok())
+  await page.goto(base + '/#/project/' + project.id)
+  const source = page.locator('.cm-content').first()
+  await source.waitFor()
+  for (let i = 0; i < 6; i++) {
+    for (const label of ['References', 'Review', 'Chat', 'Search', 'Files']) {
+      await button(page, label).click()
+      if (label === 'References') await page.getByRole('tab', { name: 'Cite' }).waitFor()
+    }
+    await page.getByRole('treeitem').filter({ hasText: i % 2 ? 'chapter.tex' : 'main.tex' }).click()
+    await source.getByText(i % 2 ? 'First line' : 'Hello, ColTex!', { exact: true }).first().waitFor()
+  }
+  assert.equal(lookups, 0)
+  await page.getByRole('radio', { name: 'Visual' }).click()
+  await page.getByText(/press Enter twice/).waitFor()
+  await source.focus()
+  await page.keyboard.press('ControlOrMeta+Home')
+  await page.keyboard.press('End')
+  await page.keyboard.press('Enter')
+  await page.keyboard.insertText('Continuation')
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Enter')
+  await page.keyboard.insertText('Next paragraph')
+  await page.getByRole('radio', { name: 'Code' }).click()
+  const lines = await source.locator('.cm-line').allTextContents()
+  assert.deepEqual(lines.slice(0, 4), ['First line', 'Continuation', '', 'Next paragraph'])
+  await button(page, 'References').click()
+  await page.getByRole('tab', { name: 'Add', exact: true }).click()
+  const query = page.getByRole('textbox', { name: 'Search for a paper' })
+  const id = '10.1000/test'
+  await page.route('**/references/search?*', route => route.fulfill({ json: {
+    hits: [{ source: 'crossref', id, doi: id, title: 'Sample work', authors: ['A. Author'], year: 2025, venue: null }],
+    unavailable: [],
+  } }))
+  let imports = 0
+  await page.route('**/references/doi', async route => {
+    imports++
+    if (imports === 1) return route.fulfill({ status: 400, json: { error: 'Could not reach doi.org' } })
+    return route.fulfill({ json: {
+      key: 'Sample_2025', path: 'references.bib', entry: '@article{Sample_2025,\n  title = {Sample work}\n}\n',
+    } })
+  })
+  await query.fill('Sample work')
+  await query.press('Enter')
+  const add = button(page, 'Add “Sample work”')
+  await add.click()
+  const failure = page.getByText('Could not reach doi.org', { exact: true })
+  await failure.waitFor()
+  await add.click()
+  await page.getByText(/Added Sample_2025/).waitFor()
+  assert.equal(await failure.isVisible(), false)
+  assert.equal(lookups, 1)
+  await page.getByText(/Journal missing/).waitFor()
+  assert.equal(imports, 2)
 })

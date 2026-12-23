@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ConfirmHost } from '@/components/confirm'
 import { ConvertDialogHost } from '@/components/ConvertDialog'
 import { CopyProjectDialogHost, RenameProjectDialogHost } from '@/components/shell/project-dialogs'
@@ -17,10 +17,10 @@ import { SetupPage } from './components/auth/SetupPage.tsx'
 import { UNAUTHORIZED_EVENT, api } from './lib/api.ts'
 import { authClient, type SessionUser } from './lib/auth.ts'
 import { useAiAvailable } from './lib/ai.ts'
-import { hasSavedLocale, resolveLocale, setLocale, useLocale } from './lib/i18n.ts'
+import { resolveLocale, setLocale, t, useLocale } from './lib/i18n.ts'
 import { useNotificationStream } from './lib/notifications.ts'
 import { navigate, useHashRoute } from './lib/router.ts'
-import { useAccountTheme } from './lib/theme.ts'
+import { useAccountAppearance } from './lib/theme.ts'
 import { loadAvatarHues } from './lib/avatar-colors.ts'
 
 // Heavy parts load on demand: the editor (CodeMirror, pdf.js) and the admin pages (charts).
@@ -96,15 +96,15 @@ function settingsPage(route: string, user: SessionUser): ReactNode {
   return <AccountSettingsPage user={user} />
 }
 
-function Routes() {
+export function App() {
+  const locale = useLocale()
   const route = useHashRoute()
   const session = authClient.useSession()
-  const [needsSetup, setNeedsSetup] = useState<boolean>()
+  const [needsSetup, setNeedsSetup] = useState<boolean | 'failed'>()
   const sessionLoaded = useRef(false)
   useNotificationStream(session.data?.user.id)
-  // Signed in: their account's theme; otherwise the default.
-  useAccountTheme(session.isPending ? undefined : (session.data?.user.id ?? null))
   const userId = session.data?.user.id
+  const appearanceReady = useAccountAppearance(session.isPending && !sessionLoaded.current ? undefined : (userId ?? null))
   useEffect(() => {
     if (!userId) return
     void loadAvatarHues()
@@ -120,14 +120,18 @@ function Routes() {
   }, [userId])
 
   useEffect(() => {
+    let cancelled = false
     api.setupStatus().then(
       s => {
-        // Setting up a new instance: the language it was installed in, unless this browser chose one.
-        if (s.needsSetup && s.language && !hasSavedLocale()) void setLocale(resolveLocale(s.language))
+        if (cancelled) return
+        if (typeof s?.needsSetup !== 'boolean') return setNeedsSetup('failed')
+        // Only the first administrator's setup wizard has an installer language.
+        if (s.needsSetup && s.language) void setLocale(resolveLocale(s.language)).catch(() => {})
         setNeedsSetup(s.needsSetup)
       },
-      () => setNeedsSetup(false),
+      () => { if (!cancelled) setNeedsSetup('failed') },
     )
+    return () => { cancelled = true }
   }, [])
 
   // An API call came back 401 (expired or revoked session): re-check the session.
@@ -144,22 +148,48 @@ function Routes() {
 
   // Only the first load waits: a refetch while signed out (each sign-in attempt makes one) must
   // not unmount the sign-in form, which would lose its second step.
-  if (!session.isPending) sessionLoaded.current = true
-  if (needsSetup === undefined || !sessionLoaded.current) return null
+  const sessionFailed = !sessionLoaded.current && !session.isPending && !!session.error && session.error.status !== 401
+  const failed = needsSetup === 'failed' || sessionFailed
+  if (!session.isPending && !failed) sessionLoaded.current = true
+  const connecting = needsSetup === undefined || !sessionLoaded.current || !appearanceReady
+  useLayoutEffect(() => {
+    const startup = document.getElementById('startup')
+    if (!startup) return
+    if (!failed && !connecting) return startup.remove()
+    startup.toggleAttribute('data-failed', failed)
+    document.getElementById('startup-status')!.textContent = failed ? t('Connection failed') : t('Connecting…')
+    const retry = document.getElementById('startup-retry') as HTMLButtonElement
+    retry.hidden = !failed
+    retry.querySelector('span')!.textContent = t('Try again')
+    retry.onclick = () => window.location.reload()
+  }, [connecting, failed])
+  if (failed) return null
+  if (connecting) return <Loading />
 
-  if (needsSetup) {
-    return (
-      <SetupPage
-        onDone={() => {
+  // Only the translated UI remounts. Session, setup and preferences stay loaded.
+  return (
+    <TooltipProvider delayDuration={300} key={locale}>
+      {needsSetup === true ? (
+        <SetupPage onDone={() => {
           setNeedsSetup(false)
           signedIn()
-        }}
-      />
-    )
-  }
+        }} />
+      ) : (
+        <Routes route={route} user={session.data?.user} signedIn={signedIn} />
+      )}
+      <Toaster position="bottom-right" richColors closeButton />
+      <ConfirmHost />
+      <ConvertDialogHost />
+      <CopyProjectDialogHost />
+      <RenameProjectDialogHost />
+      <PublishTemplateDialogHost />
+      <WordExportDialogHost />
+    </TooltipProvider>
+  )
+}
 
+function Routes({ route, user, signedIn }: { route: string; user?: SessionUser; signedIn: () => void }) {
   const invite = route.match(/^\/invite\/([\w-]+)/)
-  const user = session.data?.user
   if (invite && !user) return <AcceptInvitePage token={invite[1]!} onDone={signedIn} />
   if (!user) return <LoginPage onSignedIn={signedIn} />
 
@@ -188,22 +218,5 @@ function Routes() {
     <AppShell key={user.id} user={user} route={page}>
       <Suspense fallback={<Loading />}>{consolePage(page, user)}</Suspense>
     </AppShell>
-  )
-}
-
-export function App() {
-  // Switching the language remounts the app, so every label is rendered again.
-  const locale = useLocale()
-  return (
-    <TooltipProvider delayDuration={300} key={locale}>
-      <Routes />
-      <Toaster position="bottom-right" richColors closeButton />
-      <ConfirmHost />
-      <ConvertDialogHost />
-      <CopyProjectDialogHost />
-      <RenameProjectDialogHost />
-      <PublishTemplateDialogHost />
-      <WordExportDialogHost />
-    </TooltipProvider>
   )
 }

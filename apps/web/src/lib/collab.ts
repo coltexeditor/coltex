@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { ProjectRole } from '@coltex/shared'
+import { useEffect, useRef, useState } from 'react'
 import { HocuspocusProvider, HocuspocusProviderWebsocket } from '@hocuspocus/provider'
 import { toast } from 'sonner'
 import * as Y from 'yjs'
@@ -9,6 +10,8 @@ import { avatarHue, hueColor } from './avatar-colors.ts'
 /** Must match the server (apps/server/src/collab/server.ts). */
 const COLLAB_PATH = '/api/collab'
 const PROJECT_DOC = '~project'
+const ACCESS_CHANGED = 'coltex/access-changed'
+const ROLE_PREFIX = 'coltex/role:'
 export const TEXT_KEY = 'content'
 /** Close reason prefix when the server refuses a reviewer's untracked edit (apps/server/src/collab/server.ts). */
 const SUGGESTION_REFUSED = 'coltex/suggestion-refused'
@@ -84,6 +87,10 @@ export function useProjectPresence(
   me: CollabUser,
   openPath?: string,
 ) {
+  // Separate provider sessions keep late close/awareness frames from a former
+  // role or tab from getting routed to its replacement on the same socket.
+  const [liveRole, setLiveRole] = useState<ProjectRole>()
+  const [generation, setGeneration] = useState(0)
   const [peers, setPeers] = useState<Peer[]>([])
   const [treeVersion, setTreeVersion] = useState(0)
   const [reviewVersion, setReviewVersion] = useState(0)
@@ -95,9 +102,26 @@ export function useProjectPresence(
     if (!socket) return
     const provider = new HocuspocusProvider({
       websocketProvider: socket,
+      sessionAwareness: true,
       name: `${projectId}/${PROJECT_DOC}`,
       // Auth uses the session cookie sent with the WebSocket upgrade.
       token: 'cookie',
+      onStateless: ({ payload }) => {
+        if (!payload.startsWith(ROLE_PREFIX)) return
+        const role = ProjectRole.safeParse(payload.slice(ROLE_PREFIX.length))
+        if (role.success) setLiveRole(role.data)
+      },
+      onAuthenticationFailed: () => {
+        setLiveRole('viewer')
+        setConnected(false)
+      },
+      onClose: ({ event }) => {
+        // A logical close does not reconnect the underlying multiplexed socket.
+        if (event.reason === ACCESS_CHANGED) {
+          setLiveRole('viewer')
+          setGeneration(g => g + 1)
+        }
+      },
     })
     setProvider(provider)
     provider.attach()
@@ -126,13 +150,13 @@ export function useProjectPresence(
       provider.off('status', onStatus)
       provider.destroy()
     }
-  }, [socket, projectId])
+  }, [socket, projectId, generation])
 
   useEffect(() => {
     provider?.awareness?.setLocalState({ user: me, path: openPath })
   }, [provider, me, openPath])
 
-  return { peers, treeVersion, reviewVersion, chatVersion, connected }
+  return { liveRole, peers, treeVersion, reviewVersion, chatVersion, connected }
 }
 
 export type CollabDoc = {
@@ -149,40 +173,74 @@ export type CollabDoc = {
 export function useCollabDoc(
   socket: HocuspocusProviderWebsocket | undefined,
   projectId: string,
-  docId: string | undefined,
+  file: { docId: string; path: string } | undefined,
   me: CollabUser,
 ) {
+  const docId = file?.docId
+  const path = useRef(file?.path)
+  path.current = file?.path
+  const [copies, setCopies] = useState<{ path: string; text: string }[]>([])
   const [doc, setDoc] = useState<CollabDoc>()
-  const [unsynced, setUnsynced] = useState(0)
+  const [unsynced, setUnsynced] = useState(false)
   const [failed, setFailed] = useState<string>()
   /** Bumped to start over from the server's copy (after a refused edit). */
   const [generation, setGeneration] = useState(0)
 
   useEffect(() => {
     setDoc(undefined)
-    setUnsynced(0)
+    setUnsynced(false)
     setFailed(undefined)
     if (!socket || !docId) return
     const ydoc = new Y.Doc()
     const ytext = ydoc.getText(TEXT_KEY)
+    // Initial sync also increments the provider counter. Only keep copies for
+    // local changes, and never merge an unconfirmed copy back on rejoining.
+    let dirty = false
+    const keepCopy = () => {
+      if (dirty) {
+        const copy = { path: path.current ?? docId, text: ytext.toString() }
+        setCopies(prev => [...prev, copy])
+        dirty = false
+      }
+      setDoc(undefined)
+      setUnsynced(false)
+    }
+    const rejoin = () => {
+      keepCopy()
+      setGeneration(g => g + 1)
+    }
     const provider = new HocuspocusProvider({
       websocketProvider: socket,
+      sessionAwareness: true,
       name: `${projectId}/${docId}`,
       document: ydoc,
       token: 'cookie',
       // Undo covers tracked-change records too, so undoing a tracked edit also drops its record.
       onSynced: () => setDoc(prev => prev ?? { ydoc, ytext, provider, undoManager: new Y.UndoManager([ytext, changesMap(ydoc)]) }),
-      onUnsyncedChanges: ({ number }) => setUnsynced(number),
+      onUnsyncedChanges: ({ number }) => {
+        if (number === 0) dirty = false
+        // The UI and tab switch guard only need the pending/acknowledged boundary.
+        setUnsynced(number > 0)
+      },
+      onAuthenticated: ({ scope }) => {
+        // The role may also have changed while the socket was offline.
+        if (scope === 'readonly' && dirty) rejoin()
+      },
       // Hocuspocus sends `permission-denied` unless the server gave a reason of its own.
-      onAuthenticationFailed: ({ reason }) =>
-        setFailed(!reason || reason === 'permission-denied' ? 'Access denied' : reason),
+      onAuthenticationFailed: ({ reason }) => {
+        keepCopy()
+        setFailed(!reason || reason === 'permission-denied' ? 'Access denied' : reason)
+      },
       onClose: ({ event }) => {
-        // The refused edit lives on in this copy and would be re-sent: drop the copy.
+        if (event.reason === ACCESS_CHANGED) rejoin()
         if (event.reason?.startsWith(SUGGESTION_REFUSED)) {
           toast.error('That edit was not saved: reviewers can only suggest tracked changes. The file was reloaded.')
-          setGeneration(g => g + 1)
+          rejoin()
         }
       },
+    })
+    ydoc.on('update', (_, origin) => {
+      if (origin !== provider) dirty = true
     })
     provider.attach()
     provider.awareness?.setLocalStateField('user', me)
@@ -196,5 +254,5 @@ export function useCollabDoc(
 
   // During a tab change the previous effect has not been cleaned up yet.
   const current = doc?.provider.configuration.name === `${projectId}/${docId}` ? doc : undefined
-  return { doc: current, unsynced, failed }
+  return { doc: current, unsynced, failed, copy: copies[0], dismissCopy: () => setCopies(prev => prev.slice(1)) }
 }

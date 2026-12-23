@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { motion } from 'motion/react'
-import { ChevronRight, Download, Ellipsis, FileText, Paperclip, Pencil, Sparkles, Trash2 } from 'lucide-react'
+import { ChevronRight, Download, Ellipsis, FileText, Paperclip, Pencil, Bot, Trash2 } from 'lucide-react'
 import type { AiSkill } from '@coltex/shared'
 import { api } from '@/lib/api'
 import { formatBytes, timeAgo } from '@/lib/format'
@@ -63,7 +63,7 @@ export function SkillDetail({ base, skill, canEdit, onEdit, onDelete, onImprove 
           )}
           {editable && (
             <Button size="sm" variant="outline" onClick={onImprove}>
-              <Sparkles /> {t('Improve in chat')}
+              <Bot /> {t('Improve in chat')}
             </Button>
           )}
           <DropdownMenu>

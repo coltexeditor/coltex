@@ -133,6 +133,22 @@ export abstract class AgentChat {
     return this.agent?.state.messages ?? this.restored ?? []
   }
 
+  /** Totals cover the Agent calls in the transcript, not separate routing
+   * or summarisation requests. An old summary without a subtotal cannot
+   * be reconstructed from the size of its replacement context. */
+  protected conversationTokens(): number | null {
+    const summary = this.items.findLast(i => i.kind === 'compacted')
+    let total = summary ? summary.conversationTokens : 0
+    if (total == null) return null
+    for (const m of this.transcript()) {
+      if (m.role !== 'assistant') continue
+      const count = contextTokens(m.usage)
+      if (!count || !Number.isSafeInteger(count)) return null
+      total += count
+    }
+    return total
+  }
+
   /** Read the last request only, including on reopening a saved chat. */
   protected lastRequestMetrics() {
     const last = this.transcript().findLast(m => m.role === 'assistant')

@@ -15,7 +15,7 @@ export function useFileTabs(projectId: string, socket: Parameters<typeof useColl
   const active = activeTab(tabs)
   const doc = active?.docId ? { path: active.path, docId: active.docId } : undefined
   const binaryPath = doc ? undefined : active?.path
-  const { doc: shared, unsynced, failed } = useCollabDoc(socket, projectId, doc?.docId, me)
+  const { doc: shared, unsynced, failed, copy, dismissCopy } = useCollabDoc(socket, projectId, doc, me)
   const positions = useRef(new Map<string, Position>())
   const sequence = useRef(0)
   const [target, setTarget] = useState<Target>()
@@ -81,7 +81,7 @@ export function useFileTabs(projectId: string, socket: Parameters<typeof useColl
   }, [])
   const move = useCallback((from: string, to: string) => setTabs(prev => moveBinaries(prev, from, to)), [])
   return {
-    tabs, doc, binaryPath, shared, unsynced, failed, open, close, syncTree,
+    tabs, doc, binaryPath, shared, unsynced, failed, copy, dismissCopy, open, close, syncTree,
     openRange: (path: string, from: number, to: number) => open(path, undefined, false, { from, to }),
     move,
     reorder: (from: string, to: string) => setTabs(prev => reorder(prev, from, to)),

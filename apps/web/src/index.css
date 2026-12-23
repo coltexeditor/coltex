@@ -704,3 +704,8 @@
   font-family: var(--font-sans);
   font-size: var(--text-xs);
 }
+
+/* Radix portals the list to the body and updates data-side on collision. */
+body:has([data-admin-menu][data-side='top']) [data-admin-trigger][aria-expanded='true'] > svg:last-child {
+  rotate: 180deg;
+}

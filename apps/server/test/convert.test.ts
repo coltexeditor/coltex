@@ -87,6 +87,26 @@ describe('journal template conversion', () => {
     assert.equal(history.versions[0].kind, 'convert')
   })
 
+  test('Elsevier reports do not repeat prompts for missing metadata after it was supplied', async () => {
+    const { id } = (await call(owner, 'POST', '/projects', { name: 'No author' })).json()
+    const source = '\\documentclass{article}\n\\begin{document}\nSample\n\\end{document}\n'
+    await call(owner, 'PUT', '/projects/' + id + '/files/main.tex', source, 'text/plain')
+    const endpoint = '/projects/' + id + '/convert'
+    const analysis = (await call(owner, 'GET', endpoint)).json() as ConvertAnalysis
+    assert.match(analysis.notes.join(' '), /No authors found/)
+    assert.match(analysis.notes.join(' '), /No \\title found/)
+    const response = await call(owner, 'POST', endpoint, {
+      target: 'elsevier', name: 'Reviewed paper', options: { journal: 'Journal of Testing' },
+      metadata: { ...analysis.metadata, title: 'Test title', authors: [{ name: 'Test Author', affiliations: [] }] },
+    })
+    assert.equal(response.statusCode, 201, response.body)
+    const report = response.json() as ConvertReport
+    assert.doesNotMatch(report.notes.map(n => n.text).join(' '), /No authors found|No \\title found/)
+    const copy = (await call(owner, 'GET', '/projects/' + report.projectId + '/files/main.tex')).body
+    for (const text of ['Test title', 'Test Author', 'Journal of Testing']) assert.ok(copy.includes(text))
+    assert.equal((await call(owner, 'GET', '/projects/' + id + '/files/main.tex')).body, source)
+  })
+
   test('viewers convert into a project of their own', async () => {
     const a = (await call(viewer, 'GET', `/projects/${projectId}/convert`)).json() as ConvertAnalysis
     const res = await call(viewer, 'POST', `/projects/${projectId}/convert`, { target: 'lncs', name: 'Mine', metadata: a.metadata })

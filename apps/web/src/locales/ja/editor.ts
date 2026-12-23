@@ -1,5 +1,9 @@
 // Japanese messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'Unconfirmed edits in {path}. Download a copy before leaving.': '{path} の変更は保存を確認できていません。移動する前にコピーをダウンロードしてください。',
+  'Download copy': 'コピーをダウンロード',
+  'In normal text, press Enter twice to start a new paragraph in the PDF.': '通常の本文では Enter を 2 回押すと、PDF で新しい段落になります。',
+  'Journal missing. Check the entry before citing.': '雑誌名がありません。引用する前に項目を確認してください。',
   'From previous': '前の版から',
   'To current': '現在の版まで',
   'Empty project': '空のプロジェクト',

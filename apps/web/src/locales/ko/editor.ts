@@ -1,5 +1,9 @@
 // Korean messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'Unconfirmed edits in {path}. Download a copy before leaving.': '{path}의 변경 사항이 저장되었는지 확인되지 않았습니다. 나가기 전에 사본을 다운로드하세요.',
+  'Download copy': '사본 다운로드',
+  'In normal text, press Enter twice to start a new paragraph in the PDF.': '일반 본문에서 Enter 키를 두 번 누르면 PDF에서 새 단락이 시작됩니다.',
+  'Journal missing. Check the entry before citing.': '학술지 이름이 없습니다. 인용하기 전에 항목을 확인하세요.',
   'From previous': '이전 버전부터',
   'To current': '현재 버전까지',
   'Empty project': '빈 프로젝트',

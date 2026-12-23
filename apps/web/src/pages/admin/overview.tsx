@@ -333,6 +333,37 @@ const CompileChart = memo(function CompileChart({ history }: { history: MonitorH
   )
 })
 
+/** Only the clock ticks every second. The tooltip reports the last successful poll. */
+function LiveClock({ updated, failed }: { updated?: Date; failed: boolean }) {
+  const [now, setNow] = useState(() => new Date())
+  useEffect(() => {
+    const tick = () => setNow(new Date())
+    let timer: number | undefined
+    const refresh = () => {
+      clearInterval(timer)
+      if (document.visibilityState === 'visible') {
+        tick()
+        timer = window.setInterval(tick, 1000)
+      }
+    }
+    refresh()
+    document.addEventListener('visibilitychange', refresh)
+    return () => {
+      document.removeEventListener('visibilitychange', refresh)
+      clearInterval(timer)
+    }
+  }, [])
+  return (
+    <Badge variant="outline" className="gap-2 px-3 py-1 text-xs font-normal text-muted-foreground tabular-nums"
+      title={updated && t('Live · updated {time}', { time: updated.toLocaleTimeString(intlLocale()) })}>
+      <StatusDot tone={failed ? 'down' : updated ? 'ok' : 'warn'} />
+      {failed ? t('Connection failed') : updated ? (
+        <time dateTime={now.toISOString()}>{t('Live · {time}', { time: now.toLocaleTimeString(intlLocale()) })}</time>
+      ) : t('Connecting…')}
+    </Badge>
+  )
+}
+
 /** Monitoring: services, resources and activity of this instance, refreshed live. */
 export function AdminOverviewPage() {
   const { stats, error, updated } = useLiveStats()
@@ -344,10 +375,7 @@ export function AdminOverviewPage() {
       <PageHeader
         actions={
           <div className="flex flex-wrap items-center gap-3">
-            <Badge variant="outline" className="gap-2 px-3 py-1 text-xs font-normal text-muted-foreground">
-              <StatusDot tone={error ? 'down' : stats ? 'ok' : 'warn'} />
-              {updated ? t('Live · updated {time}', { time: updated.toLocaleTimeString(intlLocale()) }) : t('Connecting…')}
-            </Badge>
+            <LiveClock updated={updated} failed={!!error} />
             <Tabs value={range} onValueChange={v => setRange(v as MonitorRange)}>
               <TabsList>
                 {RANGES.map(r => (

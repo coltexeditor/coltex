@@ -731,7 +731,6 @@ export function extractPaper(input: string, read?: (path: string) => string | un
   const title = titleHit?.args[0] ? clean(titleHit.args[0].inner) : ''
   const shortTitle = titleHit?.opts[0] ? clean(titleHit.opts[0].inner) : findMacros(m, src, 'titlerunning', { args: 1 }, 0, frontEnd)[0]?.args[0]?.inner
   remove(titleHit)
-  if (!title) notes.push('No \\title found; fill it in before converting.')
 
   // ---- authors and affiliations ----
   const table = new AffiliationTable()
@@ -852,7 +851,6 @@ export function extractPaper(input: string, read?: (path: string) => string | un
       if (!removed.some(r => r.start <= h.start && h.end <= r.end) && h.start < bodyStart) remove(h)
     }
   }
-  if (!authors.length) notes.push('No authors found; add them before converting.')
 
   // ---- abstract and keywords ----
   let abstract = ''

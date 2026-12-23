@@ -1,5 +1,7 @@
 // The interface languages (no DOM or React here: the i18n check script reads it too).
 
+import type { InterfaceLocale } from '@coltex/shared'
+
 /** The interface languages, named in their own language (the same set as browser-translate's). */
 export const LOCALE_LABELS = {
   'zh-CN': '简体中文',
@@ -16,7 +18,7 @@ export const LOCALE_LABELS = {
   tr: 'Türkçe',
   vi: 'Tiếng Việt',
   id: 'Bahasa Indonesia',
-} as const
+} as const satisfies Record<InterfaceLocale, string>
 
 export type Locale = keyof typeof LOCALE_LABELS
 

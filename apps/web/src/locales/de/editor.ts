@@ -1,5 +1,9 @@
 // German messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'Unconfirmed edits in {path}. Download a copy before leaving.': 'Änderungen in {path} sind unbestätigt. Vor dem Verlassen eine Kopie herunterladen.',
+  'Download copy': 'Kopie herunterladen',
+  'In normal text, press Enter twice to start a new paragraph in the PDF.': 'Im Fließtext beginnt nach zweimaligem Drücken der Eingabetaste ein neuer Absatz im PDF.',
+  'Journal missing. Check the entry before citing.': 'Zeitschrift fehlt. Eintrag vor dem Zitieren prüfen.',
   'From previous': 'Ab Vorgänger',
   'To current': 'Bis jetzt',
   'Empty project': 'Leeres Projekt',

@@ -6,7 +6,8 @@ import type { Db } from '../db/client.ts'
 import { aiSkillChats } from '../db/schema.ts'
 import { ForbiddenError } from '../errors.ts'
 import { AgentChat, ChatCache, shortId, STEP_LIMIT_NOTICE, stepLimit, type SavedChat } from './chat.ts'
-import { languageNote, workshopPrompt } from './prompt.ts'
+import { languageNote, userMessage, workshopPrompt } from './prompt.ts'
+import { conversationTitle } from './conversations.ts'
 import { estimateTokens } from './compact.ts'
 import { modelInfo, type AiService, type MessagePlan } from './service.ts'
 import { saveDraftedSkill, type SkillStore } from './skills.ts'
@@ -63,6 +64,7 @@ export class SkillWorkshop extends AgentChat {
     const model = this.agent?.state.model
     return {
       id: this.id,
+      title: this.items.some(i => i.kind === 'user') ? conversationTitle(this.items) : undefined,
       running: this.running,
       phase: this.phase,
       items: this.items,
@@ -70,6 +72,7 @@ export class SkillWorkshop extends AgentChat {
       lastApplied: null,
       model: model ? modelInfo(model) : null,
       contextTokens: this.context,
+      conversationTokens: this.conversationTokens(),
       ...this.lastRequestMetrics(),
     }
   }
@@ -81,9 +84,9 @@ export class SkillWorkshop extends AgentChat {
       .catch(() => {})
   }
 
-  private async ensureAgent(user: SessionUser, body: AiMessageBody, signal: AbortSignal): Promise<{ agent: Agent; plan: MessagePlan }> {
-    const tokens = (this.context ?? estimateTokens(this.transcript())) + Math.ceil(body.text.length / 4)
-    const plan = await this.ai.planMessage(user, body.preference, { text: body.text, context: '', tokens, kind: 'skills' }, this.lastTier, (model, usage) =>
+  private async ensureAgent(user: SessionUser, body: AiMessageBody, text: string, signal: AbortSignal): Promise<{ agent: Agent; plan: MessagePlan }> {
+    const tokens = (this.context ?? estimateTokens(this.transcript())) + Math.ceil(text.length / 4)
+    const plan = await this.ai.planMessage(user, body.preference, { text: body.text, context: body.quotes?.some(q => 'replyId' in q) ? 'a quoted reply' : '', tokens, kind: 'skills' }, this.lastTier, (model, usage) =>
       this.recordUsage(model, usage), signal)
     signal.throwIfAborted()
     if (!plan) throw new ForbiddenError('No AI model is available to you')
@@ -120,9 +123,15 @@ export class SkillWorkshop extends AgentChat {
   async send(body: AiMessageBody, user: SessionUser): Promise<void> {
     return this.startTurn(async signal => {
       this.skills = await this.deps.skills.available(this.userId)
-      const { agent, plan } = await this.ensureAgent(user, body, signal)
+      // Only excerpts of replies belong in this chat. Never attach project data or tools.
+      const quotes = body.quotes?.filter(q => 'replyId' in q) ?? []
+      const { text, attachments } = userMessage({ text: body.text, quotes }, [])
+      const { agent, plan } = await this.ensureAgent(user, body, text, signal)
       return async () => {
-        this.upsert({ kind: 'user', id: shortId(), text: body.text.trim(), attachments: [] })
+        this.upsert({
+          kind: 'user', id: shortId(), text: body.text.trim(), attachments,
+          quotePreviews: quotes.map(q => q.text.length > 160 ? q.text.slice(0, 160) + '…' : q.text),
+        })
         this.toolCalls = 0
         let cutOff = false
         const guard = () => {
@@ -132,7 +141,7 @@ export class SkillWorkshop extends AgentChat {
         }
         const note = body.language && body.language !== this.toldLanguage ? `[${languageNote(body.language)}]\n\n` : ''
         if (body.language) this.toldLanguage = body.language
-        await this.prompt(agent, plan, signal, guard, async () => ({ text: note + body.text.trim() }))
+        await this.prompt(agent, plan, signal, guard, async () => ({ text: note + text }))
         if (cutOff) this.notice('info', STEP_LIMIT_NOTICE)
       }
     }, () => this.persist())

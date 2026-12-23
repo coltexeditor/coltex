@@ -131,6 +131,10 @@ export class ConvertService {
   async analyze(project: ProjectMeta): Promise<ConvertAnalysis> {
     const { main, text } = await this.load(project)
     const paper = this.extract(main, text, project.rootFile)
+    // These prompts describe the initial form, not the reviewed metadata used to render the copy.
+    const notes = [...paper.notes]
+    if (!paper.title) notes.push('No \\title found; fill it in before converting.')
+    if (!paper.authors.length) notes.push('No authors found; add them before converting.')
     return {
       rootFile: project.rootFile,
       sourceClass: paper.sourceClass,
@@ -145,7 +149,7 @@ export class ConvertService {
       },
       hints: paper.hints,
       bibliography: paper.bibliography.kind,
-      notes: paper.notes,
+      notes,
       targets: TARGETS.map(t => ({
         id: t.id,
         label: t.label,

@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { motion } from 'motion/react'
+import { PageHeader } from '@/components/shell/app-shell'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { toast } from 'sonner'
 import type { BackupConfig, BackupConfigPatch, BackupRun, BackupSchedule, BackupState } from '@coltex/shared'
 import { confirmDialog } from '@/components/confirm'
-import { PageHeader } from '@/components/shell/app-shell'
+import { AdminSelect } from './admin-select'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { Field, FieldDescription, FieldLabel } from '@/components/ui/field'
+import { Field, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { SelectItem } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -89,12 +89,10 @@ export function AdminBackupsPage() {
 
   if (!state || !form) {
     return (
-      <>
-        <div className="grid gap-6 grid-cols-1 lg:grid-cols-[26rem_minmax(0,1fr)]">
-          <Skeleton className="h-[34rem] rounded-xl" />
-          <Skeleton className="h-64 rounded-xl" />
-        </div>
-      </>
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[26rem_minmax(0,1fr)]">
+        <Skeleton className="h-[30rem] rounded-xl" />
+        <Skeleton className="h-64 rounded-xl" />
+      </div>
     )
   }
 
@@ -105,10 +103,12 @@ export function AdminBackupsPage() {
 
   const save = async (e: FormEvent) => {
     e.preventDefault()
+    if (saving || testing || !dirty) return
     setSaving(true)
     try {
       const saved = await api.saveBackup(patch)
       setForm(formFrom(saved))
+      setState(s => s && { ...s, config: saved })
       await load()
       toast.success(t('Backup settings saved'))
     } catch (err) {
@@ -151,38 +151,43 @@ export function AdminBackupsPage() {
     })
     if (!ok) return
     try {
+      setSaving(true)
       await api.saveBackup({ encryptionPassword: null })
+      set('encryption', '')
       await load()
     } catch (err) {
       toast.error((err as Error).message)
+    } finally {
+      setSaving(false)
     }
   }
 
   const zoneNote = config.schedule !== 'off' && config.timeZone !== browserZone() && !patch.timeZone
+  const busy = testing || saving
 
   return (
     <>
       <PageHeader
         actions={
-          <Button onClick={() => void runNow()} disabled={!config.url || running || starting || dirty}>
+          <Button onClick={() => void runNow()} disabled={!config.url || running || starting || dirty || saving}>
             {(running || starting) && <Spinner />} {running ? t('Backing up…') : t('Back up now')}
           </Button>
         }
       />
 
       <div className="grid gap-6 grid-cols-1 lg:grid-cols-[26rem_minmax(0,1fr)]">
-        <Card data-setting="webdav">
+        <Card data-setting="webdav" className="min-w-0">
           <CardHeader>
             <CardTitle>{t('WebDAV backup')}</CardTitle>
           </CardHeader>
           <CardContent>
-            <form onSubmit={e => void save(e)} className="grid gap-4">
+            <form onSubmit={save} className="@container grid grid-cols-1 gap-4">
               <Field>
                 <FieldLabel htmlFor="dav-url">{t('Folder URL')}</FieldLabel>
                 <Input
                   id="dav-url"
                   type="url"
-                  placeholder="https://cloud.example.org/remote.php/dav/files/me/ColTex/"
+                  placeholder="https://cloud.example.org/ColTex/"
                   value={form.url}
                   onChange={e => set('url', e.target.value)}
                 />
@@ -206,101 +211,58 @@ export function AdminBackupsPage() {
               </div>
 
               <Field>
-                <FieldLabel htmlFor="dav-encryption">{t('Encryption password')}</FieldLabel>
+                <div className="flex flex-wrap items-center justify-between gap-x-2">
+                  <FieldLabel htmlFor="dav-encryption">{t('Encryption password')}</FieldLabel>
+                  {config.encrypted && (
+                    <button type="button" className="text-sm text-primary hover:underline" disabled={busy} onClick={() => void turnOffEncryption()}>
+                      {t('Turn off encryption')}
+                    </button>
+                  )}
+                </div>
                 <Input
                   id="dav-encryption"
+                  aria-describedby={form.encryption ? 'encryption-hint' : undefined}
+                  minLength={8}
                   type="password"
                   autoComplete="new-password"
                   placeholder={config.encrypted ? t('Saved; type a new one to change it') : t('Optional, at least 8 characters')}
                   value={form.encryption}
                   onChange={e => set('encryption', e.target.value)}
                 />
-                <FieldDescription>
-                  {t('Encrypted backups (AES-256) also contain the instance secret, so connected AI providers keep working after a restore. Keep this password somewhere else: without it a backup can’t be opened.')}
-                  {config.encrypted && (
-                    <>
-                      {' '}
-                      <button type="button" className="text-primary underline-offset-4 hover:underline" onClick={() => void turnOffEncryption()}>
-                        {t('Turn off encryption')}
-                      </button>
-                    </>
-                  )}
-                </FieldDescription>
+                {form.encryption && (
+                  <p id="encryption-hint" className="text-sm text-muted-foreground">
+                    {t('Keep this password to restore your backups.')}
+                  </p>
+                )}
               </Field>
 
-              <div className="grid grid-cols-2 gap-3">
-                <Field>
-                  <FieldLabel>{t('Schedule')}</FieldLabel>
-                  <Select value={form.schedule} onValueChange={v => set('schedule', v as BackupSchedule)}>
-                    <SelectTrigger className="w-full">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="off">{t('Only when started')}</SelectItem>
-                      <SelectItem value="daily">{t('Every day')}</SelectItem>
-                      <SelectItem value="weekly">{t('Every week')}</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </Field>
-                <Field>
-                  <FieldLabel>{t('Keep')}</FieldLabel>
-                  <Select value={String(form.keep)} onValueChange={v => set('keep', Number(v))}>
-                    <SelectTrigger className="w-full">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {KEEP.map(n => (
-                        <SelectItem key={n} value={String(n)}>
-                          {plural(n, 'Latest backup', 'Latest {n} backups')}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </Field>
+              <div className="grid grid-cols-1 gap-3 @min-[22rem]:grid-cols-2">
+                <AdminSelect label={t('Schedule')} value={form.schedule} onChange={v => set('schedule', v as BackupSchedule)}>
+                  <SelectItem value="off">{t('Only when started')}</SelectItem>
+                  <SelectItem value="daily">{t('Every day')}</SelectItem>
+                  <SelectItem value="weekly">{t('Every week')}</SelectItem>
+                </AdminSelect>
+                <AdminSelect label={t('Keep')} value={String(form.keep)} onChange={v => set('keep', Number(v))}>
+                  {KEEP.map(n => <SelectItem key={n} value={String(n)}>{plural(n, 'Latest backup', 'Latest {n} backups')}</SelectItem>)}
+                </AdminSelect>
+                {form.schedule === 'weekly' && (
+                  <AdminSelect label={t('Day')} value={String(form.weekday)} onChange={v => set('weekday', Number(v))}>
+                    {[1, 2, 3, 4, 5, 6, 0].map(d => <SelectItem key={d} value={String(d)}>{weekdayName(d)}</SelectItem>)}
+                  </AdminSelect>
+                )}
+                {form.schedule !== 'off' && (
+                  <AdminSelect label={t('Time')} value={String(form.hour)} onChange={v => set('hour', Number(v))}>
+                    {Array.from({ length: 24 }, (_, h) => <SelectItem key={h} value={String(h)}>{hourLabel(h)}</SelectItem>)}
+                  </AdminSelect>
+                )}
               </div>
-              {form.schedule !== 'off' && (
-                <motion.div initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2 }} className="grid grid-cols-2 gap-3">
-                  {form.schedule === 'weekly' && (
-                    <Field>
-                      <FieldLabel>{t('Day')}</FieldLabel>
-                      <Select value={String(form.weekday)} onValueChange={v => set('weekday', Number(v))}>
-                        <SelectTrigger className="w-full">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {[1, 2, 3, 4, 5, 6, 0].map(d => (
-                            <SelectItem key={d} value={String(d)}>
-                              {weekdayName(d)}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </Field>
-                  )}
-                  <Field>
-                    <FieldLabel>{t('Time')}</FieldLabel>
-                    <Select value={String(form.hour)} onValueChange={v => set('hour', Number(v))}>
-                      <SelectTrigger className="w-full">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {Array.from({ length: 24 }, (_, h) => (
-                          <SelectItem key={h} value={String(h)}>
-                            {hourLabel(h)}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </Field>
-                </motion.div>
-              )}
               {zoneNote && <p className="-mt-2 text-[13px] text-muted-foreground">{t('Times are in {zone}.', { zone: config.timeZone })}</p>}
 
               <div className="flex justify-end gap-2 pt-1">
-                <Button type="button" variant="outline" disabled={testing || !form.url.trim()} onClick={() => void test()}>
+                <Button type="button" variant="outline" disabled={busy || !form.url.trim()} onClick={() => void test()}>
                   {testing && <Spinner />} {t('Test connection')}
                 </Button>
-                <Button type="submit" disabled={saving || !dirty}>
+                <Button type="submit" disabled={busy || !dirty}>
                   {saving && <Spinner />} {t('Save')}
                 </Button>
               </div>
@@ -309,7 +271,7 @@ export function AdminBackupsPage() {
         </Card>
 
         {/* As tall as the settings beside it: the list of backups takes the rest. */}
-        <div className="flex flex-col gap-6">
+        <div className="flex min-w-0 flex-col gap-6">
           <Card data-setting="storage" className="gap-3">
             <CardHeader>
               <CardTitle>{t('Project files')}</CardTitle>
@@ -326,21 +288,20 @@ export function AdminBackupsPage() {
             </CardContent>
           </Card>
 
-          <Card data-setting="backups" className="flex-1 gap-0 overflow-hidden pb-0">
+          <Card data-setting="backups" className="@container flex-1 gap-0 overflow-hidden pb-0">
             <CardHeader className="pb-4">
               <CardTitle>{t('Recent backups')}</CardTitle>
-              <CardDescription>
-                {state.nextRun ? t('Next scheduled backup: {when}.', { when: dateTime(state.nextRun) }) : t('No backups are scheduled.')}{' '}
-                {t('To restore one, see “Backups” in docs/operations.md.')}
-              </CardDescription>
+              {state.nextRun && (
+                <CardDescription>{t('Next scheduled backup: {when}.', { when: dateTime(state.nextRun) })}</CardDescription>
+              )}
             </CardHeader>
             <Table>
               <TableHeader>
                 <TableRow className="bg-muted/40 hover:bg-muted/40">
                   <TableHead className="pl-6">{t('Started')}</TableHead>
                   <TableHead>{t('Status')}</TableHead>
-                  <TableHead className="max-md:hidden">{t('Size')}</TableHead>
-                  <TableHead className="max-md:hidden">{t('File')}</TableHead>
+                  <TableHead className="@max-xl:hidden">{t('Size')}</TableHead>
+                  <TableHead className="@max-xl:hidden">{t('File')}</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -367,11 +328,14 @@ function RunRow({ run }: { run: BackupRun }) {
   const seconds = run.finishedAt ? Math.max(1, Math.round((Date.parse(run.finishedAt) - Date.parse(run.startedAt)) / 1000)) : null
   return (
     <TableRow className="align-top">
-      <TableCell className="pl-6">
+      <TableCell className="pl-6 whitespace-normal">
         <div>{dateTime(run.startedAt)}</div>
         <div className="text-[13px] text-muted-foreground">
           {t(TRIGGER[run.trigger])}
           {seconds !== null && ` · ${seconds < 60 ? t('{n} s', { n: seconds }) : t('{n} min', { n: Math.round(seconds / 60) })}`}
+        </div>
+        <div className="text-xs wrap-anywhere text-muted-foreground @xl:hidden">
+          {run.file} {run.bytes !== null && formatBytes(run.bytes)}
         </div>
       </TableCell>
       <TableCell className="whitespace-normal">
@@ -388,8 +352,8 @@ function RunRow({ run }: { run: BackupRun }) {
         {run.error && <div className="mt-1 max-w-md text-[13px] break-words text-destructive">{run.error}</div>}
         {run.projects !== null && <div className="text-[13px] text-muted-foreground">{plural(run.projects, '{n} project', '{n} projects')}</div>}
       </TableCell>
-      <TableCell className="tabular-nums max-md:hidden">{run.bytes !== null ? formatBytes(run.bytes) : '—'}</TableCell>
-      <TableCell className="font-mono text-[13px] text-muted-foreground max-md:hidden">{run.file ?? '—'}</TableCell>
+      <TableCell className="tabular-nums @max-xl:hidden">{run.bytes !== null ? formatBytes(run.bytes) : '—'}</TableCell>
+      <TableCell className="font-mono text-[13px] break-all whitespace-normal text-muted-foreground @max-xl:hidden">{run.file ?? '—'}</TableCell>
     </TableRow>
   )
 }

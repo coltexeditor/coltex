@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { Check, History, KeyRound, Mail, ShieldCheck, User } from 'lucide-react'
+import { Camera, Check, History, KeyRound, Mail, ShieldCheck, Trash2, User } from 'lucide-react'
 import { toast } from 'sonner'
 import { AVATAR_SIZE, passwordProblem } from '@coltex/shared'
 import { PasswordInput } from '@/components/auth/PasswordInput'
@@ -7,6 +7,8 @@ import { PasswordStrength } from '@/components/auth/PasswordStrength'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
@@ -41,7 +43,7 @@ async function readPhoto(file: File) {
   }
 }
 
-function PhotoPicker({ id }: { id: string }) {
+function PhotoPicker({ id, name }: { id: string; name: string }) {
   useAvatarHues()
   const input = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState(false)
@@ -57,17 +59,39 @@ function PhotoPicker({ id }: { id: string }) {
       setBusy(false)
     }
   }
+  const hasPhoto = !!avatarUrl(id)
+  const label = hasPhoto ? t('Change photo') : t('Upload photo')
+  const pick = () => input.current?.click()
+  const avatar = (
+    <button type="button" className="group relative block rounded-full outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+      disabled={busy} aria-label={label} aria-busy={busy} onClick={hasPhoto ? undefined : pick}>
+      <UserAvatar id={id} name={name} className="size-16 transition-opacity group-hover:opacity-85" />
+      <span className="absolute -right-0.5 -bottom-0.5 grid size-6 place-items-center rounded-full border bg-card text-foreground shadow-xs ring-2 ring-card transition-colors group-hover:text-primary">
+        {busy ? <Spinner className="size-3.5" /> : <Camera className="size-3.5" />}
+      </span>
+    </button>
+  )
   return (
-    <div data-setting="photo" className="flex flex-wrap items-center gap-2">
+    <div data-setting="photo" className="shrink-0 rounded-full">
       <input type="file" hidden ref={input} accept="image/png,image/jpeg,image/webp" onChange={e => {
         const file = e.target.files?.[0]
         e.target.value = ''
         if (file) void change(file)
       }} />
-      <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => input.current?.click()}>
-        {busy && <Spinner />}{avatarUrl(id) ? t('Change photo') : t('Upload photo')}
-      </Button>
-      {avatarUrl(id) && <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => void change()}>{t('Remove photo')}</Button>}
+      <Tooltip>
+        <DropdownMenu>
+          <TooltipTrigger asChild>
+            {hasPhoto ? <DropdownMenuTrigger asChild>{avatar}</DropdownMenuTrigger> : avatar}
+          </TooltipTrigger>
+          {hasPhoto && (
+            <DropdownMenuContent align="start">
+              <DropdownMenuItem onSelect={pick}><Camera />{t('Change photo')}</DropdownMenuItem>
+              <DropdownMenuItem variant="destructive" onSelect={() => void change()}><Trash2 />{t('Remove photo')}</DropdownMenuItem>
+            </DropdownMenuContent>
+          )}
+        </DropdownMenu>
+        <TooltipContent>{label}</TooltipContent>
+      </Tooltip>
     </div>
   )
 }
@@ -121,7 +145,7 @@ function AvatarColorPicker({ user }: { user: SessionUser }) {
   }
 
   return (
-    <div role="radiogroup" aria-labelledby="settings-avatar-colour" className="flex flex-wrap items-center gap-1.5">
+    <div role="radiogroup" aria-labelledby="settings-avatar-colour" className="flex flex-wrap items-center gap-1">
       {swatch(null, t('Automatic'))}
       {AVATAR_HUES.map(h => swatch(h))}
     </div>
@@ -150,7 +174,7 @@ function ProfileCard({ user }: { user: SessionUser }) {
         </CardHeader>
         <CardContent>
           <div className="mb-5 flex items-center gap-3">
-            <UserAvatar id={user.id} name={name || user.name} className="size-16 shrink-0 rounded-xl text-base" />
+            <PhotoPicker id={user.id} name={name || user.name} />
             <div className="grid min-w-0 gap-1 text-sm wrap-anywhere">
               <div className="flex flex-wrap items-center gap-2 font-medium">
                 {user.name}
@@ -160,7 +184,6 @@ function ProfileCard({ user }: { user: SessionUser }) {
                 </Badge>
               </div>
               <span className="text-muted-foreground">{user.email}</span>
-              <PhotoPicker id={user.id} />
             </div>
           </div>
           <FieldGroup>

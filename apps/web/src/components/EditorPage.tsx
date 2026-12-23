@@ -42,8 +42,8 @@ import {
 import { relPos, type ResolvedReview } from '@coltex/review'
 import { ADD_COMMENT_EVENT, type Annotation, type VisualOptions } from '@coltex/latex-language'
 import { loadPdfFigure } from '../lib/pdf-figures.ts'
-import { MAX_AI_QUOTES, MAX_AI_QUOTE_CHARS, type AiQuote, type ReviewState } from '@coltex/shared'
-import { aiPick, useAiSession, useAiStatus } from '../lib/ai.ts'
+import type { AiQuote, ReviewState } from '@coltex/shared'
+import { aiPick, quotesFit, useAiSession, useAiStatus } from '../lib/ai.ts'
 import { api } from '../lib/api.ts'
 import type { SessionUser } from '../lib/auth.ts'
 import { collabUser, useCollabSocket, useProjectPresence, userColor, type Peer } from '../lib/collab.ts'
@@ -106,6 +106,7 @@ import {
 import { EditorWorkspace, useEditorPanels } from './editor-workspace.tsx'
 import { useGroupRef } from 'react-resizable-panels'
 import { toast } from 'sonner'
+import { useRouteGuard } from '../lib/router.ts'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from './ui/resizable.tsx'
 import { Spinner } from './ui/spinner.tsx'
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip.tsx'
@@ -151,7 +152,7 @@ const joinPath = (dir: string, name: string) => (dir ? `${dir}/${name}` : name)
 
 export function EditorPage({ projectId, user }: { projectId: string; user: SessionUser }) {
   const [project, setProject] = useState<ProjectMeta>()
-  const [role, setRole] = useState<ProjectRole>('viewer')
+  const [initialRole, setRole] = useState<ProjectRole>('viewer')
   const [sharing, setSharing] = useState(false)
   const [wordCountOpen, setWordCountOpen] = useState(false)
   const [files, setFiles] = useState<FileEntry[]>([])
@@ -184,7 +185,6 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
   useEffect(() => {
     if (!aiOpen || !aiAvailable) setFocused(false)
   }, [aiOpen, aiAvailable])
-  const canEdit = role === 'owner' || role === 'editor'
   const [quotes, setQuotes] = useState<AiQuote[]>([])
   const [aiReviewing, setAiReviewing] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
@@ -212,7 +212,12 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
   const [symbolsOpen, setSymbolsOpen] = useState(false)
   /** Code or visual editor, remembered in this browser (like Overleaf's editor switch). */
   const [visualMode, setVisualMode] = useState(readEditorMode)
+  const visualHintShown = useRef(false)
   const changeVisualMode = useCallback((visual: boolean) => {
+    if (visual && !visualHintShown.current) {
+      toast.info(t('In normal text, press Enter twice to start a new paragraph in the PDF.'))
+      visualHintShown.current = true
+    }
     setVisualMode(visual)
     try {
       localStorage.setItem(EDITOR_MODE_KEY, visual ? 'visual' : 'code')
@@ -231,7 +236,9 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
   const target = useMemo(() => detect(), [detect, targetRevision])
   resolveTarget.current = detect
   const previewStale = !!pdfBuild && (stale || !target || (pdfBuild.rootFile ?? project?.rootFile) !== target)
-  const { peers, treeVersion, reviewVersion, chatVersion, connected } = useProjectPresence(socket, projectId, me, doc?.path ?? binaryPath)
+  const { liveRole, peers, treeVersion, reviewVersion, chatVersion, connected } = useProjectPresence(socket, projectId, me, doc?.path ?? binaryPath)
+  const role = liveRole ?? initialRole
+  const canEdit = role === 'owner' || role === 'editor'
   const chat = useChat(projectId, chatVersion, user.id, chatOpen)
 
   // Local actions and presence notifications can report the same tree. An
@@ -335,14 +342,23 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  // Edits are sent continuously; only warn while some haven't reached the server.
+  // A copy is deliberately in memory only. Guard both full unloads and hash navigation.
+  const copy = tabs.copy
+  const confirmDiscard = useCallback(async () => !copy || confirmDialog({
+    title: t('Discard draft'),
+    description: t('Unconfirmed edits in {path}. Download a copy before leaving.', { path: copy.path }),
+    confirmLabel: t('Discard'),
+    destructive: true,
+  }), [copy])
+  useRouteGuard(copy ? confirmDiscard : undefined)
+
   useEffect(() => {
     const beforeUnload = (e: BeforeUnloadEvent) => {
-      if (unsynced > 0) e.preventDefault()
+      if (unsynced || copy) e.preventDefault()
     }
     window.addEventListener('beforeunload', beforeUnload)
     return () => window.removeEventListener('beforeunload', beforeUnload)
-  }, [unsynced])
+  }, [unsynced, copy])
 
   /** The last text seen per document, so opening a file doesn't count as an edit. */
   const lastText = useRef(new Map<string, string>())
@@ -812,14 +828,9 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
     previousChat.current = chatId
   }, [chatId])
 
-  const fits = (items: AiQuote[]) => {
-    if (items.length <= MAX_AI_QUOTES && items.reduce((n, q) => n + q.text.length, 0) <= MAX_AI_QUOTE_CHARS) return true
-    toast.error(`Use up to ${MAX_AI_QUOTES} quotes and ${MAX_AI_QUOTE_CHARS} characters in total.`)
-    return false
-  }
   const askWithQuote = (quote: AiQuote) => {
     const next = [...quotes, quote]
-    if (!fits(next)) return
+    if (!quotesFit(next)) return
     setQuotes(next)
     setAiReviewing(false)
     openAi()
@@ -1356,7 +1367,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
               </TooltipContent>
             </Tooltip>
           )}
-          <SyncStatus connected={connected} unsynced={unsynced} hasDoc={!!doc} />
+          {!failed && <SyncStatus connected={connected} unsynced={unsynced} hasDoc={!!shared && canType} />}
         </div>
 
         <div className="flex items-center gap-1.5 justify-self-end">
@@ -1378,6 +1389,23 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
         </div>
       </header>
 
+      {tabs.copy && (
+        <div role="alert" className="flex flex-wrap items-center gap-2 border-b bg-amber-500/10 px-3 py-2 text-sm">
+          <CircleAlert className="size-4 shrink-0" />
+          <span className="min-w-36 flex-1 break-words">{t('Unconfirmed edits in {path}. Download a copy before leaving.', { path: tabs.copy.path })}</span>
+          <Button variant="outline" size="sm" onClick={() => {
+            if (!tabs.copy) return
+            const link = document.createElement('a')
+            link.href = URL.createObjectURL(new Blob([tabs.copy.text], { type: 'text/plain;charset=utf-8' }))
+            link.download = 'unsaved-' + tabs.copy.path.split('/').pop()
+            link.click()
+            setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+          }}><Download />{t('Download copy')}</Button>
+          <Button variant="ghost" size="icon-xs" onClick={async () => {
+            if (await confirmDiscard()) tabs.dismissCopy()
+          }} aria-label={t('Discard draft')}><X /></Button>
+        </div>
+      )}
       <AnimatePresence>
         {error && (
           <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="overflow-hidden">
@@ -1509,7 +1537,11 @@ function EditorRail({ items, bottom }: { items: RailItem[]; bottom: RailItem[] }
           className="relative flex min-h-11 w-full shrink-0 flex-col items-center justify-center gap-1 rounded-lg py-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
           <item.icon className="size-5" strokeWidth={item.active ? 2 : 1.75} />
           <span className="w-full text-center text-[0.625rem] leading-tight font-medium wrap-anywhere sm:text-[0.6875rem]">{item.label}</span>
-          {!!item.count && <span className="absolute top-0 right-0 rounded-full bg-primary px-1 text-xs text-primary-foreground">{item.count}</span>}
+          {!!item.count && (
+            <span className="absolute top-0 right-0 inline-flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-primary px-1 text-[0.6875rem] leading-none font-medium text-primary-foreground tabular-nums">
+              {item.count}
+            </span>
+          )}
         </button>
       </TooltipTrigger>
       <TooltipContent side="right">{item.label}</TooltipContent>
@@ -1601,7 +1633,7 @@ function BinaryPreview({ url, path }: { url: string; path: string }) {
   )
 }
 
-function SyncStatus({ connected, unsynced, hasDoc }: { connected: boolean; unsynced: number; hasDoc: boolean }) {
+function SyncStatus({ connected, unsynced, hasDoc }: { connected: boolean; unsynced: boolean; hasDoc: boolean }) {
   if (!connected) {
     return (
       <Badge variant="outline" className="shrink-0 gap-1 border-amber-300 text-amber-700 dark:border-amber-500/40 dark:text-amber-300">
@@ -1612,8 +1644,8 @@ function SyncStatus({ connected, unsynced, hasDoc }: { connected: boolean; unsyn
   if (!hasDoc) return null
   return (
     <span className="flex shrink-0 items-center gap-1.5 text-xs whitespace-nowrap text-muted-foreground">
-      {unsynced > 0 ? <Spinner className="size-3" /> : <CloudCheck className="size-4 text-emerald-700 dark:text-emerald-400" />}
-      <span className="hidden sm:inline">{unsynced > 0 ? t('Saving…') : t('Saved')}</span>
+      {unsynced ? <Spinner className="size-3" /> : <CloudCheck className="size-4 text-emerald-700 dark:text-emerald-400" />}
+      <span className="hidden sm:inline">{unsynced ? t('Saving…') : t('Saved')}</span>
     </span>
   )
 }

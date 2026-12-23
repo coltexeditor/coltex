@@ -1,5 +1,9 @@
 // French messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'Unconfirmed edits in {path}. Download a copy before leaving.': 'Modifications non confirmées dans {path}. Téléchargez une copie avant de quitter.',
+  'Download copy': 'Télécharger une copie',
+  'In normal text, press Enter twice to start a new paragraph in the PDF.': 'Dans le texte courant, appuyez deux fois sur Entrée pour commencer un nouveau paragraphe dans le PDF.',
+  'Journal missing. Check the entry before citing.': 'Revue manquante. Vérifiez la référence avant de la citer.',
   'From previous': 'Depuis la précédente',
   'To current': 'Vers l’actuelle',
   'Empty project': 'Projet vide',

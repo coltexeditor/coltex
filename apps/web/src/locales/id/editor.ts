@@ -1,5 +1,9 @@
 // Indonesian messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'Unconfirmed edits in {path}. Download a copy before leaving.': 'Perubahan di {path} belum dikonfirmasi. Unduh salinan sebelum keluar.',
+  'Download copy': 'Unduh salinan',
+  'In normal text, press Enter twice to start a new paragraph in the PDF.': 'Dalam teks biasa, tekan Enter dua kali untuk memulai paragraf baru di PDF.',
+  'Journal missing. Check the entry before citing.': 'Nama jurnal tidak ada. Periksa entri sebelum mengutip.',
   'From previous': 'Dari sebelumnya',
   'To current': 'Ke saat ini',
   'Empty project': 'Proyek kosong',

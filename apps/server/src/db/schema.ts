@@ -353,6 +353,7 @@ export const userPreferences = pgTable('user_preferences', {
     .primaryKey()
     .references(() => user.id, { onDelete: 'cascade' }),
   theme: text('theme'),
+  locale: text('locale'),
   avatarHue: integer('avatar_hue'),
   avatarId: text('avatar_id'),
   avatar: bytea('avatar'),

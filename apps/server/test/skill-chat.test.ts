@@ -144,10 +144,21 @@ describe('Built-in skills and the skills chat', () => {
         }),
         { stopReason: 'toolUse' },
       ),
-      fauxAssistantMessage(fauxText('Updated.')),
+      context => {
+        followUp = JSON.stringify(context.messages.findLast(m => m.role === 'user'))
+        return fauxAssistantMessage(fauxText('Updated.'))
+      },
     ])
-    await api('POST', '/me/ai/skill-chat/messages', admin, { text: 'Add British spelling' })
+    let followUp = ''
+    const replyId = state.items.findLast(i => i.kind === 'assistant')!.id
+    await api('POST', '/me/ai/skill-chat/messages', admin, {
+      text: 'Add British spelling', quotes: [{ replyId, text: 'a draft' }, { fromPage: 1, toPage: 1, text: 'project-only' }],
+    })
     await chatIdle()
+    assert.match(followUp, /Excerpt from a previous Agent reply/)
+    assert.match(followUp, /a draft/)
+    assert.doesNotMatch(followUp, /project-only/)
+    assert.deepEqual((await chat()).items.findLast(i => i.kind === 'user')?.quotePreviews, ['a draft'])
     const second = (await chat()).items.findLast(i => i.kind === 'skill')!
     assert.equal((await save(second.id)).statusCode, 409)
     const replaced = await save(second.id, true)
@@ -163,6 +174,9 @@ describe('Built-in skills and the skills chat', () => {
     const fresh = () => new SkillWorkshops({ ai: t.ai, skills: new SkillStore(t.db, BUILTIN_SKILLS_DIR), chats: new SkillChatStore(t.db) })
     const reopened = (await fresh().get(me!.id)).state()
     assert.equal(reopened.items.length, (await chat()).items.length)
+    assert.ok(reopened.title?.startsWith('A skill for my thesis'))
+    assert.ok(reopened.conversationTokens && reopened.conversationTokens > 0)
+    assert.equal(reopened.conversationTokens, (await chat()).conversationTokens)
     assert.ok((await t.db.select().from(aiUsage).where(isNull(aiUsage.projectId))).length > 0)
 
     const reset = await api('POST', '/me/ai/skill-chat/reset', admin)

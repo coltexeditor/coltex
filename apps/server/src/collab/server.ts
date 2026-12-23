@@ -140,6 +140,11 @@ export class CollabServer implements CollabHooks {
         return { userId: session.user.id, name: session.user.name, role, ...target } satisfies Context
       },
 
+      // Send the effective role only to this authenticated session, never via shared Yjs state.
+      connected: async ({ connection, context }) => {
+        if (context.docId === PROJECT_DOC) connection.sendStateless('coltex/role:' + context.role)
+      },
+
       beforeSync: async ({ context, document, documentName, type, payload }) => {
         // 1 = sync step 2 (a client's pending changes), 2 = update.
         if (context?.role !== 'reviewer' || (type !== 1 && type !== 2)) return
@@ -350,7 +355,9 @@ export class CollabServer implements CollabHooks {
   closeUser(projectId: string, userId: string): void {
     for (const [, document] of this.openDocuments(projectId)) {
       for (const connection of document.getConnections()) {
-        if ((connection.context as Context | undefined)?.userId === userId) connection.close()
+        if ((connection.context as Context | undefined)?.userId === userId) {
+          connection.close({ code: 1000, reason: 'coltex/access-changed' })
+        }
       }
     }
   }

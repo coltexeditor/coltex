@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import path from 'node:path'
 import type { IncomingMessage } from 'node:http'
 import type { Duplex } from 'node:stream'
 import Fastify, { type FastifyError } from 'fastify'
@@ -79,7 +80,22 @@ export async function buildApp(
     root: hasWeb ? config.webDist! : deps.outputsDir,
     serve: hasWeb,
     wildcard: false,
+    globIgnore: ['assets/**'],
   })
+  // Only fingerprinted web assets have compressed variants and can be
+  // cached indefinitely. Keep HTML and private sendFile outputs separate.
+  if (hasWeb) {
+    await app.register(fastifyStatic, {
+      root: path.join(config.webDist!, 'assets'),
+      prefix: '/assets/',
+      wildcard: false,
+      decorateReply: false,
+      globIgnore: ['**/*.br', '**/*.gz'],
+      preCompressed: true,
+      immutable: true,
+      maxAge: '1y',
+    })
+  }
 
   await registerAuth(app, deps.auth, deps.signIns)
 

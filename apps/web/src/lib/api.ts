@@ -345,7 +345,7 @@ export const api = {
   deleteChat: (id: string, messageId: string) => request<void>(`/api/projects/${id}/chat/${messageId}`, { method: 'DELETE' }),
 
   // ---- Interface preferences (per user) ----
-  preferences: () => request<UserPreferences>('/api/me/preferences'),
+  preferences: (signal?: AbortSignal) => request<UserPreferences>('/api/me/preferences', { signal }),
   setPreferences: (patch: UserPreferencesPatch) => request<UserPreferences>('/api/me/preferences', json('PUT', patch)),
   avatars: () => request<{ id: string; hue: number | null; photo: string | null }[]>('/api/users/avatars'),
   setAvatar: (pixels: string | null) => request<{ photo: string | null }>('/api/me/avatar', json('PUT', { pixels })),

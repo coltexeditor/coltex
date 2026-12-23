@@ -1,5 +1,9 @@
 // Turkish messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'Unconfirmed edits in {path}. Download a copy before leaving.': '{path} dosyasındaki değişikliklerin kaydedildiği doğrulanmadı. Ayrılmadan önce bir kopya indirin.',
+  'Download copy': 'Kopyayı indir',
+  'In normal text, press Enter twice to start a new paragraph in the PDF.': 'Normal metinde PDF’de yeni bir paragraf başlatmak için Enter tuşuna iki kez basın.',
+  'Journal missing. Check the entry before citing.': 'Dergi eksik. Atıf yapmadan önce kaydı kontrol edin.',
   'From previous': 'Öncekinden',
   'To current': 'Güncele kadar',
   'Empty project': 'Boş proje',

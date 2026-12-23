@@ -1,5 +1,9 @@
 // Vietnamese messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'Unconfirmed edits in {path}. Download a copy before leaving.': 'Các thay đổi trong {path} chưa được xác nhận. Hãy tải bản sao xuống trước khi rời đi.',
+  'Download copy': 'Tải bản sao',
+  'In normal text, press Enter twice to start a new paragraph in the PDF.': 'Trong văn bản thường, nhấn Enter hai lần để bắt đầu đoạn mới trong PDF.',
+  'Journal missing. Check the entry before citing.': 'Thiếu tên tạp chí. Kiểm tra mục này trước khi trích dẫn.',
   'From previous': 'Từ bản trước',
   'To current': 'Đến bản hiện tại',
   'Empty project': 'Dự án trống',

@@ -1,5 +1,9 @@
 // Russian messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'Unconfirmed edits in {path}. Download a copy before leaving.': 'Сохранение изменений в {path} не подтверждено. Скачайте копию перед выходом.',
+  'Download copy': 'Скачать копию',
+  'In normal text, press Enter twice to start a new paragraph in the PDF.': 'В обычном тексте дважды нажмите Enter, чтобы начать новый абзац в PDF.',
+  'Journal missing. Check the entry before citing.': 'Журнал не указан. Проверьте запись перед цитированием.',
   'From previous': 'От предыдущей',
   'To current': 'До текущей',
   'Empty project': 'Пустой проект',

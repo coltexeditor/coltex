@@ -3,7 +3,6 @@ import type { DoiResult, LiteratureSearchResult, ReferenceImportResult, Referenc
 import type { SecretBox } from '../ai/credentials.ts'
 import type { CollabHooks } from '../collab/server.ts'
 import { config } from '../config.ts'
-import { TEXT_KEY } from '../collab/server.ts'
 import type { Db } from '../db/client.ts'
 import { referenceLinks, user, zoteroAccounts } from '../db/schema.ts'
 import { BadRequestError, NotFoundError } from '../errors.ts'
@@ -188,7 +187,6 @@ export class ReferenceService {
 
   // --- DOI -----------------------------------------------------------------
 
-  /** Look the DOI up and add its entry to the end of a .bib file (made if missing). */
   /** Papers matching a title, authors or keywords, from Crossref and arXiv. */
   searchLiterature(query: string): Promise<LiteratureSearchResult> {
     return this.literature.search(query)
@@ -199,32 +197,32 @@ export class ReferenceService {
     const doi = normalizeDoi(id)
     await this.collab.flushProject(projectId)
     const current = await this.read(projectId, path)
-    const existing = current === undefined ? undefined : keyWithDoi(current, doi)
-    if (existing) throw new BadRequestError(`${doi} is already in ${path} as ${existing}`)
-    const raw = await this.doi(doi)
-    const keys = current === undefined ? new Set<string>() : bibKeys(current)
-    const base = citationKey(raw)
-    let key = base
-    for (let i = 0; keys.has(key); i++) key = `${base}${String.fromCharCode(97 + (i % 26))}${i >= 26 ? Math.floor(i / 26) : ''}`
-    const entry = formatEntry(raw, key)
-    if (current === undefined) {
-      await this.writeFile(projectId, userId, path, entry)
-    } else {
-      // Append in the live document, so edits being made to the file stay.
-      const docId = await this.collab.resolveDoc(projectId, path)
-      await this.collab.editDoc(projectId, docId, userId, doc => {
-        const ytext = doc.getText(TEXT_KEY)
-        const text = ytext.toString()
-        const gap = text === '' ? '' : text.endsWith('\n\n') ? '' : text.endsWith('\n') ? '\n' : '\n\n'
-        ytext.insert(ytext.length, gap + entry)
-      })
-      // On disk and in everyone's file list (sizes), so the new key reaches completions.
-      await this.collab.flushProject(projectId)
-      await this.collab.treeChanged(projectId)
-      this.history.noteChange(projectId, userId)
-      await this.projects.touch(projectId)
+    const checkDuplicate = (text: string) => {
+      const existing = keyWithDoi(text, doi)
+      if (existing) throw new BadRequestError(doi + ' is already in ' + path + ' as ' + existing)
     }
-    return { path, key, entry }
+    if (current !== undefined) checkDuplicate(current)
+    const raw = await this.doi(doi)
+    const base = citationKey(raw)
+    // The lookup can take seconds. Resolve duplicates and key collisions against
+    // the latest text under the project lock, even for two first imports.
+    const result = await this.collab.mutate(projectId, async () => {
+      const text = (await this.read(projectId, path)) ?? ''
+      if (text !== current) checkDuplicate(text)
+      const keys = bibKeys(text)
+      let key = base
+      for (let i = 0; keys.has(key); i++) key = base + String.fromCharCode(97 + (i % 26)) + (i >= 26 ? Math.floor(i / 26) : '')
+      const entry = formatEntry(raw, key, this.literature.journal(doi))
+      const gap = !text || text.endsWith('\n\n') ? '' : text.endsWith('\n') ? '\n' : '\n\n'
+      const next = text + gap + entry
+      await this.store.writeFile(projectId, path, next)
+      await this.collab.afterWrite(projectId, path, next, text)
+      return { path, key, entry }
+    })
+    await this.projects.touch(projectId)
+    await this.collab.treeChanged(projectId)
+    this.history.noteChange(projectId, userId)
+    return result
   }
 
   // --- helpers -------------------------------------------------------------

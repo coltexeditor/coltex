@@ -31,7 +31,7 @@ import { cleanPath } from '../storage/paths.ts'
 import type { ProjectStore } from '../storage/types.ts'
 import { Changeset, type TurnFile } from './changeset.ts'
 import { AgentChat, ChatCache, shortId, STEP_LIMIT_NOTICE, stepLimit } from './chat.ts'
-import { COMPACT_SYSTEM_PROMPT, compactedTranscript, contextTokens, estimateTokens, renderTranscript } from './compact.ts'
+import { COMPACT_SYSTEM_PROMPT, compactedTranscript, estimateTokens, renderTranscript } from './compact.ts'
 import { conversationTitle, type ConversationStore, type SavedConversation } from './conversations.ts'
 import { languageNote, messageQuotes, permissionNote, systemPrompt, userMessage, webNote } from './prompt.ts'
 import { NO_WEB, modelInfo, type AiService, type MessagePlan } from './service.ts'
@@ -205,22 +205,6 @@ export class AiSession extends AgentChat {
       conversationTokens: this.conversationTokens(),
       ...this.lastRequestMetrics(),
     }
-  }
-
-  /** Totals cover the Agent calls in the transcript, not separate routing
-   * or summarisation requests. An old summary without a subtotal cannot
-   * be reconstructed from the size of its replacement context. */
-  private conversationTokens(): number | null {
-    const summary = this.items.findLast(i => i.kind === 'compacted')
-    let total = summary ? summary.conversationTokens : 0
-    if (total == null) return null
-    for (const m of this.transcript()) {
-      if (m.role !== 'assistant') continue
-      const count = contextTokens(m.usage)
-      if (!count || !Number.isSafeInteger(count)) return null
-      total += count
-    }
-    return total
   }
 
   /** Save the conversation (once the person has said something), so it can be reopened. */

@@ -461,19 +461,14 @@ export function AppShell({ user, route, children }: { user: SessionUser; route: 
             )}
           </header>
           <div ref={content} key={pageKey} className="min-h-0 flex-1 overflow-y-auto">
-            {/* Enter-only transition: the next page mounts at once (no waiting on an exit animation). */}
-            <motion.div
-              initial={{ opacity: 0, y: 4 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.16, ease: 'easeOut' }}
-              className="mx-auto w-full max-w-[108rem] px-4 py-6 md:px-6"
-            >
+            {/* Keep lazy routes visible even if the enter animation is interrupted. */}
+            <div className="mx-auto w-full max-w-[108rem] px-4 py-6 motion-safe:animate-in motion-safe:duration-150 motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-1 md:px-6">
               {tabs.length > 0 && <nav aria-label={settingsTitle(route)} className="sticky -top-6 z-10 -mx-1 mb-5 flex flex-wrap gap-1 border-b bg-background px-1 pt-6 -mt-6">
                 {tabs.map(item => <a key={item.href} href={item.href} aria-current={item.route === route ? 'page' : undefined}
                   className="border-b-2 border-transparent px-2 sm:px-4 py-2.5 text-sm font-medium text-muted-foreground hover:text-foreground aria-[current=page]:border-primary aria-[current=page]:text-primary">{t(item.title)}</a>)}
               </nav>}
               {children}
-            </motion.div>
+            </div>
           </div>
         </SidebarInset>
         <ProjectDialogs />

@@ -68,6 +68,13 @@ export function plainText(value: string): string {
     .trim()
 }
 
+/** A publisher or a book title can be displayed as a venue but cannot fill an article's journal field. */
+export function missingJournal(entry: string): boolean {
+  if (!/^\s*@article\b/i.test(entry)) return false
+  const data = fields(entry.slice(entry.indexOf(',') + 1))
+  return !plainText(data.get('journal') ?? '') && !plainText(data.get('journaltitle') ?? '')
+}
+
 /** "Smith, John and Li, Bo and Others" → "Smith, Li, Others". */
 function surnames(authors: string): string {
   return plainText(authors)

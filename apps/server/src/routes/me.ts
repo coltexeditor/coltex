@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { avatarPng } from '../avatar.ts'
 import { and, asc, count, eq, isNotNull, or } from 'drizzle-orm'
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod'
-import { AVATAR_SIZE, LearnedWord, LearnedWords, LearnedWordsImport, LearnedWordsImported, AvatarHues, ThemeChoice, UserPreferences, UserPreferencesPatch } from '@coltex/shared'
+import { AVATAR_SIZE, LearnedWord, LearnedWords, LearnedWordsImport, LearnedWordsImported, AvatarHues, InterfaceLocale, ThemeChoice, UserPreferences, UserPreferencesPatch } from '@coltex/shared'
 import { requireUser } from '../auth/fastify.ts'
 import { learnedWords, userPreferences } from '../db/schema.ts'
 import type { Deps } from '../deps.ts'
@@ -15,10 +15,10 @@ const MAX_LEARNED_WORDS = 10_000
 /** The signed-in user's own settings: interface preferences and the spelling dictionary. */
 export const meRoutes: FastifyPluginAsyncZod<Deps> = async (app, { db }) => {
   const preferences = async (userId: string): Promise<UserPreferences> => {
-    const [row] = await db.select({ theme: userPreferences.theme, avatarHue: userPreferences.avatarHue }).from(userPreferences).where(eq(userPreferences.userId, userId))
+    const [row] = await db.select({ theme: userPreferences.theme, locale: userPreferences.locale, avatarHue: userPreferences.avatarHue }).from(userPreferences).where(eq(userPreferences.userId, userId))
     const theme = ThemeChoice.safeParse(row?.theme)
-    // A theme that no longer exists reads as never chosen.
-    return { theme: theme.success ? theme.data : null, avatarHue: row?.avatarHue ?? null }
+    const locale = InterfaceLocale.safeParse(row?.locale)
+    return { theme: theme.success ? theme.data : null, locale: locale.success ? locale.data : null, avatarHue: row?.avatarHue ?? null }
   }
 
   app.get('/me/preferences', { schema: { response: { 200: UserPreferences } } }, async req => preferences(requireUser(req).id))

@@ -19,32 +19,21 @@ import { resolveLocale, type Locale } from './locales.ts'
 
 export { LOCALE_LABELS, LOCALES, isLocale, resolveLocale, type Locale } from './locales.ts'
 
-const STORAGE_KEY = 'coltex:locale'
 type Messages = Record<string, string>
 const DICTIONARIES: Partial<Record<Locale, Messages>> = {}
 let loadMessages: (locale: Locale) => Promise<Messages> = () => Promise.resolve({})
 
-function saved(): string | null {
-  try {
-    return localStorage.getItem(STORAGE_KEY)
-  } catch {
-    // Storage can be blocked; fall back to the browser language.
-    return null
-  }
-}
-
-let current: Locale = resolveLocale(saved() ?? navigator.language)
+// The anonymous page always starts in the browser language. Old unscoped
+// local choices cannot safely be attributed to any particular account.
+export const browserLocale = resolveLocale(navigator.language)
+let current: Locale = browserLocale
+let languageRequest = 0
 const listeners = new Set<() => void>()
 
 function applyToDocument() {
   document.documentElement.lang = current
 }
 applyToDocument()
-
-/** Whether this browser has a language of its own choosing (else it follows the browser's). */
-export function hasSavedLocale(): boolean {
-  return saved() !== null
-}
 
 export function getLocale(): Locale {
   return current
@@ -71,16 +60,13 @@ async function ensureMessages(locale: Locale): Promise<void> {
   if (locale !== 'en' && !DICTIONARIES[locale]) addMessages(locale, await loadMessages(locale))
 }
 
-/** Switch the interface language (once its dictionary is loaded) and remember it in this browser. */
-export async function setLocale(locale: Locale): Promise<void> {
+// Account persistence is handled by Appearance. The login menu only affects this page.
+export async function setLocale(locale: Locale, signal?: AbortSignal): Promise<void> {
+  const request = ++languageRequest
   if (locale === current) return
   await ensureMessages(locale)
+  if (signal?.aborted || request !== languageRequest) return
   current = locale
-  try {
-    localStorage.setItem(STORAGE_KEY, locale)
-  } catch {
-    // Not persisted; still switch for this page.
-  }
   applyToDocument()
   for (const l of listeners) l()
 }

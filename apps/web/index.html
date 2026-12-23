@@ -6,8 +6,87 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>ColTex</title>
     <script src="/theme.js"></script>
+    <!-- Keep the startup view usable even if the app bundle fails to arrive. -->
+    <style>
+      #startup {
+        --ink: var(--foreground, CanvasText);
+        --accent-ink: var(--primary, #0075f7);
+        position: fixed; inset: 0; z-index: 1;
+        display: grid; place-items: center; overflow: auto;
+        background: var(--background, Canvas); color: var(--ink);
+        font: 14px/1.5 system-ui, sans-serif; text-align: center;
+      }
+      .dark #startup { color-scheme: dark }
+      #startup::before {
+        content: ""; position: absolute; inset: 0; pointer-events: none;
+        background-image: linear-gradient(currentColor 1px, transparent 1px), linear-gradient(90deg, currentColor 1px, transparent 1px);
+        background-size: 32px 32px; background-position: center; opacity: .055;
+        mask-image: radial-gradient(ellipse 480px 340px at center, black, transparent);
+      }
+      #startup main {
+        position: relative; display: grid; justify-items: center;
+        box-sizing: border-box; padding: 24px; width: min(100%, 360px);
+      }
+      #startup strong {
+        display: flex; align-items: center; gap: 12px;
+        font: 650 30px/1.2 system-ui, sans-serif; letter-spacing: -.045em;
+      }
+      #startup strong svg {
+        width: 44px; height: 44px; padding: 8px; box-sizing: border-box;
+        background: var(--accent-ink); color: var(--primary-foreground, white); border-radius: 10px;
+      }
+      #startup-track {
+        height: 3px; width: min(184px, 100%); margin: 26px 0 16px;
+        background: color-mix(in srgb, var(--accent-ink) 14%, transparent);
+        border-radius: 3px; overflow: hidden;
+      }
+      #startup-track::after {
+        content: ""; display: block; width: 40%; height: 100%; border-radius: inherit;
+        background: var(--accent-ink); animation: startup-sweep 1.5s ease-in-out infinite alternate;
+      }
+      @keyframes startup-sweep { from { transform: translateX(0) } to { transform: translateX(150%) } }
+      @media (prefers-reduced-motion: reduce) {
+        #startup-track::after { animation: none; margin: auto }
+      }
+      #startup[data-failed] #startup-track { visibility: hidden }
+      #startup[data-failed] #startup-track::after { animation: none }
+      #startup-status { color: var(--muted-foreground, GrayText); text-wrap: balance }
+      #startup-actions { min-height: 44px; margin-top: 20px }
+      #startup-retry:not([hidden]) {
+        display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+        min-width: 116px; min-height: 44px; padding: 0 20px; box-sizing: border-box;
+        border: 1px solid var(--border, ButtonBorder); border-radius: var(--radius, 10px);
+        color: var(--ink); background: var(--card, Canvas);
+        font: 500 14px/1.5 system-ui, sans-serif; cursor: pointer;
+        box-shadow: 0 2px 4px color-mix(in srgb, var(--ink) 5%, transparent);
+      }
+      #startup-retry svg { color: var(--accent-ink) }
+      #startup-retry:hover { border-color: var(--accent-ink) }
+      #startup-retry:active { background: var(--accent, ButtonFace) }
+      #startup-retry:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 3px }
+    </style>
   </head>
   <body>
+    <div id="startup">
+      <main>
+        <strong>
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18 7V5a1 1 0 0 0-1-1H6.5a.5.5 0 0 0-.4.8l4.5 6a2 2 0 0 1 0 2.4l-4.5 6a.5.5 0 0 0 .4.8H17a1 1 0 0 0 1-1v-2" />
+          </svg>
+          ColTex
+        </strong>
+        <div id="startup-track" aria-hidden="true"></div>
+        <span id="startup-status" role="status">Loading…</span>
+        <div id="startup-actions">
+          <button id="startup-retry" hidden type="button">
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 12a9 9 0 1 1 2.64 6.36M3 4v8h8" />
+            </svg>
+            <span>Try again</span>
+          </button>
+        </div>
+      </main>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
