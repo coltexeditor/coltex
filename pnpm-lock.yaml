@@ -359,8 +359,8 @@ importers:
         specifier: ^1.4.8
         version: 1.4.11
       '@lobehub/icons-static-svg':
-        specifier: 1.95.1
-        version: 1.95.1
+        specifier: 1.107.0
+        version: 1.107.0
       '@replit/codemirror-emacs':
         specifier: 6.1.0
         version: 6.1.0(@codemirror/autocomplete@6.18.4(patch_hash=e112e5eee75806b062bb6a5a00ab91db0a53a4d6bb083a5426bbba95b2b821be))(@codemirror/commands@6.11.1)(@codemirror/search@6.7.2)(@codemirror/state@6.7.6)(@codemirror/view@6.43.14)
@@ -1164,8 +1164,8 @@ packages:
   '@lifeomic/attempt@3.1.0':
     resolution: {integrity: sha512-QZqem4QuAnAyzfz+Gj5/+SLxqwCAw2qmt7732ZXodr6VDWGeYLG6w1i/vYLa55JQM9wRuBKLmXmiZ2P0LtE5rw==}
 
-  '@lobehub/icons-static-svg@1.95.1':
-    resolution: {integrity: sha512-Hw7EPPgVnC4NZLXBfTNJG6hyQgqECfUPC11VVXodPSr1aebKcFxDZlSpxhWwYNdCc6bhxps/x5TtXoPmfKH2ag==}
+  '@lobehub/icons-static-svg@1.107.0':
+    resolution: {integrity: sha512-eCcev8PGmtOMm67S/bzLHM/XH9XOMbdv5PW8h2gfpT7O81DbD+dz+91+I5P9YPS1HdLXViXFsHZH/jUBBvJNcA==}
 
   '@lukeed/ms@2.0.2':
     resolution: {integrity: sha512-9I2Zn6+NJLfaGoz9jN3lpwDgAYvfGeNYdbAIjJOqzs4Tpc+VU3Jqq4IofSUBKajiDS8k9fZIg18/z13mpk1bsA==}
@@ -6122,7 +6122,7 @@ snapshots:
 
   '@lifeomic/attempt@3.1.0': {}
 
-  '@lobehub/icons-static-svg@1.95.1': {}
+  '@lobehub/icons-static-svg@1.107.0': {}
 
   '@lukeed/ms@2.0.2': {}
 

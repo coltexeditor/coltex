@@ -77,6 +77,7 @@ const messages: Record<string, string> = {
   'Complete sign-in in your browser, or paste the authorization code / redirect URL here:':
     'Completa l’accesso nel browser oppure incolla qui il codice di autorizzazione / l’URL di reindirizzamento:',
   'Complete login in your browser, or paste the final redirect URL here:': 'Completa l’accesso nel browser oppure incolla qui l’URL di reindirizzamento finale:',
+  'Paste the code OpenRouter shows after you sign in': 'Incolla il codice che OpenRouter mostra dopo l’accesso',
   'Paste the code Anthropic shows after you sign in:': 'Incolla il codice che Anthropic mostra dopo l’accesso:',
   'Exchanging authorization code for tokens...': 'Scambio del codice di autorizzazione con i token…',
   'Exchanging authorization code for an API key...': 'Scambio del codice di autorizzazione con una chiave API…',

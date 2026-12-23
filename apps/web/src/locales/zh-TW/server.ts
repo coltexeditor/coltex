@@ -77,6 +77,7 @@ const messages: Record<string, string> = {
   'Complete sign-in in your browser, or paste the authorization code / redirect URL here:':
     '請在瀏覽器中完成登入，或在此貼上授權碼或重新導向 URL：',
   'Complete login in your browser, or paste the final redirect URL here:': '請在瀏覽器中完成登入，或在此貼上最終的重新導向 URL：',
+  'Paste the code OpenRouter shows after you sign in': '貼上 OpenRouter 授權頁面顯示的一次性授權碼',
   'Paste the code Anthropic shows after you sign in:': '貼上登入後 Anthropic 顯示的代碼：',
   'Exchanging authorization code for tokens...': '正在以授權碼換取權杖…',
   'Exchanging authorization code for an API key...': '正在以授權碼換取 API 金鑰…',

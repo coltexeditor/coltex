@@ -21,8 +21,31 @@ function thinkingOptions(config: CustomAiProvider): Partial<Model<'openai-comple
   }
 }
 
+// Fixed JSON is independent of Pi's effort levels. Preserve existing hooks and
+// refuse to replace fields already emitted by the protocol or the host.
+function endpointApi(config: CustomAiProvider) {
+  const api = config.api === 'openai-responses' ? openAIResponsesApi() : openAICompletionsApi()
+  const fields = config.thinkingFields
+  if (config.thinkingFormat !== 'custom' || !fields) return api
+  type Hook = NonNullable<NonNullable<Parameters<typeof api.streamSimple>[2]>['onPayload']>
+  const wrap = (hook?: Hook): Hook => async (payload, model) => {
+    const body = (await hook?.(payload, model)) ?? payload
+    if (!body || typeof body !== 'object' || Object.keys(fields).some(key => Object.hasOwn(body, key))) {
+      throw new Error('Custom thinking fields conflict with request fields')
+    }
+    return { ...body, ...fields }
+  }
+  const wrapped: typeof api = {
+    ...api,
+    stream: (model, context, options) => api.stream(model, context, { ...options, onPayload: wrap(options?.onPayload) }),
+    streamSimple: (model, context, options) => api.streamSimple(model, context, { ...options, onPayload: wrap(options?.onPayload) }),
+  }
+  return wrapped
+}
+
 /** An OpenAI-compatible endpoint configured by the admin. The key is optional (local servers). */
 export function customProvider(config: CustomAiProvider): Provider {
+  const fixed = config.thinkingFormat === 'custom'
   const baseUrl = config.baseUrl.replace(/\/+$/, '')
   return createProvider({
     id: config.id,
@@ -45,15 +68,16 @@ export function customProvider(config: CustomAiProvider): Provider {
       },
     },
     models: config.models.map(
-      (m): Model<'openai-completions' | 'openai-responses'> & { defaultThinking?: ThinkingLevel } => ({
-        ...(m.reasoning && thinkingOptions(config)),
+      (m): Model<'openai-completions' | 'openai-responses'> & { defaultThinking?: ThinkingLevel; localService?: CustomAiProvider['localService'] } => ({
+        ...(!fixed && m.reasoning && thinkingOptions(config)),
+        localService: config.localService,
         id: m.id,
         name: m.id,
         api: config.api ?? 'openai-completions',
-        defaultThinking: m.defaultThinking,
+        defaultThinking: fixed ? undefined : m.defaultThinking,
         provider: config.id,
         baseUrl,
-        reasoning: m.reasoning,
+        reasoning: !fixed && m.reasoning,
         input: ['text'],
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
         // Local servers set their own answer length. Zero omits max_tokens.
@@ -61,7 +85,7 @@ export function customProvider(config: CustomAiProvider): Provider {
         maxTokens: 0,
       }),
     ),
-    api: config.api === 'openai-responses' ? openAIResponsesApi() : openAICompletionsApi(),
+    api: endpointApi(config),
   })
 }
 

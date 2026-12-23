@@ -77,6 +77,7 @@ const messages: Record<string, string> = {
   'Complete sign-in in your browser, or paste the authorization code / redirect URL here:':
     '브라우저에서 로그인을 완료하거나, 여기에 인증 코드 또는 리디렉션 URL을 붙여넣으세요:',
   'Complete login in your browser, or paste the final redirect URL here:': '브라우저에서 로그인을 완료하거나, 여기에 최종 리디렉션 URL을 붙여넣으세요:',
+  'Paste the code OpenRouter shows after you sign in': 'OpenRouter 로그인 후 표시되는 코드를 붙여넣으세요',
   'Paste the code Anthropic shows after you sign in:': '로그인 후 Anthropic이 보여 주는 코드를 붙여넣으세요:',
   'Exchanging authorization code for tokens...': '인증 코드를 토큰으로 교환하는 중…',
   'Exchanging authorization code for an API key...': '인증 코드를 API 키로 교환하는 중…',

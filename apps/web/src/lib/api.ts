@@ -18,7 +18,7 @@ import type {
   AiLoginState,
   AiMessageBody,
   AiModelInfo,
-  AiModelRef,
+  AiProviderCheck,
   AiSessionState,
   AiSettings,
   AiSettingsPatch,
@@ -467,7 +467,8 @@ export const api = {
   aiLoginCancel: (login: string) => request<AiLoginState>(`/api/admin/ai/logins/${login}/cancel`, json('POST', {})),
   aiLogout: (provider: string) =>
     request<void>(`/api/admin/ai/providers/${encodeURIComponent(provider)}/credential`, { method: 'DELETE' }),
-  aiTest: (model: AiModelRef) => request<{ ok: boolean; message: string; ms: number }>('/api/admin/ai/test', json('POST', model)),
+  aiProviderCheck: (provider: string, signal: AbortSignal) =>
+    request<AiProviderCheck>(`/api/admin/ai/providers/${encodeURIComponent(provider)}/check`, { method: 'POST', signal }),
   aiSetWebKey: (service: WebSearchService, key: string) => request<void>(`/api/admin/ai/web/keys/${service}`, json('PUT', { key })),
   aiDeleteWebKey: (service: WebSearchService) => request<void>(`/api/admin/ai/web/keys/${service}`, { method: 'DELETE' }),
   aiTestWebSearch: (service?: WebSearchService) => request<WebSearchTestResult>('/api/admin/ai/web/test', json('POST', { service })),

@@ -192,6 +192,7 @@ export async function createTestApp(options: { builtinSkills?: string } = {}) {
   const ai = new AiService(db, credentials, { fetch: (url, init) => webFakes.service(url, init), fetchPage: url => webFakes.page(url) })
   await ai.init()
   const pi = new PiRuntimeManager({ ai, credentials, dir: path.join(dataDir, 'pi') })
+  await pi.start()
   // Not started: tests feed it samples themselves.
   const monitor = new MonitorHistory(db, () => queue.stats().then(s => s.containers))
   const skills = new SkillStore(db, options.builtinSkills ?? path.join(dataDir, 'no-builtin-skills'))
@@ -282,6 +283,7 @@ export async function createTestApp(options: { builtinSkills?: string } = {}) {
     projectsDir,
     dataDir,
     async close() {
+      pi.close()
       await s3?.close()
       await history.dispose()
       await collab.close()

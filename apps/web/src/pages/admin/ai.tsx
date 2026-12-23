@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import {
   Check,
@@ -21,6 +21,7 @@ import type {
   AiAdminState,
   AiLoginState,
   AiModelInfo,
+  AiProviderCheck,
   AiProviderStatus,
   AiSettingsPatch,
   CustomAiProvider,
@@ -29,7 +30,7 @@ import type {
 import { AUTO_THINKING, ThinkingLevel, WEB_SEARCH_SERVICES } from '@coltex/shared'
 import { confirmDialog } from '@/components/confirm'
 import { PiRuntimeCard } from './pi-runtime'
-import { ProviderIcon, ToolIcon } from '@/components/provider-icon'
+import { ModelIcon, ProviderIcon, ToolIcon } from '@/components/provider-icon'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -42,12 +43,12 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field'
+import { EndpointDialog } from './endpoint-dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { thinkingLabel } from '@/lib/ai'
+import { modelFilter, thinkingLabel } from '@/lib/ai'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { Spinner } from '@/components/ui/spinner'
@@ -56,18 +57,48 @@ import { plural, t, tr, translateServerMessage } from '@/lib/i18n'
 import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-const slug = (s: string) =>
-  s
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 40) || 'endpoint'
-
 function methodLabel(p: AiProviderStatus): string {
-  if (p.configured?.type === 'oauth') return t('Subscription')
+  if (p.configured?.type === 'oauth') return p.oauth?.subscription ? t('Subscription') : 'OAuth'
   if (p.configured?.source === 'no key') return t('No key needed')
   if (p.configured?.source && !['stored credential', 'OAuth'].includes(p.configured.source)) return t('From {source}', { source: p.configured.source })
   return t('API key')
+}
+
+/** One independent check per connected card. Updating Auto does not probe again. */
+function ProviderLatency({ provider }: { provider: string }) {
+  const [check, setCheck] = useState<AiProviderCheck>()
+  useEffect(() => {
+    const controller = new AbortController()
+    const { signal } = controller
+    const timer = setTimeout(() => {
+      api.aiProviderCheck(provider, signal).then(
+        result => { if (!signal.aborted) setCheck(result) },
+        () => { if (!signal.aborted) setCheck({ status: 'failed' }) },
+      )
+    }, 0)
+    return () => { clearTimeout(timer); controller.abort() }
+  }, [provider])
+
+  const reachable = check?.status === 'reachable'
+  const label = !check ? t('Checking…') : reachable ? `${formatNumber(check.ms)} ms`
+    : check.status === 'unsupported' ? t('Check unavailable')
+    : check.status === 'denied' ? t('Access denied')
+    : check.status === 'timeout' ? t('Request timed out')
+    : check.http ? `HTTP ${check.http}` : t('Connection failed')
+  const detail = reachable ? (check.via === 'key' ? t('API key verified') : t('Model list reachable')) : label
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span tabIndex={0} role="status" className={cn('inline-flex max-w-full items-center gap-1.5 text-xs tabular-nums',
+          reachable ? 'text-emerald-700 dark:text-emerald-400' :
+            !check || check.status === 'unsupported' ? 'text-muted-foreground' : 'text-amber-700 dark:text-amber-400')}>
+          <span className="size-1.5 shrink-0 rounded-full bg-current" />
+          <span className="truncate">{label}</span>
+        </span>
+      </TooltipTrigger>
+      <TooltipContent>{detail}</TooltipContent>
+    </Tooltip>
+  )
 }
 
 export function AdminAiPage() {
@@ -75,6 +106,8 @@ export function AdminAiPage() {
   const [models, setModels] = useState<AiModelInfo[]>([])
   const [login, setLogin] = useState<AiLoginState>()
   const [connecting, setConnecting] = useState(false)
+  const [revisions, setRevisions] = useState<Record<string, number>>({})
+  const recheck = (id: string) => setRevisions(prev => ({ ...prev, [id]: (prev[id] ?? 0) + 1 }))
   const [addingEndpoint, setAddingEndpoint] = useState(false)
   const [editing, setEditing] = useState<CustomAiProvider>()
 
@@ -120,23 +153,6 @@ export function AdminAiPage() {
     await load()
   }
 
-  /** Send a tiny request to one of the provider's models (Auto's, if it uses one). */
-  const testProvider = async (p: AiProviderStatus) => {
-    const auto = state?.settings.auto
-    const used = [auto?.strong, auto?.light, auto?.judge].find(r => r?.provider === p.id)
-    const model = used ?? models.find(m => m.provider === p.id)
-    if (!model) return toast.error(`No models available from ${p.name}`)
-    const id = toast.loading(t('Testing {name}…', { name: p.name }))
-    try {
-      const r = await api.aiTest({ provider: model.provider, id: model.id })
-      if (r.ok) toast.success(t('{model} replied “{reply}” in {seconds} s', { model: model.id, reply: r.message, seconds: (r.ms / 1000).toFixed(1) }), { id })
-      else toast.error(r.message, { id })
-    } catch (e) {
-      toast.error((e as Error).message, { id })
-    }
-    await load()
-  }
-
   if (!state) {
     return (
       <>
@@ -150,6 +166,7 @@ export function AdminAiPage() {
 
   const { settings, providers } = state
   const connected = providers.filter(p => p.configured)
+  const endpoints = new Map(settings.customProviders.map(p => [p.id, p]))
   const providerName = (id: string) => providers.find(p => p.id === id)?.name ?? id
   const inAuto = (id: string) => [settings.auto.judge, settings.auto.light, settings.auto.strong].some(r => r?.provider === id)
 
@@ -197,21 +214,16 @@ export function AdminAiPage() {
                         className="flex items-center gap-3 rounded-xl border bg-card p-3 transition-shadow hover:shadow-md"
                       >
                         <span className="rounded-lg border bg-background p-2">
-                          <ProviderIcon provider={p.id} hint={state.settings.customProviders.find(c => c.id === p.id)?.baseUrl} className="size-6" />
+                          <ProviderIcon provider={p.id} localService={endpoints.get(p.id)?.localService} hint={`${p.name} ${endpoints.get(p.id)?.baseUrl ?? ''}`} className="size-6" />
                         </span>
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5 truncate text-sm font-medium">
                             {p.name}
                             {inAuto(p.id) && <Badge className="h-4 px-1.5 text-[11px]">{t('Used by Auto')}</Badge>}
                           </div>
-                          <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                            <span
-                              className={cn(
-                                'size-1.5 rounded-full',
-                                p.health.state === 'healthy' ? 'bg-emerald-500' : p.health.state === 'open' ? 'bg-red-500' : 'bg-amber-500',
-                              )}
-                            />
-                            {methodLabel(p)} · {plural(p.modelCount, '{n} model', '{n} models')}
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+                            <span>{methodLabel(p)} · {plural(p.modelCount, '{n} model', '{n} models')}</span>
+                            <ProviderLatency key={revisions[p.id] ?? 0} provider={p.id} />
                           </div>
                           {p.health.state !== 'healthy' && p.health.lastError && (
                             <Tooltip>
@@ -233,10 +245,6 @@ export function AdminAiPage() {
                             </Button>
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end">
-                            <DropdownMenuItem onSelect={() => void testProvider(p)}>
-                              <Zap /> {t('Test')}
-                            </DropdownMenuItem>
-                            <DropdownMenuSeparator />
                             {p.oauth && (
                               <DropdownMenuItem onSelect={() => void startLogin(p.id, 'oauth')}>
                                 <LogIn /> {t('Sign in again')}
@@ -291,7 +299,7 @@ export function AdminAiPage() {
                   className="flex w-full flex-col items-center gap-2 rounded-xl border-2 border-dashed p-8 text-sm text-muted-foreground transition-colors hover:border-primary/50 hover:bg-accent/40"
                 >
                   <span className="flex -space-x-2">
-                    {['ollama', 'vllm', 'lmstudio'].map(id => (
+                    {['ollama', 'lmstudio', 'vllm', 'llamacpp', 'apple'].map(id => (
                       <span key={id} className="rounded-full border-2 border-card bg-card p-1.5 shadow-sm">
                         <ToolIcon logo={id} className="size-5" />
                       </span>
@@ -303,7 +311,7 @@ export function AdminAiPage() {
                 settings.customProviders.map(p => (
                   <div key={p.id} className="flex items-center gap-3 rounded-xl border bg-card p-3">
                     <span className="rounded-lg border bg-background p-2">
-                      <ProviderIcon provider={p.id} hint={`${p.name} ${p.baseUrl}`} className="size-6" />
+                      <ProviderIcon provider={p.id} localService={p.localService} hint={`${p.name} ${p.baseUrl}`} className="size-6" />
                     </span>
                     <div className="min-w-0 flex-1">
                       <div className="truncate text-sm font-medium">{p.name}</div>
@@ -348,6 +356,7 @@ export function AdminAiPage() {
           })
           setAddingEndpoint(false)
           setEditing(undefined)
+          recheck(provider.id)
           await load()
           toast.success(editing ? t('Saved') : t('Added {name}', { name: provider.name }))
         }}
@@ -356,7 +365,8 @@ export function AdminAiPage() {
         <LoginDialog
           initial={login}
           providerName={providerName(login.providerId)}
-          onClose={() => {
+          onClose={connected => {
+            if (connected) recheck(login.providerId)
             setLogin(undefined)
             void load()
           }}
@@ -388,7 +398,7 @@ function ModelPicker(props: {
         <Button variant="outline" role="combobox" aria-label={props.label} aria-expanded={open} disabled={props.disabled || !props.models.length} className="h-12 w-full justify-start gap-3 px-3">
           {props.value ? (
             <>
-              <ProviderIcon provider={props.value.provider} className="size-6" />
+              <ModelIcon provider={props.value.provider} id={props.value.id} localService={props.value.localService} className="size-6" />
               <span className="grid min-w-0 text-left leading-tight">
                 <span className="truncate font-medium" title={props.value.name}>{props.value.name}</span>
                 <span className="truncate text-xs font-normal text-muted-foreground">
@@ -409,7 +419,7 @@ function ModelPicker(props: {
         </Button>
       </PopoverTrigger>
       <PopoverContent className="w-(--radix-popover-trigger-width) p-0" align="start">
-        <Command>
+        <Command filter={modelFilter}>
           <CommandInput placeholder={t('Search models…')} />
           <CommandList className="max-h-80">
             <CommandEmpty>{t('No model found.')}</CommandEmpty>
@@ -418,7 +428,7 @@ function ModelPicker(props: {
                 key={provider}
                 heading={
                   <span className="flex items-center gap-1.5">
-                    <ProviderIcon provider={provider} className="size-3.5" /> {props.providerName(provider)}
+                    <ProviderIcon provider={provider} localService={list[0]?.localService} className="size-3.5" /> {props.providerName(provider)}
                   </span>
                 }
               >
@@ -431,6 +441,7 @@ function ModelPicker(props: {
                       props.onChange(m)
                     }}
                   >
+                    <ModelIcon provider={m.provider} id={m.id} localService={m.localService} className="size-4" />
                     <span className="min-w-0 flex-1 whitespace-normal wrap-anywhere">{m.name}</span>
                     {m.reasoning && (
                       <Badge variant="secondary" className="h-4 px-1.5 text-[11px]">
@@ -478,7 +489,7 @@ function ConnectDialog(props: {
                   <CommandGroup>
                     {props.providers.map(p => (
                       <CommandItem key={p.id} value={`${p.name} ${p.id}`} onSelect={() => setPicked(p)} className="gap-3 py-2">
-                        <ProviderIcon provider={p.id} className="size-5" />
+                        <ProviderIcon provider={p.id} hint={p.name} className="size-5" />
                         <span className="flex-1">{p.name}</span>
                         {p.oauth?.subscription && <Badge variant="secondary">{t('Subscription')}</Badge>}
                         {p.configured && (
@@ -495,7 +506,7 @@ function ConnectDialog(props: {
           ) : (
             <motion.div key="method" initial={{ opacity: 0, x: 12 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0 }} className="grid gap-3 border-t p-5">
               <div className="flex items-center gap-3 rounded-xl bg-muted/60 p-3">
-                <ProviderIcon provider={picked.id} className="size-8" />
+                <ProviderIcon provider={picked.id} hint={picked.name} className="size-8" />
                 <div className="text-sm">
                   <div className="font-medium">{picked.name}</div>
                   <div className="text-xs text-muted-foreground">{plural(picked.modelCount, '{n} model', '{n} models')}</div>
@@ -540,151 +551,8 @@ function ConnectDialog(props: {
   )
 }
 
-function EndpointDialog(props: {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  existing: CustomAiProvider[]
-  editing?: CustomAiProvider
-  hasKey: boolean
-  onSave: (p: CustomAiProvider, key?: string | null) => Promise<void>
-}) {
-  const [name, setName] = useState('')
-  const [baseUrl, setBaseUrl] = useState('')
-  const [protocol, setProtocol] = useState<CustomAiProvider['api']>('openai-completions')
-  const [format, setFormat] = useState<CustomAiProvider['thinkingFormat']>()
-  const template = protocol !== 'openai-responses' && format === 'chat-template'
-  const [modelIds, setModelIds] = useState('')
-  const [levels, setLevels] = useState<Map<string, string>>(new Map())
-  const [key, setKey] = useState('')
-  const [removeKey, setRemoveKey] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const editing = props.editing
-  const ids = [...new Set(modelIds.split(/[,\s]+/).filter(Boolean))]
-  const differentUrl = !!editing && editing.baseUrl !== baseUrl.trim()
-
-  useEffect(() => {
-    setKey('')
-    setRemoveKey(false)
-    if (!props.open) return
-    setName(editing?.name ?? '')
-    setBaseUrl(editing?.baseUrl ?? '')
-    setFormat(editing?.thinkingFormat)
-    setProtocol(editing?.api ?? 'openai-completions')
-    setModelIds(editing?.models.map(m => m.id).join(', ') ?? '')
-    setLevels(new Map(editing?.models.map(m => [m.id, m.defaultThinking ?? (m.reasoning ? 'medium' : '')])))
-  }, [props.open, editing])
-
-  const choice = (model: string) => {
-    const level = levels.get(model)
-    if (!level || level === 'off') return level ?? ''
-    if (template) return 'medium'
-    return protocol !== 'openai-responses' && format && level === 'minimal' ? 'low' : level
-  }
-  const submit = async (e: FormEvent) => {
-    e.preventDefault()
-    if (busy || !ids.length) return
-    const prefix = slug(name).slice(0, 35)
-    let id = editing?.id ?? `custom-${prefix}`
-    for (let n = 2; !editing && props.existing.some(p => p.id === id); n++) id = `custom-${prefix}-${n}`
-    const models = ids.map(model => {
-      const old = editing?.models.find(m => m.id === model)
-      const level = (choice(model) || undefined) as CustomAiProvider['models'][number]['defaultThinking']
-      return {
-        contextWindow: 128_000, maxTokens: 16_384, ...old,
-        id: model, reasoning: level !== undefined, defaultThinking: level,
-      }
-    })
-    setBusy(true)
-    try {
-      await props.onSave({ id, name: name.trim(), baseUrl: baseUrl.trim(), api: protocol, models, thinkingFormat: protocol === 'openai-responses' ? undefined : format }, removeKey ? null : key.trim() || undefined)
-    } catch (e) {
-      toast.error((e as Error).message)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <Dialog open={props.open} onOpenChange={props.onOpenChange}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg" aria-describedby={undefined}>
-        <form onSubmit={submit} className="grid min-w-0 gap-5">
-          <DialogHeader>
-            <DialogTitle>{editing ? t('Edit') + ' · ' + editing.name : t('Add a self-hosted endpoint')}</DialogTitle>
-          </DialogHeader>
-          <FieldGroup>
-            <Field>
-              <FieldLabel htmlFor="ep-name">{t('Endpoint name')}</FieldLabel>
-              <Input id="ep-name" required placeholder={t('Lab GPU')} value={name} onChange={e => setName(e.target.value)} />
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="ep-url">{t('Base URL')}</FieldLabel>
-              <Input id="ep-url" required type="url" placeholder="http://gpu.lab:11434/v1" value={baseUrl} onChange={e => setBaseUrl(e.target.value)} />
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="ep-api">API</FieldLabel>
-              <select id="ep-api" className="h-9 w-full rounded-lg border bg-background px-2 text-sm" value={protocol} onChange={e => setProtocol(e.target.value as CustomAiProvider['api'])}>
-                <option value="openai-completions">OpenAI Chat Completions</option>
-                <option value="openai-responses">OpenAI Responses</option>
-              </select>
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="ep-key">{props.hasKey ? t('Change API key') : t('API key')}</FieldLabel>
-              <Input id="ep-key" type="password" autoComplete="new-password" disabled={removeKey} value={key}
-                placeholder={props.hasKey && !differentUrl ? '••••••••' : t('No key needed')} onChange={e => setKey(e.target.value)} />
-              {props.hasKey && (differentUrl ? <FieldDescription>{t('Changing the URL clears the saved key.')}</FieldDescription> :
-                <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={removeKey} onChange={e => setRemoveKey(e.target.checked)} />{t('Remove')} · {t('API key')}</label>)}
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="ep-models">{t('Models')}</FieldLabel>
-              <Input id="ep-models" required placeholder="qwen3:32b, llama3.3" value={modelIds} onChange={e => setModelIds(e.target.value)} />
-              <FieldDescription>{t('Model ids as the server names them, comma-separated.')}</FieldDescription>
-            </Field>
-            {protocol === 'openai-completions' && (
-              <Field>
-                <FieldLabel htmlFor="ep-format">{t('Thinking')} · API</FieldLabel>
-                <select id="ep-format" className="h-9 min-w-0 w-full rounded-lg border bg-background px-2 text-sm"
-                  value={format ?? ''} onChange={e => setFormat((e.target.value || undefined) as CustomAiProvider['thinkingFormat'])}>
-                  <option value="">{t('Automatic')}</option>
-                  <option value="effort">reasoning_effort · Ollama / LM Studio</option>
-                  <option value="chat-template">chat_template_kwargs · vLLM / llama.cpp</option>
-                  <option value="deepseek">thinking.type + reasoning_effort · DeepSeek</option>
-                </select>
-              </Field>
-            )}
-            {!!ids.length && <fieldset className="grid gap-2">
-              <legend className="mb-2 text-sm font-medium">{t('Thinking')} · {t('Default')}</legend>
-              {ids.slice(0, 50).map(model => (
-                <label key={model} className="flex items-center justify-between gap-2 text-sm">
-                  <span className="truncate font-mono" title={model}>{model}</span>
-                  <select className="h-8 w-32 shrink-0 rounded-lg border bg-background px-2" value={choice(model)}
-                    onChange={e => setLevels(new Map(levels).set(model, e.target.value))}>
-                    <option value="">{t('Default')}</option>
-                    <option value="off">{t('Off')}</option>
-                    {template ? <option value="medium">{t('On')}</option> : <>
-                      {(!format || protocol === 'openai-responses') && <option value="minimal">{t('Minimal')}</option>}
-                      <option value="low">{t('Low')}</option>
-                      <option value="medium">{t('Medium')}</option>
-                      <option value="high">{t('High')}</option>
-                    </>}
-                  </select>
-                </label>
-              ))}
-            </fieldset>}
-          </FieldGroup>
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => props.onOpenChange(false)}>
-              {t('Cancel')}
-            </Button>
-            <Button type="submit" disabled={busy || !ids.length || ids.length > 50}>{editing ? t('Save') : t('Add endpoint')}</Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
-  )
-}
-
 /** Drives a provider login: shows links and codes, and answers the flow's questions. */
-function LoginDialog({ initial, providerName, onClose }: { initial: AiLoginState; providerName: string; onClose: () => void }) {
+function LoginDialog({ initial, providerName, onClose }: { initial: AiLoginState; providerName: string; onClose: (connected: boolean) => void }) {
   const [login, setLogin] = useState(initial)
   const [answer, setAnswer] = useState('')
   const [error, setError] = useState<string>()
@@ -700,7 +568,7 @@ function LoginDialog({ initial, providerName, onClose }: { initial: AiLoginState
   useEffect(() => {
     if (login.status === 'done') {
       toast.success(t('Connected {name}', { name: providerName }))
-      const timer = setTimeout(onClose, 600)
+      const timer = setTimeout(() => onClose(true), 600)
       return () => clearTimeout(timer)
     }
   }, [login.status, onClose, providerName])
@@ -718,7 +586,7 @@ function LoginDialog({ initial, providerName, onClose }: { initial: AiLoginState
 
   const close = async () => {
     if (login.status === 'running') await api.aiLoginCancel(login.id).catch(() => {})
-    onClose()
+    onClose(login.status === 'done')
   }
 
   const prompt = login.prompt

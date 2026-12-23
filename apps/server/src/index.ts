@@ -94,7 +94,9 @@ history.setCollab(collab)
 const credentials = new DbCredentialStore(db, box)
 const ai = new AiService(db, credentials)
 await ai.init()
-const pi = new PiRuntimeManager({ ai, credentials, dir: path.join(config.cacheDir, 'pi'), publicKey: process.env.COLTEX_PI_PUBLIC_KEY })
+const pi = new PiRuntimeManager({
+  ai, credentials, dir: path.join(config.cacheDir, 'pi'), publicKey: process.env.COLTEX_PI_PUBLIC_KEY,
+})
 const monitor = new MonitorHistory(db, () => queue.containers())
 queue.onBuild = (ms, status) => void monitor.recordBuild(ms, status)
 monitor.start()

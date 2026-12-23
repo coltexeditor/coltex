@@ -345,3 +345,11 @@ its authors. Upstream commit: d2cc4207b65000f5c2bdc0c44d7a26ed18ab6606
   services/compiler/pandoc/csl/ieee.csl <- ieee.csl (unchanged)
   services/compiler/pandoc/csl/nature.csl <- nature.csl (unchanged)
   services/compiler/pandoc/csl/chicago-author-date.csl <- chicago-author-date.csl (unchanged)
+
+llama.cpp icon, ggml-org, CC BY-NC 4.0 with additional permission for
+identification in software distributions under the project’s brand usage grant.
+https://github.com/ggml-org/llama-brand/blob/main/BRAND-USAGE.md
+https://creativecommons.org/licenses/by-nc/4.0/
+
+  apps/web/src/assets/llama-cpp.svg (theme foreground and SVG title)
+    <- https://github.com/ggml-org/llama-brand/blob/main/logo/svg/icon/icon-light.svg

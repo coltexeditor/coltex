@@ -30,7 +30,7 @@ import {
 } from 'lucide-react'
 import { motion } from 'motion/react'
 import type { AiAllowance, AiItem, AiQuote, AiPermission, AiModelInfo, AiPreference, AiSessionState, AiSkillBody, AiSkillSummary, AiStatus, SkillSource, ThinkingLevel } from '@coltex/shared'
-import { aiPick, thinkingLabel, type AiSessionHandle } from '../lib/ai.ts'
+import { aiPick, modelFilter, thinkingLabel, type AiSessionHandle } from '../lib/ai.ts'
 import { CURRENT_PERIOD, allowanceShare, compactTokens, dollars, useAiAllowance } from '../lib/ai-limits.ts'
 import { PERMISSIONS, PERMISSION_TITLE, useAiPermission } from '../lib/ai-permission.ts'
 import { ApiError } from '../lib/api.ts'
@@ -42,7 +42,7 @@ import { AiReview, type DraftReview, type ReviewScope } from './AiReview.tsx'
 import { Markdown, type InlineReference } from './Markdown.tsx'
 import { aiReference } from '../lib/ai-reference.ts'
 import { SkillEditor } from './skills/skill-editor.tsx'
-import { ProviderIcon } from './provider-icon.tsx'
+import { ModelIcon, ProviderIcon } from './provider-icon.tsx'
 import { toast } from 'sonner'
 import { copyText } from '../lib/clipboard.ts'
 import { Button } from './ui/button.tsx'
@@ -986,7 +986,7 @@ export function ModelPicker({ status, onChoose, permission, sidebar, allowance }
         <TooltipTrigger asChild>
           <PopoverTrigger asChild>
             <button ref={trigger} type="button" className={pickerButton} aria-label={t('Model')} disabled={!enabled}>
-              {auto ? <Wand2 className="size-3.5 shrink-0" /> : model && <ProviderIcon provider={model.provider} className="size-3.5 shrink-0" />}
+              {auto ? <Wand2 className="size-3.5 shrink-0" /> : model && <ModelIcon provider={model.provider} id={model.id} localService={model.localService} className="size-3.5 shrink-0" />}
               <span className="truncate">{auto ? t('Auto') : (model?.name ?? t('No model'))}</span>
               {enabled && <ChevronDown className="size-3 shrink-0 opacity-60" />}
             </button>
@@ -998,7 +998,7 @@ export function ModelPicker({ status, onChoose, permission, sidebar, allowance }
         className={cn('max-h-(--radix-popover-content-available-height) w-80 max-w-[calc(100vw-1rem)] gap-0 overflow-y-auto p-0',
           sidebar && 'w-(--radix-popover-trigger-width) max-w-[min(28rem,calc(100vw-1rem))]')}>
         {choosable && (
-          <Command className="h-auto min-h-32 shrink-0">
+          <Command filter={modelFilter} className="h-auto min-h-32 shrink-0">
             <CommandInput placeholder={t('Search models…')} />
             <CommandList className="max-h-64">
               <CommandEmpty>{t('No models found.')}</CommandEmpty>
@@ -1030,7 +1030,7 @@ export function ModelPicker({ status, onChoose, permission, sidebar, allowance }
                   key={provider}
                   heading={
                     <span className="flex items-center gap-1.5">
-                      <ProviderIcon provider={provider} className="size-3.5" /> {provider}
+                      <ProviderIcon provider={provider} localService={models[0]?.localService} className="size-3.5" /> {provider}
                     </span>
                   }
                 >
@@ -1044,6 +1044,7 @@ export function ModelPicker({ status, onChoose, permission, sidebar, allowance }
                         onChoose({ model: keep(m), thinkingLevel: m.defaultThinking ?? (status.thinkingLevel === 'off' ? 'medium' : status.thinkingLevel), auto: false })
                       }}
                     >
+                      <ModelIcon provider={m.provider} id={m.id} localService={m.localService} className="size-4" />
                       <span className="min-w-0 flex-1 wrap-anywhere">{m.name}</span>
                       {m.reasoning && <Brain className="size-3.5 text-muted-foreground" />}
                       {!auto && model?.provider === m.provider && model.id === m.id && <Check className="size-3.5 text-primary" />}

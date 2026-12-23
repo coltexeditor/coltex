@@ -1,7 +1,7 @@
 import { motion } from 'motion/react'
 import { Area, AreaChart, CartesianGrid, XAxis } from 'recharts'
 import type { AiUsageReport } from '@coltex/shared'
-import { ProviderIcon } from '@/components/provider-icon'
+import { ModelIcon } from '@/components/provider-icon'
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from '@/components/ui/chart'
 import { Progress } from '@/components/ui/progress'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -73,7 +73,7 @@ export function ByModel({ report, providerName }: { report: AiUsageReport; provi
       {report.byModel.map((m, i) => (
         <motion.div key={`${m.provider}/${m.model}`} initial={{ opacity: 0, x: -6 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: i * 0.04 }} className="grid gap-1.5">
           <div className="flex items-center gap-2 text-sm">
-            <ProviderIcon provider={m.provider} className="size-4 shrink-0" />
+            <ModelIcon provider={m.provider} id={m.model} className="size-4 shrink-0" />
             <span className="min-w-0 flex-1 truncate font-medium">{m.model}</span>
             <span className="tabular-nums text-muted-foreground">{plural(m.requests, '{n} request', '{n} requests', { n: formatNumber(m.requests) })}</span>
           </div>

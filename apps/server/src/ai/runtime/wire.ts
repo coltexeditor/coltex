@@ -4,7 +4,7 @@ import type { CustomAiProvider, ThinkingLevel } from '@coltex/shared'
 
 /** The version is a contract between independently deployed programs, not a Pi version. */
 export const RUNTIME_API = 1
-export type ChatModel = Model<Api> & { defaultThinking?: ThinkingLevel; levels?: ThinkingLevel[]; clamped?: Record<ThinkingLevel, ThinkingLevel> }
+export type ChatModel = Model<Api> & { localService?: CustomAiProvider['localService']; defaultThinking?: ThinkingLevel; levels?: ThinkingLevel[]; clamped?: Record<ThinkingLevel, ThinkingLevel> }
 export type Catalog = {
   id: string
   name: string

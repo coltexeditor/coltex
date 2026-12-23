@@ -1093,15 +1093,38 @@ export const CustomAiModel = z.object({
 })
 export type CustomAiModel = z.infer<typeof CustomAiModel>
 
+export const LocalService = z.enum(['ollama', 'lmstudio', 'vllm', 'llamacpp', 'mlx', 'custom'])
+export type LocalService = z.infer<typeof LocalService>
+
+// Custom thinking fields are JSON data, never request headers, credentials or chat content.
+const reservedFields = new Set([
+  'model', 'messages', 'input', 'instructions', 'tools', 'tool_choice', 'functions', 'stream', 'stream_options',
+  'store', 'metadata', 'user', 'headers', 'api_key', 'apikey', 'authorization', 'password', 'token', 'secret',
+  'max_tokens', 'max_output_tokens', 'max_completion_tokens', 'previous_response_id', 'conversation', 'include',
+  'constructor', 'prototype', '__proto__',
+])
+export const ThinkingFields = z.record(z.string(), z.unknown()).refine(fields => {
+  const valid = (value: unknown, depth: number): boolean => {
+    if (depth > 6) return false
+    if (value === null || typeof value === 'boolean' || typeof value === 'string' || Number.isFinite(value)) return true
+    if (Array.isArray(value)) return value.every(item => valid(item, depth + 1))
+    return typeof value === 'object' && Object.entries(value).every(([key, item]) =>
+      /^[a-zA-Z_][a-zA-Z0-9_-]*$/.test(key) && !reservedFields.has(key.toLowerCase()) && valid(item, depth + 1))
+  }
+  return Object.keys(fields).length > 0 && valid(fields, 0) && JSON.stringify(fields).length <= 4096
+}, 'Invalid custom thinking fields')
+
 /** An OpenAI-compatible endpoint (Ollama, vLLM, LM Studio, a LiteLLM proxy, ...). */
 export const CustomAiProvider = z.object({
   id: z.string().regex(/^custom-[a-z0-9-]{1,40}$/, 'Use custom- followed by lowercase letters, digits or dashes'),
   name: z.string().min(1).max(100),
   baseUrl: z.url(),
   api: z.enum(['openai-completions', 'openai-responses']).optional(),
-  thinkingFormat: z.enum(['effort', 'chat-template', 'deepseek']).optional(),
+  localService: LocalService.optional(),
+  thinkingFormat: z.enum(['effort', 'chat-template', 'deepseek', 'custom']).optional(),
+  thinkingFields: ThinkingFields.optional(),
   models: z.array(CustomAiModel).min(1).max(50),
-})
+}).refine(p => (p.thinkingFormat === 'custom') === !!p.thinkingFields, 'Custom thinking requires a JSON object')
 export type CustomAiProvider = z.infer<typeof CustomAiProvider>
 
 export const AiModelRef = z.object({ provider: z.string().min(1), id: z.string().min(1) })
@@ -1221,6 +1244,15 @@ export const AiSettingsPatch = z
   .partial()
 export type AiSettingsPatch = z.infer<typeof AiSettingsPatch>
 
+export const AiProviderCheck = z.discriminatedUnion('status', [
+  z.object({ status: z.literal('reachable'), via: z.enum(['key', 'models']), ms: z.number().int().nonnegative() }),
+  z.object({ status: z.literal('unsupported') }),
+  z.object({ status: z.literal('denied') }),
+  z.object({ status: z.literal('timeout') }),
+  z.object({ status: z.literal('failed'), http: z.number().int().optional() }),
+])
+export type AiProviderCheck = z.infer<typeof AiProviderCheck>
+
 export const AiProviderStatus = z.object({
   id: z.string(),
   name: z.string(),
@@ -1248,6 +1280,7 @@ export const AiProviderStatus = z.object({
 export type AiProviderStatus = z.infer<typeof AiProviderStatus>
 
 export const AiModelInfo = z.object({
+  localService: LocalService.optional(),
   provider: z.string(),
   id: z.string(),
   name: z.string(),

@@ -6,6 +6,7 @@ import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall, getCurrentT
 import type { AiSessionState, AiStreamEvent, CompileJob, CompileResult } from '@coltex/shared'
 import { DbCredentialStore, SecretBox } from '../src/ai/credentials.ts'
 import { aiCredentials, aiUsage } from '../src/db/schema.ts'
+import { providerProbe, runProbe } from '../src/ai/provider-check.ts'
 import { usagePeriod } from '../src/ai/service.ts'
 import { cookieFrom, createTestApp } from './helpers.ts'
 
@@ -757,6 +758,76 @@ describe('AI agent', () => {
     assert.equal((await t.db.select().from(aiCredentials)).length, 0)
   })
 
+  test('OpenRouter accepts a pasted code and checks the key without inference', async ctx => {
+    let exchange: { code: string; code_challenge_method: string; code_verifier: string } | undefined
+    const probes: Request[] = []
+    ctx.mock.method(globalThis, 'fetch', async (url: string | Request, init?: RequestInit) => {
+      const req = new Request(url, init)
+      if (req.url === 'https://openrouter.ai/api/v1/auth/keys') {
+        exchange = JSON.parse(await req.text())
+        return Response.json({ key: 'test-openrouter-key' })
+      }
+      probes.push(req)
+      return Response.json({ data: { label: 'not-for-display', usage: 0 } })
+    })
+    const start = await api('POST', '/admin/ai/providers/openrouter/login', admin, { type: 'oauth' })
+    assert.equal(start.statusCode, 200, start.body)
+    const path = `/admin/ai/logins/${start.json().id}`
+    const get = async () => (await api('GET', path, admin)).json()
+    await waitFor(async () => (await get()).prompt, 'OpenRouter prompt')
+    const login = await get()
+    const url = new URL(login.events.find((e: { type: string }) => e.type === 'auth_url').url)
+    assert.equal(url.origin + url.pathname, 'https://openrouter.ai/auth')
+    assert.equal(url.searchParams.has('callback_url'), false)
+    assert.equal(url.searchParams.get('key_label'), 'ColTex')
+    assert.equal(url.searchParams.get('code_challenge_method'), 'S256')
+    assert.ok(url.searchParams.get('code_challenge'))
+    assert.doesNotMatch(JSON.stringify(login), /localhost|127\.0\.0\.1|redirect URL/)
+    assert.equal(login.prompt.type, 'secret')
+    const answer = await api('POST', path + '/answer', admin, { promptId: login.prompt.id, value: '  sample-code  ' })
+    assert.equal(answer.statusCode, 200)
+    await waitFor(async () => (await get()).status !== 'running', 'OpenRouter key exchange')
+    assert.equal((await get()).status, 'done')
+    assert.equal(exchange?.code, 'sample-code')
+    assert.equal(exchange?.code_challenge_method, 'S256')
+    assert.ok(exchange?.code_verifier && !url.href.includes(exchange.code_verifier))
+    const store = new DbCredentialStore(t.db, new SecretBox('test-secret'))
+    const credential = await store.read('openrouter')
+    assert.ok(credential?.type === 'oauth' && credential.access === 'test-openrouter-key')
+    const check = '/admin/ai/providers/openrouter/check'
+    assert.equal((await api('POST', check, editor)).statusCode, 403)
+    const result = await api('POST', check, admin)
+    assert.equal(result.json().status, 'reachable', result.body)
+    assert.equal(result.json().via, 'key')
+    assert.ok(result.json().ms >= 0)
+    assert.doesNotMatch(result.body, /test-openrouter-key|not-for-display/)
+    assert.equal(probes.length, 1)
+    assert.equal(probes[0]!.url, 'https://openrouter.ai/api/v1/key')
+    assert.equal(probes[0]!.method, 'GET')
+    assert.equal(probes[0]!.headers.get('authorization'), 'Bearer test-openrouter-key')
+    assert.equal(probes[0]!.redirect, 'manual')
+    assert.equal(probes[0]!.body, null)
+    assert.equal((await api('DELETE', '/admin/ai/providers/openrouter/credential', admin)).statusCode, 204)
+  })
+
+  test('read-only checks distinguish unsupported services, denial and failure without retrying', async ctx => {
+    assert.equal(providerProbe('openai-codex', 'oauth', undefined, []), undefined)
+    assert.equal(providerProbe('openai', 'oauth', undefined, [{ api: 'openai-responses', baseUrl: 'https://api.openai.com/v1' }]), undefined)
+    const probe = providerProbe('deepseek', 'api_key', undefined, [])!
+    let calls = 0
+    const responses = [
+      new Response('<html>Sign in</html>'), Response.json({ error: 'wrong shape' }),
+      new Response(null, { status: 404 }), new Response(null, { status: 401 }),
+      new Response(null, { status: 403 }), new Response(null, { status: 503 }),
+      new Response(null, { status: 302, headers: { location: 'https://example.invalid' } }),
+    ]
+    ctx.mock.method(globalThis, 'fetch', async () => responses[calls++]!)
+    for (const expected of ['unsupported', 'unsupported', 'unsupported', 'denied', 'denied', 'failed', 'failed']) {
+      assert.equal((await runProbe(probe, 'example')).status, expected)
+    }
+    assert.equal(calls, responses.length)
+  })
+
   test('only the system administrator can inspect or update Pi, and no unsigned updates are accepted', async () => {
     const route = '/admin/ai/runtime'
     assert.equal((await api('GET', route, editor)).statusCode, 403)
@@ -764,6 +835,9 @@ describe('AI agent', () => {
     const status = (await api('GET', route, admin)).json()
     assert.equal(status.enabled, false)
     assert.equal(status.current, status.bundled)
+    assert.equal((await api('GET', route + '/' + status.bundled, editor)).statusCode, 403)
+    assert.deepEqual((await api('GET', route + '/' + status.bundled, admin)).json().changes, [])
+    assert.equal((await api('GET', route + '/99.99.99', admin)).statusCode, 400)
     assert.equal((await api('POST', route, admin, { action: 'install', version: '../file' })).statusCode, 400)
     assert.equal((await api('POST', route, admin, { action: 'automatic', enabled: true })).statusCode, 400)
   })
@@ -772,9 +846,16 @@ describe('AI agent', () => {
     // A stand-in endpoint that records the request and answers with one streamed word.
     let cached: number | undefined
     let auth: string | undefined
+    const checks: string[] = []
     const bodies: Record<string, unknown>[] = []
     const server = http.createServer((req, res) => {
       auth = req.headers.authorization
+      if (req.method === 'GET') {
+        checks.push(req.url!)
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ data: [{ id: 'qwen3-32b' }] }))
+        return
+      }
       let data = ''
       req.on('data', c => (data += c))
       req.on('end', () => {
@@ -798,10 +879,12 @@ describe('AI agent', () => {
     const models = (await api('GET', '/admin/ai/models', admin)).json()
     const qwen = models.find((m: { provider: string; id: string }) => m.provider === 'custom-lab' && m.id === 'qwen3-32b')
     assert.equal(qwen?.contextWindow, 0, 'the window is the server’s: unknown here')
-    const tried = await api('POST', '/admin/ai/test', admin, { provider: 'custom-lab', id: 'qwen3-32b' })
-    assert.equal(tried.json().ok, true, tried.body)
-    assert.equal(bodies.length, 1)
-    assert.ok(!('max_tokens' in bodies[0]!) && !('max_completion_tokens' in bodies[0]!), JSON.stringify(bodies[0]))
+    const check = '/admin/ai/providers/custom-lab/check'
+    const tried = await api('POST', check, admin)
+    assert.equal(tried.json().via, 'models', tried.body)
+    assert.deepEqual(checks, ['/v1/models'])
+    assert.equal(bodies.length, 0)
+    assert.equal(auth, undefined)
     // All three calls have the same Context size. Only the provider can tell us about hits.
     const route = `/projects/${projectId}/ai/session`
     await api('POST', route + '/reset', admin)
@@ -811,6 +894,7 @@ describe('AI agent', () => {
       assert.equal(sent.statusCode, 202, sent.body)
       await idle()
       const current = await state()
+      assert.ok(!('max_tokens' in bodies.at(-1)!) && !('max_completion_tokens' in bodies.at(-1)!), 'regular chat stays uncapped')
       assert.equal(current.contextTokens, 1500)
       assert.deepEqual(current.lastRequestCache, cached === undefined ? null : { read: cached, input: 1000 })
     }
@@ -828,20 +912,42 @@ describe('AI agent', () => {
     const model = (await api('GET', '/admin/ai/models', admin)).json().find((m: { provider: string }) => m.provider === provider.id)
     assert.equal(model.defaultThinking, 'high')
     assert.ok(model.thinkingLevels.includes('high'))
-    await api('POST', '/admin/ai/test', admin, { provider: provider.id, id: 'qwen3-32b' })
+    const complete = async () => {
+      const current = t.ai.models.getModel(provider.id, 'qwen3-32b')!
+      const level = t.ai.getSettings().customProviders[0]!.models[0]!.defaultThinking
+      await t.ai.models.completeSimple(current, { messages: [{ role: 'user', content: 'Hi', timestamp: Date.now() }] },
+        { reasoning: level === 'off' ? undefined : level })
+    }
+    await api('POST', check, admin)
+    assert.equal(auth, 'Bearer test-local-endpoint')
+    await complete()
     assert.equal(auth, 'Bearer test-local-endpoint')
     assert.equal(bodies.at(-1)!.reasoning_effort, 'high')
     provider.thinkingFormat = 'chat-template'
     for (const level of ['medium', 'off']) {
       provider.models[0].defaultThinking = level
       await api('PUT', '/admin/ai/settings', admin, { customProviders: [provider] })
-      await api('POST', '/admin/ai/test', admin, { provider: provider.id, id: 'qwen3-32b' })
+      await complete()
       assert.deepEqual(bodies.at(-1)!.chat_template_kwargs, { enable_thinking: level !== 'off', thinking: level !== 'off' })
       assert.ok(!('reasoning_effort' in bodies.at(-1)!))
     }
+    provider.localService = 'vllm'
+    provider.thinkingFormat = 'custom'
+    for (const fields of [{}, { model: 'oops' }, { tools: [] }, { api_key: 'secret' }, { messages: [] }]) {
+      const rejected = await api('PUT', '/admin/ai/settings', admin, { customProviders: [{ ...provider, thinkingFields: fields }] })
+      assert.equal(rejected.statusCode, 400)
+    }
+    provider.thinkingFields = { chat_template_kwargs: { enable_thinking: false }, thinking_budget: 600 }
+    const custom = await api('PUT', '/admin/ai/settings', admin, { customProviders: [provider] })
+    assert.equal(custom.statusCode, 200, custom.body)
+    await complete()
+    assert.equal(bodies.at(-1)!.thinking_budget, 600)
+    assert.deepEqual(bodies.at(-1)!.chat_template_kwargs, { enable_thinking: false })
+    assert.ok(!('reasoning_effort' in bodies.at(-1)!))
     provider.baseUrl += '/other'
     await api('PUT', '/admin/ai/settings', admin, { customProviders: [provider] })
-    await api('POST', '/admin/ai/test', admin, { provider: provider.id, id: 'qwen3-32b' })
+    await api('POST', check, admin)
+    assert.equal(checks.at(-1), '/v1/other/models')
     assert.notEqual(auth, 'Bearer test-local-endpoint')
     await api('PUT', '/admin/ai/settings', admin, { customProviders: [] })
   })

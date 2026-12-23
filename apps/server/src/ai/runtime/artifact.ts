@@ -111,7 +111,11 @@ export const registrySource: Source = {
     return get(`${registry}/blobs/sha256:${release.sha256}`, release.bytes, await auth())
   },
   async upstream() {
-    const data = await get('https://registry.npmjs.org/@earendil-works%2fpi-agent-core/latest', 512 * 1024)
-    return stableVersion.parse(JSON.parse(data.toString()).version)
+    const versions = await Promise.all(['pi-ai', 'pi-agent-core'].map(async name => {
+      const data = await get(`https://registry.npmjs.org/@earendil-works%2f${name}/latest`, 512 * 1024)
+      return stableVersion.parse(JSON.parse(data.toString()).version)
+    }))
+    if (versions[0] !== versions[1]) throw new Error('Pi package versions do not match yet. Try again later.')
+    return versions[0]!
   },
 }

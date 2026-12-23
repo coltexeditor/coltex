@@ -3,7 +3,7 @@ import { ArrowDownToLine, ArrowUpFromLine, ChevronRight, CircleDollarSign, Coins
 import { toast } from 'sonner'
 import type { AiAccessPolicy, AiGroup, AiModelInfo, AiUsageLimits, AiProviderStatus, AiUsageReport, AiUserCustom, AiUserRow } from '@coltex/shared'
 import { confirmDialog } from '@/components/confirm'
-import { ProviderIcon } from '@/components/provider-icon'
+import { ModelIcon, ProviderIcon } from '@/components/provider-icon'
 import { PageHeader } from '@/components/shell/app-shell'
 import { StatCard } from '@/components/stat-card'
 import { ByModel, PeriodTabs, UsageChart, formatCost, type Period } from '@/components/usage-chart'
@@ -212,7 +212,7 @@ function AccessEditor({
                       }
                       aria-label={t('All models of {name}', { name: providerName(provider) })}
                     />
-                    <ProviderIcon provider={provider} className="size-4" />
+                    <ProviderIcon provider={provider} localService={list[0]?.localService} className="size-4" />
                     <CollapsibleTrigger className="group flex min-w-0 flex-1 items-center gap-2 text-left text-sm">
                       <span className="truncate font-medium">{providerName(provider)}</span>
                       <span className="text-xs text-muted-foreground">
@@ -234,6 +234,7 @@ function AccessEditor({
                               })
                             }
                           />
+                          <ModelIcon provider={m.provider} id={m.id} localService={m.localService} className="size-4" />
                           <span className="min-w-0 flex-1 truncate">{m.name}</span>
                           <span className="truncate font-mono text-xs text-muted-foreground">{m.id}</span>
                         </label>

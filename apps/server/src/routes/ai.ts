@@ -13,7 +13,7 @@ import {
   AiLoginState,
   AiMessageBody,
   AiModelInfo,
-  AiModelRef,
+  AiProviderCheck,
   AiSessionState,
   type AiStreamEvent,
   AiCompactBody,
@@ -295,11 +295,11 @@ export const aiRoutes: FastifyPluginAsyncZod<Deps> = async (app, { ai, pi, aiSes
   })
 
   app.post(
-    '/admin/ai/test',
-    { schema: { body: AiModelRef, response: { 200: z.object({ ok: z.boolean(), message: z.string(), ms: z.number() }) } } },
+    '/admin/ai/providers/:provider/check',
+    { schema: { params: z.object({ provider: z.string().min(1) }), response: { 200: AiProviderCheck } } },
     async req => {
       requireAdmin(req)
-      return ai.testModel(req.body)
+      return ai.checkProvider(req.params.provider)
     },
   )
 

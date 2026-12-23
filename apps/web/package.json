@@ -29,7 +29,7 @@
     "@lezer/common": "^1.5.2",
     "@lezer/highlight": "^1.2.3",
     "@lezer/lr": "^1.4.8",
-    "@lobehub/icons-static-svg": "1.95.1",
+    "@lobehub/icons-static-svg": "1.107.0",
     "@replit/codemirror-emacs": "6.1.0",
     "@replit/codemirror-vim": "6.4.0",
     "altcha-lib": "2.6.0",

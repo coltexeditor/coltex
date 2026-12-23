@@ -34,7 +34,7 @@ test('Pi adapter: probe, credentials, provider, tool authorization, stream and r
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   t.after(() => { server.closeAllConnections(); server.close() })
-  const provider = CustomAiProvider.parse({ id: 'custom-test', name: 'Test', baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`, models: [{ id: 'local' }] })
+  const provider = CustomAiProvider.parse({ id: 'custom-test', name: 'Test', localService: 'vllm', thinkingFormat: 'custom', thinkingFields: { chat_template_kwargs: { enable_thinking: false } }, baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`, models: [{ id: 'local' }] })
   const keys = new Map<string, Credential>()
   let crashed = false
   const runtime = await PiProcess.start({
@@ -49,6 +49,7 @@ test('Pi adapter: probe, credentials, provider, tool authorization, stream and r
   assert.equal(await runtime.apiKey(provider.id), 'example')
   const model = (await runtime.getAvailable()).find(m => m.provider === provider.id)!
   assert.equal(model.id, 'local')
+  assert.equal(model.localService, 'vllm')
   let executed = 0
   const agent = new Agent({
     sessionId: 'test', streamFn: () => { throw new Error('Unexpected embedded model call') },
@@ -76,6 +77,7 @@ test('Pi adapter: probe, credentials, provider, tool authorization, stream and r
   assert.match(calls[3]!, /test contents/)
   const result = await runtime.completeSimple(model, { messages: [{ role: 'user', content: 'test', timestamp: Date.now() }] }, { signal })
   assert.equal(result.stopReason, 'stop')
+  for (const body of calls) assert.deepEqual(JSON.parse(body).chat_template_kwargs, { enable_thinking: false })
   const controller = new AbortController()
   const pending = runtime.prompt(agent, 'wait', agent.state.messages, () => undefined, () => {}, controller.signal)
   while (calls.length < 6) {

@@ -1,112 +1,42 @@
 import { useEffect, useState } from 'react'
-import { Bot } from 'lucide-react'
+import type { LocalService } from '@coltex/shared'
+import { Bot, SlidersHorizontal } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { modelLogo, providerLogo, themeLogo } from '@/lib/provider-logo'
 
-// Provider logos from LobeHub's icon set (MIT, @lobehub/icons-static-svg).
-// Loaded lazily so only the logos on screen end up downloaded.
-const LOGOS: Record<string, () => Promise<{ default: string }>> = {
-  bedrock: () => import('@lobehub/icons-static-svg/icons/bedrock-color.svg?raw'),
-  antgroup: () => import('@lobehub/icons-static-svg/icons/antgroup-color.svg?raw'),
-  claude: () => import('@lobehub/icons-static-svg/icons/claude-color.svg?raw'),
-  azure: () => import('@lobehub/icons-static-svg/icons/azure-color.svg?raw'),
-  baseten: () => import('@lobehub/icons-static-svg/icons/baseten.svg?raw'),
-  cerebras: () => import('@lobehub/icons-static-svg/icons/cerebras-color.svg?raw'),
-  cloudflare: () => import('@lobehub/icons-static-svg/icons/cloudflare-color.svg?raw'),
-  workersai: () => import('@lobehub/icons-static-svg/icons/workersai-color.svg?raw'),
-  deepseek: () => import('@lobehub/icons-static-svg/icons/deepseek-color.svg?raw'),
-  fireworks: () => import('@lobehub/icons-static-svg/icons/fireworks-color.svg?raw'),
-  githubcopilot: () => import('@lobehub/icons-static-svg/icons/githubcopilot.svg?raw'),
-  gemini: () => import('@lobehub/icons-static-svg/icons/gemini-color.svg?raw'),
-  vertexai: () => import('@lobehub/icons-static-svg/icons/vertexai-color.svg?raw'),
-  groq: () => import('@lobehub/icons-static-svg/icons/groq.svg?raw'),
-  huggingface: () => import('@lobehub/icons-static-svg/icons/huggingface-color.svg?raw'),
-  kimi: () => import('@lobehub/icons-static-svg/icons/kimi-color.svg?raw'),
-  meta: () => import('@lobehub/icons-static-svg/icons/meta-color.svg?raw'),
-  minimax: () => import('@lobehub/icons-static-svg/icons/minimax-color.svg?raw'),
-  mistral: () => import('@lobehub/icons-static-svg/icons/mistral-color.svg?raw'),
-  moonshot: () => import('@lobehub/icons-static-svg/icons/moonshot.svg?raw'),
-  nvidia: () => import('@lobehub/icons-static-svg/icons/nvidia-color.svg?raw'),
-  openai: () => import('@lobehub/icons-static-svg/icons/openai.svg?raw'),
-  codex: () => import('@lobehub/icons-static-svg/icons/codex-color.svg?raw'),
-  opencode: () => import('@lobehub/icons-static-svg/icons/opencode.svg?raw'),
-  openrouter: () => import('@lobehub/icons-static-svg/icons/openrouter.svg?raw'),
-  qwen: () => import('@lobehub/icons-static-svg/icons/qwen-color.svg?raw'),
-  together: () => import('@lobehub/icons-static-svg/icons/together-color.svg?raw'),
-  vercel: () => import('@lobehub/icons-static-svg/icons/vercel.svg?raw'),
-  xai: () => import('@lobehub/icons-static-svg/icons/xai.svg?raw'),
-  xiaomimimo: () => import('@lobehub/icons-static-svg/icons/xiaomimimo.svg?raw'),
-  zai: () => import('@lobehub/icons-static-svg/icons/zai.svg?raw'),
-  ollama: () => import('@lobehub/icons-static-svg/icons/ollama.svg?raw'),
-  vllm: () => import('@lobehub/icons-static-svg/icons/vllm-color.svg?raw'),
-  lmstudio: () => import('@lobehub/icons-static-svg/icons/lmstudio.svg?raw'),
-  // AI tools that connect over MCP (Settings → AI agent).
-  claudecode: () => import('@lobehub/icons-static-svg/icons/claudecode-color.svg?raw'),
-  cursor: () => import('@lobehub/icons-static-svg/icons/cursor.svg?raw'),
-  windsurf: () => import('@lobehub/icons-static-svg/icons/windsurf.svg?raw'),
-  geminicli: () => import('@lobehub/icons-static-svg/icons/geminicli-color.svg?raw'),
-  cline: () => import('@lobehub/icons-static-svg/icons/cline.svg?raw'),
-  // Web search services (Settings → AI services).
-  tavily: () => import('@lobehub/icons-static-svg/icons/tavily-color.svg?raw'),
-  exa: () => import('@lobehub/icons-static-svg/icons/exa-color.svg?raw'),
-  brave: () => import('@lobehub/icons-static-svg/icons/brave-color.svg?raw'),
+// Discover LobeHub's local icon set at build time. Only the chosen SVG is
+// downloaded. Exclude wordmarks and prefer color over monochrome.
+const files = import.meta.glob<string>([
+  '../../node_modules/@lobehub/icons-static-svg/icons/*.svg',
+  '!../../node_modules/@lobehub/icons-static-svg/icons/*-text*.svg',
+  '!../../node_modules/@lobehub/icons-static-svg/icons/*-brand*.svg',
+], { query: '?raw', import: 'default', exhaustive: true })
+const icons = new Map<string, () => Promise<string>>()
+for (const [path, load] of Object.entries(files)) {
+  const match = path.match(/\/([a-z0-9]+)(-color)?\.svg$/)
+  if (match && (match[2] || !icons.has(match[1]!))) icons.set(match[1]!, load)
 }
-
-/** Pi provider id → logo. */
-const PROVIDER_LOGO: Record<string, string> = {
-  'amazon-bedrock': 'bedrock',
-  'ant-ling': 'antgroup',
-  anthropic: 'claude',
-  azure: 'azure',
-  baseten: 'baseten',
-  cerebras: 'cerebras',
-  cloudflare: 'cloudflare',
-  'cloudflare-ai-gateway': 'cloudflare',
-  'cloudflare-workers-ai': 'workersai',
-  deepseek: 'deepseek',
-  fireworks: 'fireworks',
-  'github-copilot': 'githubcopilot',
-  google: 'gemini',
-  'google-vertex': 'vertexai',
-  groq: 'groq',
-  huggingface: 'huggingface',
-  'kimi-coding': 'kimi',
-  meta: 'meta',
-  minimax: 'minimax',
-  'minimax-cn': 'minimax',
-  mistral: 'mistral',
-  moonshotai: 'moonshot',
-  'moonshotai-cn': 'moonshot',
-  nvidia: 'nvidia',
-  openai: 'openai',
-  'openai-codex': 'codex',
-  opencode: 'opencode',
-  'opencode-go': 'opencode',
-  openrouter: 'openrouter',
-  'qwen-token-plan': 'qwen',
-  'qwen-token-plan-cn': 'qwen',
-  'qwen-token-plan-individual': 'qwen',
-  together: 'together',
-  'vercel-ai-gateway': 'vercel',
-  xai: 'xai',
-  xiaomi: 'xiaomimimo',
-  'xiaomi-token-plan-ams': 'xiaomimimo',
-  'xiaomi-token-plan-cn': 'xiaomimimo',
-  'xiaomi-token-plan-sgp': 'xiaomimimo',
-  zai: 'zai',
-  'zai-coding-cn': 'zai',
-}
-
+icons.set('llamacpp', () => import('@/assets/llama-cpp.svg?raw').then(m => m.default))
 const cache = new Map<string, string>()
+const pending = new Map<string, Promise<string>>()
 
-/** Guess a logo for a self-hosted endpoint from its name or URL. */
-function logoFor(provider: string, hint?: string): string | undefined {
-  if (PROVIDER_LOGO[provider]) return PROVIDER_LOGO[provider]
-  if (provider.startsWith('logo:') && LOGOS[provider.slice(5)]) return provider.slice(5)
-  const text = `${provider} ${hint ?? ''}`.toLowerCase()
-  if (text.includes('ollama') || text.includes(':11434')) return 'ollama'
-  if (text.includes('vllm')) return 'vllm'
-  if (text.includes('lm studio') || text.includes('lmstudio') || text.includes(':1234')) return 'lmstudio'
-  return undefined
+// Hundreds of gateway models can share the same small set of logos.
+function loadIcon(logo: string) {
+  const loading = pending.get(logo)
+  if (loading) return loading
+  const request = icons.get(logo)!().then(raw => {
+    const svg = themeLogo(raw)
+    cache.set(logo, svg)
+    return svg
+  }).finally(() => pending.delete(logo))
+  pending.set(logo, request)
+  return request
+}
+
+export function ModelIcon({ provider, id, localService, className }: { provider: string; id: string; localService?: LocalService; className?: string }) {
+  const logo = modelLogo(provider, id, icons)
+  return logo ? <ToolIcon logo={logo} className={className} />
+    : <ProviderIcon provider={provider} localService={localService} className={className} />
 }
 
 /** An AI tool's logo by its LobeHub name (Settings → AI agent). */
@@ -115,31 +45,33 @@ export function ToolIcon({ logo, className }: { logo: string; className?: string
 }
 
 /** A provider's logo, or a generic bot icon for providers without one. */
-export function ProviderIcon({ provider, hint, className }: { provider: string; hint?: string; className?: string }) {
-  const logo = logoFor(provider, hint)
-  const [svg, setSvg] = useState(() => (logo ? cache.get(logo) : undefined))
+export function ProviderIcon({ provider, hint, localService, className }: {
+  provider: string; hint?: string; localService?: LocalService; className?: string
+}) {
+  const logo = localService && localService !== 'custom'
+    ? localService === 'mlx' ? 'apple' : localService
+    : providerLogo(provider, hint, icons)
+  const [loaded, setLoaded] = useState<{ logo: string; source: string }>()
+  const svg = logo && (loaded?.logo === logo ? loaded.source : cache.get(logo))
 
   useEffect(() => {
-    if (!logo) return setSvg(undefined)
-    const known = cache.get(logo)
-    if (known) return setSvg(known)
+    if (!logo || svg) return
     let live = true
-    void LOGOS[logo]!().then(m => {
-      cache.set(logo, m.default)
-      if (live) setSvg(m.default)
-    })
-    return () => {
-      live = false
-    }
-  }, [logo])
+    void loadIcon(logo).then(source => {
+      if (live) setLoaded({ logo, source })
+    }).catch(() => { if (live) setLoaded(undefined) })
+    return () => { live = false }
+  }, [logo, svg])
 
-  if (!logo) return <Bot className={cn('size-5 text-muted-foreground', className)} />
+  if (localService === 'custom') return <SlidersHorizontal className={cn('size-5 text-muted-foreground', className)} />
+  if (!svg) return <Bot className={cn('size-5 text-muted-foreground', className)} />
   return (
     <span
-      className={cn('inline-flex size-5 shrink-0 [&>svg]:size-full', className)}
+      className={cn('inline-flex size-5 shrink-0 text-foreground [&>svg]:size-full',
+        logo === 'openrouter' ? '[&>svg]:text-black dark:[&>svg]:text-foreground' : '[&>svg]:text-foreground', className)}
       aria-hidden
       // Trusted, bundled SVG files (not user content).
-      dangerouslySetInnerHTML={svg ? { __html: svg } : undefined}
+      dangerouslySetInnerHTML={{ __html: svg }}
     />
   )
 }

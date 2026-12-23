@@ -77,6 +77,7 @@ const messages: Record<string, string> = {
   'Complete sign-in in your browser, or paste the authorization code / redirect URL here:':
     'Selesaikan proses masuk di peramban Anda, atau tempel kode otorisasi / URL pengalihan di sini:',
   'Complete login in your browser, or paste the final redirect URL here:': 'Selesaikan proses masuk di peramban Anda, atau tempel URL pengalihan terakhir di sini:',
+  'Paste the code OpenRouter shows after you sign in': 'Tempel kode yang ditampilkan OpenRouter setelah Anda masuk',
   'Paste the code Anthropic shows after you sign in:': 'Tempel kode yang ditampilkan Anthropic setelah Anda masuk:',
   'Exchanging authorization code for tokens...': 'Menukar kode otorisasi dengan token...',
   'Exchanging authorization code for an API key...': 'Menukar kode otorisasi dengan kunci API...',

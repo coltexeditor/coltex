@@ -891,6 +891,209 @@ test('Agent collects exact excerpts, removes individual quotes and follows up be
   await page.getByPlaceholder('Add a comment…').waitFor()
 })
 
+test('provider cards show read-only latency and separate unsupported and denied checks', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  const results = new Map([
+    ['openrouter', { status: 'reachable', ms: 123, via: 'key' }],
+    ['openai-codex', { status: 'unsupported' }],
+    ['deepseek', { status: 'denied' }],
+    ['google', { status: 'timeout' }],
+  ])
+  const calls: string[] = []
+  await page.route('**/api/admin/ai', async route => {
+    const response = await route.fetch()
+    const state = await response.json()
+    for (const p of state.providers) if (results.has(p.id)) {
+      p.configured = { type: p.oauth ? 'oauth' : 'api_key', source: p.oauth ? 'OAuth' : 'stored credential' }
+      p.stored = true
+    }
+    await route.fulfill({ response, json: state })
+  })
+  await page.route('**/api/admin/ai/providers/*/check', route => {
+    const id = new URL(route.request().url()).pathname.split('/').at(-2)!
+    calls.push(id)
+    return route.fulfill({ json: results.get(id) })
+  })
+  await page.goto(new URL(url).origin + '/#/admin/ai')
+  const card = page.locator('[data-setting="providers"]')
+  const latency = card.getByText('123 ms', { exact: true })
+  await latency.waitFor()
+  await card.getByText('Check unavailable').waitFor()
+  await card.getByText('Access denied').waitFor()
+  await card.getByText('Request timed out').waitFor()
+  await latency.hover()
+  await page.getByRole('tooltip').filter({ hasText: 'API key verified' }).waitFor()
+  await button(page, 'OpenRouter actions').click()
+  await page.getByRole('menuitem', { name: 'Sign in again' }).waitFor()
+  assert.equal(await page.getByRole('menuitem', { name: 'Test' }).count(), 0)
+  assert.deepEqual(calls.sort(), [...results.keys()].sort())
+  await page.route('**/api/admin/ai/providers/openrouter/login', route => route.fulfill({ json: {
+    id: 'test', providerId: 'openrouter', status: 'done', type: 'oauth', events: [], prompt: null,
+  } }))
+  results.set('openrouter', { status: 'reachable', ms: 87, via: 'key' })
+  await page.getByRole('menuitem', { name: 'Sign in again' }).click()
+  await card.getByText('87 ms', { exact: true }).waitFor()
+  assert.equal(calls.length, results.size + 1)
+  assert.equal(calls.at(-1), 'openrouter')
+})
+
+test('provider logos follow all six themes without reopening the provider picker', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  await page.goto(new URL(url).origin + '/#/admin/ai')
+  await page.locator('[data-setting="providers"]').getByRole('button', { name: 'Connect', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  for (const name of ['OpenRouter', 'Kimi', 'Qwen']) {
+    await dialog.locator('svg title').filter({ hasText: name }).first().waitFor({ state: 'attached' })
+  }
+  for (const theme of ['light', 'dark', 'forest', 'moss', 'lavender', 'plum']) {
+    const dark = ['dark', 'moss', 'plum'].includes(theme)
+    const colors = await dialog.evaluate((panel, { theme, dark }) => {
+      const document = panel.ownerDocument
+      const view = document.defaultView!
+      const root = document.documentElement
+      root.classList.toggle('dark', dark)
+      root.dataset.theme = theme
+      root.style.colorScheme = dark ? 'dark' : 'light'
+      const inks = (name: string) => {
+        const svg = [...panel.querySelectorAll('svg')].find(el => el.querySelector('title')?.textContent === name)!
+        // A surrounding action may have its own contrasting text color.
+        svg.parentElement!.parentElement!.style.color = dark ? 'black' : 'white'
+        return [...svg.querySelectorAll('path')].map(path => view.getComputedStyle(path).fill)
+      }
+      const sample = document.createElement('span')
+      sample.style.color = 'var(--foreground)'
+      panel.append(sample)
+      const foreground = view.getComputedStyle(sample).color
+      sample.remove()
+      return { foreground, kimi: inks('Kimi'), router: inks('OpenRouter'), qwen: inks('Qwen') }
+    }, { theme, dark })
+    assert.equal(colors.kimi.at(-1), colors.foreground, theme)
+    assert.notEqual(colors.kimi[0], colors.foreground, theme)
+    assert.equal(colors.router[0], dark ? 'rgb(200, 255, 0)' : 'rgb(0, 0, 0)', theme)
+    assert.equal(colors.qwen[0] === colors.foreground, dark, theme)
+  }
+})
+
+test('gateway groups retain their provider while models show the vendor in Admin and Agent', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  const models = [
+    { id: 'anthropic/claude-sonnet', name: 'Sonnet', logo: 'Claude' },
+    { id: 'google/gemini-flash', name: 'Flash', logo: 'Gemini' },
+    { id: 'openai/gpt-4.1', name: 'GPT-4.1', logo: 'OpenAI' },
+  ].map(model => ({ ...model, provider: 'openrouter', contextWindow: 8192, reasoning: false, thinkingLevels: ['off'] }))
+  models.push({ ...models[0]!, id: 'deepseek-flash', name: 'DeepSeek Flash', provider: 'deepseek', logo: 'DeepSeek' },
+    { ...models[0]!, id: 'thinkingmachines/inkling', name: 'Inkling', logo: 'OpenRouter' })
+  models.push({ ...models[0]!, id: 'tencent/hy3', name: 'Tencent HY3', logo: 'Hunyuan' },
+    { ...models[0]!, id: 'test-engine-next-cloud-event', name: 'Test Engine Next Cloud Event', logo: 'OpenRouter' })
+  const checkMenu = async () => {
+    const menu = page.locator('[data-slot="popover-content"]')
+    await menu.locator('[cmdk-group-heading] svg title').filter({ hasText: 'OpenRouter' }).waitFor({ state: 'attached' })
+    for (const model of models) {
+      const option = menu.getByRole('option').filter({ hasText: model.name })
+      await option.locator('svg title').filter({ hasText: model.logo }).waitFor({ state: 'attached' })
+    }
+    await menu.getByPlaceholder('Search models…').fill('tEnCeNt')
+    await menu.getByRole('option').filter({ hasText: 'Sonnet' }).waitFor({ state: 'hidden' })
+    assert.deepEqual(await menu.getByRole('option').allTextContents().then(rows => rows.map(r => r.replace(/Hunyuan/g, '').trim())), ['Tencent HY3'])
+    await page.keyboard.press('Escape')
+  }
+  await page.route('**/api/admin/ai/models', route => route.fulfill({ json: models }))
+  await page.goto(new URL(url).origin + '/#/admin/ai')
+  await page.getByRole('combobox', { name: 'Judge model', exact: true }).click()
+  await checkMenu()
+  await page.route('**/api/ai/status', route => route.fulfill({ json: {
+    available: true, model: models[0], models, thinkingLevel: 'off', auto: { on: false, available: false }, web: false,
+  } }))
+  await page.goto(url)
+  await button(page, 'Agent').click()
+  const picker = button(page, 'Model')
+  await picker.locator('svg title').filter({ hasText: 'Claude' }).waitFor({ state: 'attached' })
+  await picker.click()
+  await checkMenu()
+})
+
+test('local endpoint presets, validated custom thinking and edit round trip', async t => {
+  const page = await context.newPage()
+  const saved = host.ai.getSettings()
+  t.after(async () => {
+    await page.close()
+    await host.ai.updateSettings({ customProviders: saved.customProviders })
+  })
+  await page.route('**/api/admin/ai/providers/*/check', route => route.fulfill({ json: { status: 'unsupported' } }))
+  await page.goto(new URL(url).origin + '/#/admin/ai')
+  const card = page.locator('[data-setting="endpoints"]')
+  await card.getByRole('button', { name: 'Add', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  const add = button(page, 'Add endpoint')
+  await dialog.getByText('Required', { exact: false }).waitFor()
+  await dialog.getByText('Optional').waitFor()
+  assert.ok(await add.isDisabled())
+  const pick = async (id: string, label: string) => {
+    await dialog.locator(id).click()
+    await page.getByRole('option', { name: label, exact: true }).click()
+  }
+  for (const service of ['Ollama', 'LM Studio', 'vLLM', 'mlx-lm', 'llama.cpp']) {
+    await button(page, service).click()
+    assert.equal(await dialog.locator('#ep-name').inputValue(), service)
+    assert.equal(await dialog.locator('#ep-format').innerText(), ['Ollama', 'LM Studio'].includes(service) ? 'reasoning_effort' : 'chat_template_kwargs')
+  }
+  await dialog.locator('#ep-name').fill('Lab GPU')
+  await dialog.locator('#ep-url').fill('j')
+  await dialog.locator('#ep-models').fill('deepseek-flash, qwen3:32b')
+  assert.ok(await add.isDisabled())
+  await dialog.locator('#ep-url').fill('http://127.0.0.1:1/v1')
+  await dialog.locator('svg title').filter({ hasText: 'DeepSeek' }).waitFor({ state: 'attached' })
+  await pick('#ep-api', 'OpenAI Responses')
+  assert.equal(await dialog.locator('#ep-format').innerText(), 'Automatic')
+  await pick('#ep-api', 'OpenAI Chat Completions')
+  await pick('#ep-format', 'Custom JSON')
+  const json = dialog.locator('#ep-fields')
+  for (const invalid of ['{', '[]', '{"model":"another"}']) {
+    await json.fill(invalid)
+    assert.ok(await add.isDisabled())
+  }
+  const fields = { chat_template_kwargs: { enable_thinking: true } }
+  await json.fill(JSON.stringify(fields))
+  await add.click()
+  await dialog.waitFor({ state: 'hidden' })
+  await card.getByText('Lab GPU').waitFor()
+  await card.locator('svg title').filter({ hasText: 'llama.cpp' }).waitFor({ state: 'attached' })
+  const endpoint = host.ai.getSettings().customProviders.find(p => p.name === 'Lab GPU')!
+  assert.equal(endpoint.localService, 'llamacpp')
+  assert.deepEqual(endpoint.thinkingFields, fields)
+  assert.equal(endpoint.models.length, 2)
+  await card.getByRole('button', { name: 'Edit' }).click()
+  assert.deepEqual(JSON.parse(await json.inputValue()), fields)
+  await page.setViewportSize({ width: 390, height: 740 })
+  assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth))
+  assert.ok(await button(page, 'Save').isVisible())
+})
+
+test('OpenRouter sign-in displays a secret code prompt without any loopback redirect', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  await page.goto(new URL(url).origin + '/#/admin/ai')
+  await page.locator('[data-setting="providers"]').getByRole('button', { name: 'Connect', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  const openrouter = dialog.getByRole('option', { name: 'OpenRouter', exact: true })
+  await openrouter.locator('svg title').filter({ hasText: 'OpenRouter' }).waitFor({ state: 'attached' })
+  await dialog.getByRole('option', { name: /Qwen.*Individual.*CN/i }).locator('svg title').filter({ hasText: 'Qwen' }).waitFor({ state: 'attached' })
+  await openrouter.click()
+  await dialog.getByRole('button', { name: /OpenRouter OAuth/ }).click()
+  const link = dialog.getByRole('link', { name: 'Open the sign-in page' })
+  const target = new URL((await link.getAttribute('href'))!)
+  assert.equal(target.origin, 'https://openrouter.ai')
+  assert.equal(target.searchParams.has('callback_url'), false)
+  await dialog.getByText('Paste the code OpenRouter shows after you sign in').waitFor()
+  await dialog.locator('input[type=password]').waitFor()
+  assert.doesNotMatch(await dialog.innerText(), /localhost|127\.0\.0\.1|redirect URL/)
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await dialog.waitFor({ state: 'hidden' })
+})
+
 test('Auto routing persists each role’s thinking level and limits it to supported choices', async t => {
   const page = await context.newPage()
   const saved = host.ai.getSettings()

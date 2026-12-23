@@ -14,6 +14,7 @@ import {
   type Usage,
 } from '@earendil-works/pi-ai'
 import { builtinProviders } from '@earendil-works/pi-ai/providers/all'
+import { providerProbe, runProbe } from './provider-check.ts'
 import { customProvider } from './runtime/provider.ts'
 import type { PiProcess } from './runtime/process.ts'
 import type { ChatModel } from './runtime/wire.ts'
@@ -34,6 +35,7 @@ import {
   type AiModelRef,
   type AiPermission,
   type AiPreference,
+  type AiProviderCheck,
   type AiProviderStatus,
   type AiStatus,
   type AiUsageReport,
@@ -68,6 +70,7 @@ export function modelInfo(model: Model<Api>): AiModelInfo {
     // A self-hosted model's limits are its server's (see customProvider): unknown here.
     contextWindow: model.maxTokens === 0 ? 0 : model.contextWindow,
     reasoning: model.reasoning,
+    localService: (model as ChatModel).localService,
     defaultThinking: (model as ChatModel).defaultThinking,
     thinkingLevels: (model as ChatModel).levels ?? getSupportedThinkingLevels(model),
   }
@@ -132,6 +135,7 @@ class LoginSession {
   error?: string
   events: AiLoginState['events'] = []
   pending?: PendingPrompt
+  private openRouterCode = false
 
   constructor(providerId: string, type: AuthType) {
     this.providerId = providerId
@@ -139,6 +143,23 @@ class LoginSession {
   }
 
   notify(event: AuthEvent): void {
+    // Pi runs on the server. Use OpenRouter's headless flow so the admin's
+    // browser never has to reach Pi's loopback listener. Pi still owns PKCE,
+    // the manual-code prompt, the exchange and credential storage.
+    if (this.providerId === 'openrouter' && this.type === 'oauth') {
+      if (event.type === 'progress' && event.message.startsWith('Listening for OpenRouter OAuth callback')) return
+      if (event.type === 'auth_url') {
+        const url = new URL(event.url)
+        if (url.origin === 'https://openrouter.ai' && url.pathname === '/auth' &&
+          url.searchParams.get('code_challenge_method') === 'S256' && url.searchParams.get('code_challenge')) {
+          url.searchParams.delete('callback_url')
+          url.searchParams.set('key_label', 'ColTex')
+          this.openRouterCode = true
+          this.events.push({ type: 'auth_url', url: url.href })
+          return
+        }
+      }
+    }
     if (event.type === 'device_code') {
       this.events.push({ type: 'device_code', userCode: event.userCode, verificationUri: event.verificationUri })
     } else if (event.type === 'info') {
@@ -176,7 +197,10 @@ class LoginSession {
   }
 
   state(): AiLoginState {
-    const p = this.pending?.prompt
+    const prompt = this.pending?.prompt
+    const p = this.openRouterCode && prompt?.type === 'manual_code'
+      ? { type: 'secret' as const, message: 'Paste the code OpenRouter shows after you sign in' }
+      : prompt
     return {
       id: this.id,
       providerId: this.providerId,
@@ -777,23 +801,30 @@ export class AiService {
     this.health.reset(providerId)
   }
 
-  /** Send a tiny request to check that a model answers. */
-  async testModel(ref: { provider: string; id: string }): Promise<{ ok: boolean; message: string; ms: number }> {
-    const model = this.backend.getModel(ref.provider, ref.id)
-    if (!model) throw new NotFoundError(`Unknown model ${ref.provider}/${ref.id}`)
-    const started = Date.now()
-    const level = (model as ChatModel).defaultThinking
-    const res = await this.backend.completeSimple(
-      model,
-      { messages: [{ role: 'user', content: 'Reply with the single word: ready', timestamp: Date.now() }] },
-      { signal: AbortSignal.timeout(60_000), reasoning: level === 'off' ? undefined : level },
-    )
-    const ms = Date.now() - started
-    if (res.stopReason === 'error' || res.stopReason === 'aborted') {
-      return { ok: false, message: res.errorMessage ?? 'Request failed', ms }
+  /** Only the system admin can trigger a probe. Do not feed it into the
+   * circuit breaker, which tracks actual model requests. */
+  async checkProvider(id: string): Promise<AiProviderCheck> {
+    const runtime = this.runtime
+    const settings = this.settings
+    const backend = runtime ?? this.models
+    const provider = backend.getProvider(id)
+    if (!provider) throw new NotFoundError(`Unknown provider ${id}`)
+    const auth = await backend.checkAuth(id)
+    if (!auth) return { status: 'denied' }
+    const custom = settings.customProviders.find(p => p.id === id)
+    const probe = providerProbe(id, auth.type, custom?.baseUrl, 'models' in provider ? provider.models : provider.getModels())
+    if (!probe) return { status: 'unsupported' }
+    try {
+      const key = auth.source === 'no key' ? undefined : runtime
+        ? await runtime.apiKey(id)
+        : (await this.models.getAuth(id))?.auth.apiKey
+      if (!key && auth.source !== 'no key') return { status: 'denied' }
+      // An edited endpoint must never receive a previous endpoint's key.
+      if (settings !== this.settings || runtime !== this.runtime) return { status: 'failed' }
+      return await runProbe(probe, key)
+    } catch {
+      return { status: 'failed' }
     }
-    const text = res.content.flatMap(b => (b.type === 'text' ? [b.text] : [])).join('').trim()
-    return { ok: true, message: text.slice(0, 200) || '(empty reply)', ms }
   }
 
   // ---- Usage --------------------------------------------------------------

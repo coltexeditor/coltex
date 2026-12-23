@@ -77,6 +77,7 @@ const messages: Record<string, string> = {
   'Complete sign-in in your browser, or paste the authorization code / redirect URL here:':
     'ブラウザでログインを完了するか、認可コードまたはリダイレクト URL をここに貼り付けてください：',
   'Complete login in your browser, or paste the final redirect URL here:': 'ブラウザでログインを完了するか、最終的なリダイレクト URL をここに貼り付けてください：',
+  'Paste the code OpenRouter shows after you sign in': 'OpenRouter の認証画面に表示されたコードを貼り付けてください',
   'Paste the code Anthropic shows after you sign in:': 'ログイン後に Anthropic が表示するコードを貼り付けてください：',
   'Exchanging authorization code for tokens...': '認可コードをトークンと交換しています…',
   'Exchanging authorization code for an API key...': '認可コードを API キーと交換しています…',

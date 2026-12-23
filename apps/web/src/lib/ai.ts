@@ -5,6 +5,11 @@ import { api } from './api.ts'
 import { openEventStream } from './event-stream.ts'
 import { getLocale, t, tk } from './i18n.ts'
 
+// cmdk defaults to subsequence matching. A model search should match a contiguous substring.
+export function modelFilter(value: string, query: string) {
+  return value.toLowerCase().includes(query.trim().toLowerCase()) ? 1 : 0
+}
+
 export function thinkingLabel(level: ThinkingLevel, levels?: ThinkingLevel[]) {
   return level === 'medium' && levels?.length === 2 && levels.includes('off') ? t('On') : t(THINKING_LABEL[level])
 }
