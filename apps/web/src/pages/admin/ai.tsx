@@ -14,7 +14,7 @@ import {
   Server,
   Trash2,
   Wand2,
-  Zap,
+  X,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import type {
@@ -65,23 +65,24 @@ function methodLabel(p: AiProviderStatus): string {
 }
 
 /** One independent check per connected card. Updating Auto does not probe again. */
-function ProviderLatency({ provider }: { provider: string }) {
+function ProviderLatency({ provider, service }: { provider: string; service?: WebSearchService }) {
   const [check, setCheck] = useState<AiProviderCheck>()
   useEffect(() => {
     const controller = new AbortController()
     const { signal } = controller
     const timer = setTimeout(() => {
-      api.aiProviderCheck(provider, signal).then(
+      const probe = service ? api.aiWebCheck(service, signal) : api.aiProviderCheck(provider, signal)
+      probe.then(
         result => { if (!signal.aborted) setCheck(result) },
         () => { if (!signal.aborted) setCheck({ status: 'failed' }) },
       )
     }, 0)
     return () => { clearTimeout(timer); controller.abort() }
-  }, [provider])
+  }, [provider, service])
 
-  const reachable = check?.status === 'reachable'
-  const label = !check ? t('Checking…') : reachable ? `${formatNumber(check.ms)} ms`
-    : check.status === 'unsupported' ? t('Check unavailable')
+  const reachable = check?.status === 'reachable' && (!service || check.via === 'key')
+  const label = !check ? t('Checking…') : reachable ? `${service ? t('API key verified') + ' · ' : ''}${formatNumber(check.ms)} ms`
+    : check.status === 'unsupported' || check.status === 'reachable' ? t('Check unavailable')
     : check.status === 'denied' ? t('Access denied')
     : check.status === 'timeout' ? t('Request timed out')
     : check.http ? `HTTP ${check.http}` : t('Connection failed')
@@ -93,7 +94,7 @@ function ProviderLatency({ provider }: { provider: string }) {
           reachable ? 'text-emerald-700 dark:text-emerald-400' :
             !check || check.status === 'unsupported' ? 'text-muted-foreground' : 'text-amber-700 dark:text-amber-400')}>
           <span className="size-1.5 shrink-0 rounded-full bg-current" />
-          <span className="truncate">{label}</span>
+          <span className={service ? 'wrap-anywhere' : 'truncate'}>{label}</span>
         </span>
       </TooltipTrigger>
       <TooltipContent>{detail}</TooltipContent>
@@ -156,8 +157,8 @@ export function AdminAiPage() {
   if (!state) {
     return (
       <>
-        <div className="grid gap-6 grid-cols-1 lg:grid-cols-3">
-          <Skeleton className="h-64 lg:col-span-2" />
+        <div className="grid gap-6 grid-cols-1 lg:grid-cols-[minmax(0,1.8fr)_minmax(23rem,1fr)]">
+          <Skeleton className="h-64" />
           <Skeleton className="h-64" />
         </div>
       </>
@@ -173,8 +174,8 @@ export function AdminAiPage() {
   return (
     <>
       {/* Providers and the auto choice side by side (one height); the endpoints below, full width. */}
-      <div className="grid gap-6 grid-cols-1 lg:grid-cols-3">
-        <div className="grid lg:col-span-2 [&>[data-slot=card]]:h-full">
+      <div className="grid gap-6 grid-cols-1 lg:grid-cols-[minmax(0,1.8fr)_minmax(23rem,1fr)]">
+        <div className="grid min-w-0 [&>[data-slot=card]]:h-full">
           {/* Providers */}
           <Card data-setting="providers">
             <CardHeader>
@@ -273,13 +274,13 @@ export function AdminAiPage() {
             </CardContent>
           </Card>
         </div>
-        <div className="grid [&>[data-slot=card]]:h-full">
+        <div className="grid min-w-0 [&>[data-slot=card]]:h-full">
           <AutoRoutingCard settings={settings} models={models} providerName={providerName} onSave={save} />
         </div>
-        <div className="grid lg:col-span-2 [&>[data-slot=card]]:h-full">
-          <WebSearchCard state={state} providerName={providerName} onSave={save} onChanged={load} />
+        <div className="grid min-w-0 [&>[data-slot=card]]:h-full">
+          <WebSearchCard deepseekRevision={revisions.deepseek ?? 0} state={state} providerName={providerName} onSave={save} onChanged={load} />
         </div>
-        <div className="grid [&>[data-slot=card]]:h-full">
+        <div className="grid min-w-0 [&>[data-slot=card]]:h-full">
           {/* Self-hosted */}
           <Card data-setting="endpoints">
             <CardHeader>
@@ -385,6 +386,7 @@ function ModelPicker(props: {
   value?: AiModelInfo
   providerName: (id: string) => string
   onChange: (m: AiModelInfo) => void
+  onClear?: () => void
 }) {
   const [open, setOpen] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -410,32 +412,21 @@ function ModelPicker(props: {
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button ref={trigger} variant="outline" role="combobox" aria-label={props.label} aria-expanded={open} disabled={props.disabled || !props.models.length}
-          className={cn('h-12 w-full justify-start gap-3 px-3', props.openBelow && 'scroll-mb-[min(14rem,40dvh)]')}>
+        <Button ref={trigger} variant="outline" role="combobox" aria-label={props.label} aria-expanded={open} disabled={props.disabled || (!props.models.length && !props.onClear)}
+          className={cn('h-9 w-full min-w-0 justify-start gap-2 rounded-md px-2.5 font-normal', props.openBelow && 'scroll-mb-[min(14rem,40dvh)]')}>
           {props.value ? (
             <>
-              <ModelIcon provider={props.value.provider} id={props.value.id} localService={props.value.localService} className="size-6" />
-              <span className="grid min-w-0 text-left leading-tight">
-                <span className="truncate font-medium" title={props.value.name}>{props.value.name}</span>
-                <span className="truncate text-xs font-normal text-muted-foreground">
-                  {props.value.contextWindow
-                    ? t('{provider} · {context} context', {
-                        provider: props.providerName(props.value.provider),
-                        context: formatNumber(props.value.contextWindow),
-                      })
-                    : props.providerName(props.value.provider)}
-                  {props.value.reasoning ? ` · ${t('reasoning')}` : ''}
-                </span>
-              </span>
+              <ModelIcon provider={props.value.provider} id={props.value.id} localService={props.value.localService} className="size-4 shrink-0" />
+              <span className="truncate" title={`${props.value.name} · ${props.providerName(props.value.provider)}`}>{props.value.name}</span>
             </>
           ) : (
-            <span className="text-muted-foreground">{props.models.length ? t('Choose a model…') : t('Connect a provider first')}</span>
+            <span className="truncate text-muted-foreground">{props.models.length ? t('Choose a model…') : t('Connect a provider first')}</span>
           )}
           <ChevronDown className="ml-auto text-muted-foreground" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent side="bottom" align="end" avoidCollisions={!props.openBelow} collisionPadding={8}
-        className="max-h-(--radix-popover-content-available-height) w-(--radix-popover-trigger-width) max-w-[calc(100dvw-1rem)] overflow-hidden p-0 sm:min-w-80">
+      <PopoverContent side="bottom" align="start" avoidCollisions={!props.openBelow} collisionPadding={8}
+        className="max-h-(--radix-popover-content-available-height) w-(--radix-popover-trigger-width) max-w-[calc(100dvw-1rem)] overflow-hidden p-0 min-w-[min(20rem,calc(100dvw-4rem))]">
         <Command filter={modelFilter} className="h-auto min-h-0 [&>[data-slot=command-input-wrapper]]:shrink-0">
           <CommandInput placeholder={t('Search models…')} />
           <CommandList className="min-h-0 max-h-80 overscroll-contain">
@@ -471,6 +462,12 @@ function ModelPicker(props: {
               </CommandGroup>
             ))}
           </CommandList>
+          {props.onClear && (
+            <button type="button" className="flex h-8 shrink-0 items-center gap-2 border-t px-3 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+              onClick={() => { setOpen(false); props.onClear?.() }}>
+              <X className="size-3.5" />{t('Clear')} · {props.label}
+            </button>
+          )}
         </Command>
       </PopoverContent>
     </Popover>
@@ -767,9 +764,9 @@ function AutoRoutingCard({
     ['strong', t('Strong model')],
   ] as const
   return (
-    <Card>
+    <Card data-setting="auto">
       <CardHeader>
-        <CardTitle className="flex items-center gap-2">
+        <CardTitle className="flex flex-wrap items-center gap-2">
           <Wand2 className="size-4 text-muted-foreground" /> {t('Auto model choice')}
           <Badge variant="secondary" className="font-normal">
             {ready ? t('On') : t('Off until all three are set')}
@@ -781,23 +778,19 @@ function AutoRoutingCard({
           const model = find(auto[key])
           const effort = model && autoThinking(key, model.thinkingLevels, auto[key]?.thinkingLevel)
           return (
-            <div key={key} className="grid min-w-0 gap-1.5">
-              <div className="flex items-baseline justify-between gap-2">
-                <Label>{label}</Label>
-                {auto[key] && (
-                  <button type="button" disabled={saving} className="text-xs text-muted-foreground hover:text-foreground" onClick={() => set(key, null)}>
-                    {t('Clear')}
-                  </button>
-                )}
+            <div key={key} className="grid min-w-0 grid-cols-[minmax(0,1fr)_clamp(5.75rem,28%,8rem)] items-end gap-2.5">
+              <div className="grid min-w-0 gap-1.5">
+                <Label className="text-[13px]">{label}</Label>
+                <ModelPicker label={label} openBelow={key === 'strong'} disabled={saving} models={eligible} value={model} providerName={providerName}
+                  onClear={auto[key] ? () => void set(key, null) : undefined}
+                  onChange={m => { if (m !== model) void set(key, m) }} />
               </div>
-              <ModelPicker label={label} openBelow={key === 'strong'} disabled={saving} models={eligible} value={model} providerName={providerName}
-                onChange={m => { if (m !== model) void set(key, m) }} />
-              {model && effort && (
-                <div className="flex items-center justify-between gap-2">
-                  <Label htmlFor={`thinking-${key}`} className="text-xs text-muted-foreground">{t('Thinking')}</Label>
+              <div className="grid min-w-0 gap-1.5">
+                <Label htmlFor={`thinking-${key}`} className="text-[13px]">{t('Thinking')}</Label>
+                {model && effort ? (
                   <Select disabled={saving || effort.levels.length < 2} value={effort.override ?? 'default'}
                     onValueChange={v => set(key, model, v === 'default' ? undefined : ThinkingLevel.parse(v))}>
-                    <SelectTrigger id={`thinking-${key}`} size="sm" className="w-32" aria-label={`${label} · ${t('Thinking')}`}>
+                    <SelectTrigger id={`thinking-${key}`} className="h-9 w-full rounded-md px-2.5 data-[size=default]:h-9" aria-label={`${label} · ${t('Thinking')}`}>
                       <SelectValue>{thinkingLabel(effort.value, model.thinkingLevels)}</SelectValue>
                     </SelectTrigger>
                     <SelectContent position="popper" align="end">
@@ -805,8 +798,12 @@ function AutoRoutingCard({
                       {effort.levels.map(level => <SelectItem key={level} value={level}>{thinkingLabel(level, model.thinkingLevels)}</SelectItem>)}
                     </SelectContent>
                   </Select>
-                </div>
-              )}
+                ) : (
+                  <Button id={`thinking-${key}`} variant="outline" className="h-9 justify-between rounded-md px-2.5" disabled>
+                    — <ChevronDown className="size-4" />
+                  </Button>
+                )}
+              </div>
             </div>
           )
         })}
@@ -823,20 +820,28 @@ const ServiceIcon = ({ service, className }: { service: WebSearchService; classN
  * The AI agent on the web, laid out like the providers: models with a
  * built-in search use it (each provider can be switched off, as some
  * accounts must first allow it), and a search service, optional, serves the
- * other models. Everyone with the AI agent gets the web once one is there.
+ * other models. Project chats offer search when a service is available.
  */
 function WebSearchCard({
+  deepseekRevision,
   state,
   providerName,
   onSave,
   onChanged,
 }: {
+  deepseekRevision: number
   state: AiAdminState
   providerName: (id: string) => string
   onSave: (patch: AiSettingsPatch, message?: string) => Promise<void>
   onChanged: () => Promise<void>
 }) {
   const web = state.settings.web
+  const [revision, setRevision] = useState<Partial<Record<WebSearchService, number>>>({})
+  const credential = (service: WebSearchService) =>
+    service === 'deepseek' && !state.web.keys.includes(service) ? `provider-${deepseekRevision}` : `stored-${revision[service] ?? 0}`
+  const refresh = (service: WebSearchService) => {
+    setRevision(prev => ({ ...prev, [service]: (prev[service] ?? 0) + 1 }))
+  }
   const [connecting, setConnecting] = useState<{ service?: WebSearchService }>()
 
   const remove = async (service: WebSearchService) => {
@@ -851,17 +856,6 @@ function WebSearchCard({
     }
   }
 
-  const test = async (service: WebSearchService) => {
-    const id = toast.loading(t('Testing {name}…', { name: SERVICE_NAMES[service] }))
-    try {
-      const r = await api.aiTestWebSearch(service)
-      if (r.ok) toast.success(plural(r.results, '{n} result in {seconds} s', '{n} results in {seconds} s', { seconds: (r.ms / 1000).toFixed(1) }), { id, description: r.message })
-      else toast.error(r.message, { id })
-    } catch (err) {
-      toast.error((err as Error).message, { id })
-    }
-  }
-
   const use = (service: WebSearchService) => void onSave({ web: { ...web, search: service } }, t('{name} is used for search', { name: SERVICE_NAMES[service] }))
 
   const setNative = (provider: string, on: boolean) =>
@@ -869,7 +863,7 @@ function WebSearchCard({
 
   const tiles = state.web.native.length + web.services.length
   return (
-    <Card>
+    <Card data-setting="web-search">
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <Globe className="size-4 text-muted-foreground" /> {t('Web search')}
@@ -949,9 +943,9 @@ function WebSearchCard({
                       )}
                     </div>
                     <div className={cn('flex items-center gap-1.5 text-xs', ready ? 'text-muted-foreground' : 'text-amber-700 dark:text-amber-400')}>
-                      <span className={cn('size-1.5 shrink-0 rounded-full', !ready ? 'bg-amber-500' : inUse ? 'bg-emerald-500' : 'bg-muted-foreground/40')} />
                       <span className="truncate">{stored ? t('API key') : fromProvider ? t('Uses the DeepSeek provider’s key') : t('No API key')}</span>
                     </div>
+                    {ready && <ProviderLatency key={credential(service)} provider={service} service={service} />}
                   </div>
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
@@ -963,11 +957,6 @@ function WebSearchCard({
                       {!inUse && (
                         <DropdownMenuItem onSelect={() => use(service)}>
                           <Check /> {t('Use for search')}
-                        </DropdownMenuItem>
-                      )}
-                      {ready && (
-                        <DropdownMenuItem onSelect={() => void test(service)}>
-                          <Zap /> {t('Test')}
                         </DropdownMenuItem>
                       )}
                       <DropdownMenuItem onSelect={() => setConnecting({ service })}>
@@ -990,10 +979,12 @@ function WebSearchCard({
         initial={connecting?.service}
         state={state}
         onOpenChange={open => !open && setConnecting(undefined)}
-        onConnected={async name => {
+        onConnected={async service => {
+          const name = SERVICE_NAMES[service]
           setConnecting(undefined)
           toast.success(t('Connected {name}', { name }))
           await onChanged()
+          if (state.web.keys.includes(service)) refresh(service)
         }}
       />
     </Card>
@@ -1006,7 +997,7 @@ function SearchConnectDialog(props: {
   initial?: WebSearchService
   state: AiAdminState
   onOpenChange: (open: boolean) => void
-  onConnected: (name: string) => Promise<void>
+  onConnected: (service: WebSearchService) => Promise<void>
 }) {
   const [picked, setPicked] = useState<WebSearchService>()
   const [key, setKey] = useState('')
@@ -1026,7 +1017,7 @@ function SearchConnectDialog(props: {
       if (withKey) await api.aiSetWebKey(picked, key.trim())
       // Another service joins the connected ones; the one in use stays until the admin picks another.
       await api.aiUpdateSettings({ web: { ...web, services: [...new Set([...web.services, picked])], search: web.search ?? picked } })
-      await props.onConnected(SERVICE_NAMES[picked])
+      await props.onConnected(picked)
     } catch (err) {
       toast.error((err as Error).message)
     } finally {

@@ -107,8 +107,12 @@ async function turn(command: Turn, reply: Wire['call'], signal: AbortSignal) {
     // Sending a growing partial message with every token would be quadratic.
     if (event.type === 'message_update') {
       const e = event.assistantMessageEvent
-      if (e.type !== 'text_delta') return
-      event = { type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: e.delta } } as AgentEvent
+      // Send phase boundaries only, never reasoning text or partial messages.
+      if (e.type === 'thinking_start' || e.type === 'thinking_end') {
+        event = { type: 'message_update', assistantMessageEvent: { type: e.type } } as AgentEvent
+      } else if (e.type === 'text_delta') {
+        event = { type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: e.delta } } as AgentEvent
+      } else return
     } else if (!['message_start', 'message_end', 'tool_execution_start', 'tool_execution_end'].includes(event.type)) return
     await reply<void>({ method: 'event', event })
   })

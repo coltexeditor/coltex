@@ -1,4 +1,5 @@
-import type { WebSearchService } from '@coltex/shared'
+import { runProbe } from './provider-check.ts'
+import type { AiProviderCheck, WebSearchService } from '@coltex/shared'
 import { fetchPublicUrl, type FetchedFile } from '../projects/url-fetch.ts'
 
 /**
@@ -116,12 +117,24 @@ export class WebSearch {
     this.fetchPage = deps.fetchPage ?? (url => fetchPublicUrl(url, MAX_PAGE_BYTES))
   }
 
+  /** Verify the actual search credential without making a billable query.
+   * These endpoints establish authentication only, never search entitlement. */
+  async check(service: WebSearchService): Promise<AiProviderCheck> {
+    if (service !== 'deepseek' && service !== 'tavily') return { status: 'unsupported' }
+    const key = await this.keyFor(service)
+    if (!key) return { status: 'denied' }
+    const probe = service === 'deepseek'
+      ? { url: 'https://api.deepseek.com/user/balance', shape: 'balance' as const }
+      : { url: 'https://api.tavily.com/usage', shape: 'usage' as const }
+    return runProbe({ ...probe, via: 'key', auth: 'bearer' }, key, this.fetch)
+  }
+
   private async call(service: WebSearchService, kind: 'search' | 'read', input: string, signal?: AbortSignal): Promise<Json> {
     const key = await this.keyFor(service)
     if (!key) throw new Error(`No API key is set for ${SERVICE_NAMES[service]}`)
     const { url, init } = request(service, key, kind, input)
     const timeout = AbortSignal.timeout(TIMEOUT_MS)
-    const res = await this.fetch(url, { ...init, signal: signal ? AbortSignal.any([signal, timeout]) : timeout })
+    const res = await this.fetch(url, { ...init, redirect: 'error', signal: signal ? AbortSignal.any([signal, timeout]) : timeout })
     return answer(service, res)
   }
 
@@ -129,7 +142,11 @@ export class WebSearch {
     const q = query.trim()
     if (!q) throw new Error('The query is empty')
     if (q.length > MAX_QUERY_LENGTH) throw new Error(`Queries are at most ${MAX_QUERY_LENGTH} characters`)
-    return results(service, await this.call(service, 'search', q, signal))
+    const data = await this.call(service, 'search', q, signal)
+    if (data?.error || !Array.isArray(service === 'brave' ? data?.web?.results : data?.results)) {
+      throw new Error(`${SERVICE_NAMES[service]} sent an invalid search response`)
+    }
+    return results(service, data)
   }
 
   /** A page as text: through the search service's reader when it has one, else fetched here. */

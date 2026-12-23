@@ -1,5 +1,20 @@
 // Chinese (Traditional) messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'Avg. output (incl. wait)': '平均輸出速度（含等待）',
+  'Web search requires Manual.': '開啟網路搜尋時僅限手動審核。',
+  'Web content requires Manual.': '此對話含網頁內容，須手動審核。',
+  'Try to avoid editing the same text while the Agent works.': 'Agent 正在修改，請盡量避免同時編輯相同內容。',
+  'Could not find the text to edit.': '找不到要修改的內容。',
+  'Reverted in History': '已透過歷程記錄還原',
+  'Files changed in History': '檔案已透過歷程記錄變更',
+  'Could not undo changes in {files}.': '無法復原 {files} 中的變更。',
+  'Agent chats': 'Agent 歷史對話',
+  'Conversation turns': '對話輪次',
+  'Editing…': '正在編輯…',
+  'Reading…': '正在讀取…',
+  'Replying…': '正在回覆…',
+  'Search chats…': '搜尋對話標題…',
+  'Summarising…': '正在摘要…',
   'Previous item': '上一處',
   'Next item': '下一處',
   // Review panel
@@ -117,6 +132,7 @@ const messages: Record<string, string> = {
   'Changed {n} file in the draft': '本輪在草稿中修改了 {n} 個檔案',
   'Changed {n} files in the draft': '本輪在草稿中修改了 {n} 個檔案',
   'View diff': '檢視差異',
+  Undone: '已撤回',
   undone: '已撤回',
   'Test build of the project with all proposed changes': '套用所有建議修改後的專案試編譯',
   'Test build: {n} errors': '試編譯：{n} 個錯誤',

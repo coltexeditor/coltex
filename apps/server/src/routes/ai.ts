@@ -25,8 +25,6 @@ import {
   AiSettingsPatch,
   WebSearchKeyBody,
   WebSearchService,
-  WebSearchTestBody,
-  WebSearchTestResult,
   AiPreference,
   AiStatus,
   AiAllowance,
@@ -161,8 +159,9 @@ export const aiRoutes: FastifyPluginAsyncZod<Deps> = async (app, { ai, pi, aiSes
   )
 
   app.put('/projects/:id/ai/conversations/:conversation', { schema: { params: ConversationParams, body: AiRenameBody } }, async (req, reply) => {
-    const { user, project } = await sessionFor(req, false)
+    const { user, project, session } = await sessionFor(req, false)
     await aiSessions.conversations.rename(user.id, project.id, req.params.conversation, req.body.title)
+    if (session?.id === req.params.conversation) session.rename(req.body.title)
     return reply.code(204).send()
   })
 
@@ -232,9 +231,9 @@ export const aiRoutes: FastifyPluginAsyncZod<Deps> = async (app, { ai, pi, aiSes
     return reply.code(204).send()
   })
 
-  app.post('/admin/ai/web/test', { schema: { body: WebSearchTestBody, response: { 200: WebSearchTestResult } } }, async req => {
+  app.post('/admin/ai/web/:service/check', { schema: { params: WebServiceParams, response: { 200: AiProviderCheck } } }, async req => {
     requireAdmin(req)
-    return ai.testWebSearch(req.body.service)
+    return ai.web.check(req.params.service)
   })
 
   app.get('/admin/ai/models', { schema: { response: { 200: z.array(AiModelInfo) } } }, async req => {

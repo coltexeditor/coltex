@@ -104,7 +104,6 @@ import type {
   Tag,
   ProjectTree,
   WebSearchService,
-  WebSearchTestResult,
 } from '@coltex/shared'
 
 /** Fired when the session has expired so the app can return to the sign-in screen. */
@@ -471,7 +470,8 @@ export const api = {
     request<AiProviderCheck>(`/api/admin/ai/providers/${encodeURIComponent(provider)}/check`, { method: 'POST', signal }),
   aiSetWebKey: (service: WebSearchService, key: string) => request<void>(`/api/admin/ai/web/keys/${service}`, json('PUT', { key })),
   aiDeleteWebKey: (service: WebSearchService) => request<void>(`/api/admin/ai/web/keys/${service}`, { method: 'DELETE' }),
-  aiTestWebSearch: (service?: WebSearchService) => request<WebSearchTestResult>('/api/admin/ai/web/test', json('POST', { service })),
+  aiWebCheck: (service: WebSearchService, signal?: AbortSignal) =>
+    request<AiProviderCheck>(`/api/admin/ai/web/${service}/check`, { method: 'POST', signal }),
   aiUsage: (days = 30, userId?: string) =>
     request<AiUsageReport>(`/api/admin/ai/usage?days=${days}${userId ? `&userId=${encodeURIComponent(userId)}` : ''}`),
   aiUsers: (days = 30) => request<AiUserRow[]>(`/api/admin/ai/users?days=${days}`),

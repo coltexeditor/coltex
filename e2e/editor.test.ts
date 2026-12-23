@@ -661,6 +661,309 @@ test('Agent keeps the prompts above the composer, centers the actions and shares
   assert.ok(Math.abs((await layout())[0]!.width - wider[0]!.width) < 1)
 })
 
+test('Agent keeps saved permissions separate from web review and navigates long conversations by turn', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  const model = { provider: 'test', id: 'quick', name: 'Quick', contextWindow: 8000, reasoning: false, thinkingLevels: ['off'] }
+  await page.route('**/api/ai/status', r => r.fulfill({ json: {
+    available: true, model, models: [model], thinkingLevel: 'off', auto: { on: false, available: false }, web: false,
+  } }))
+  let writes = 0
+  await page.route('**/api/ai/permission', r => {
+    if (r.request().method() === 'PUT') writes++
+    return r.fulfill({ json: { permission: 'auto' } })
+  })
+  const title = 'Review the literature and verify the complete bibliography'
+  const items = Array.from({ length: 25 }, (_, i) => [
+    { kind: 'user', id: 'u' + i, text: 'Question ' + (i + 1), attachments: [] },
+    { kind: 'assistant', id: 'a' + i, text: 'Here is an example.\n\n```tex\n' + 'word'.repeat(30) + '\n```' },
+  ]).flat()
+  const applied = [
+    { kind: 'changes', id: 'diff', files: [{ kind: 'modified', path: 'chapter.tex', added: 2, removed: 1 }] },
+    { kind: 'notice', id: 'done', level: 'success', text: 'Applied changes to chapter.tex. Build: 0 → 0 errors.' },
+  ]
+  await page.route('**/ai/session/events', r => r.fulfill({
+    contentType: 'text/event-stream',
+    body: 'data: ' + JSON.stringify({ type: 'snapshot', state: {
+      id: 'one', title, running: false, webUsed: true, items: [...items, ...applied], changes: { files: [] },
+      lastApplied: { noticeId: 'done', files: ['chapter.tex'], snapshot: 'before', at: new Date().toISOString() },
+    } }) + '\n\n',
+  }))
+  await page.route('**/ai/conversations', r => r.fulfill({ json: [title, 'Methods'].map((name, index) => ({
+    id: index ? 'two' : 'one', current: !index, title: name, updatedAt: new Date().toISOString(), messages: items.length,
+  })) }))
+  await page.goto(url)
+  await button(page, 'Agent').click()
+  const panel = page.locator('[data-tool="ai"]')
+  await panel.getByRole('heading', { name: title }).waitFor()
+  await panel.getByText('Manual', { exact: true }).waitFor()
+  assert.equal(await panel.locator('header').getByRole('button').count(), 2)
+  assert.equal(await panel.getByTitle(/Saved ·/).count(), 0)
+  assert.equal(await panel.getByRole('button', { name: 'Undo', exact: true }).count(), 1)
+  assert.ok(await panel.getByText('Changed 1 file', { exact: true }).locator('../..').getByRole('button', { name: 'Undo' }).isVisible())
+  await button(page, 'Model').click()
+  await page.getByText('Web content requires Manual.').waitFor()
+  const menu = page.locator('[data-slot=popover-content][data-state=open]')
+  await menu.getByText('Manual', { exact: true }).waitFor()
+  assert.equal(await menu.getByRole('radio').count(), 0)
+  await page.keyboard.press('Escape')
+  const rail = panel.getByRole('navigation', { name: 'Conversation turns' })
+  await rail.getByRole('button', { name: 'Conversation turns' }).click()
+  await page.locator('[data-slot="popover-content"]').getByText('Question 1', { exact: true }).click()
+  const first = rail.locator('[aria-current=true]')
+  assert.equal(await first.getAttribute('aria-label'), '1 · Question 1')
+  await first.hover()
+  const preview = panel.locator('header').getByRole('tooltip').filter({ hasText: 'Question 1' })
+  await preview.waitFor()
+  assert.ok((await first.boundingBox())!.height <= 16)
+  const top = (await preview.boundingBox())!
+  assert.ok(top.y + top.height <= (await rail.boundingBox())!.y)
+  assert.ok((await panel.locator('pre').first().boundingBox())!.x >= (await rail.boundingBox())!.x + 32)
+  const start = panel.locator('[data-agent-turn=u0]')
+  assert.ok(await start.evaluate(el => el.parentElement!.scrollTop < 20))
+  assert.ok(await panel.locator('pre').first().evaluate(el => el.scrollWidth <= el.clientWidth))
+  await button(page, 'Chats').click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByText(title).waitFor()
+  await dialog.getByRole('searchbox').fill('METHODS')
+  await dialog.getByText('Methods').waitFor()
+  assert.equal(await dialog.getByText(title).count(), 0)
+  assert.ok(await dialog.getByRole('button', { name: 'Rename' }).isVisible())
+  assert.ok(await dialog.getByRole('button', { name: 'Delete' }).isVisible())
+  assert.equal(writes, 0)
+})
+
+test('Agent web search is off by default, follows the chat and leaves the saved permission alone', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  await page.setViewportSize({ width: 1200, height: 720 })
+  const models = Array.from({ length: 30 }, (_, i) => ({
+    provider: 'test', id: 'm' + i, name: 'Model ' + (i + 1), contextWindow: 8000, reasoning: true, thinkingLevels: ['off', 'high'],
+  }))
+  await page.route('**/api/ai/status', r => r.fulfill({ json: {
+    available: true, model: models[0], models, thinkingLevel: 'off', auto: { on: false, available: false }, web: true,
+  } }))
+  let writes = 0
+  await page.route('**/api/ai/permission', r => {
+    if (r.request().method() === 'PUT') writes++
+    return r.fulfill({ json: { permission: 'full' } })
+  })
+  let id = 'first'
+  const snapshot = () => ({ id, running: false, items: [{ kind: 'user', id: 'u', text: 'Hi', attachments: [] }], changes: { files: [] } })
+  await page.route('**/ai/session/events', r => r.fulfill({
+    contentType: 'text/event-stream',
+    body: 'data: ' + JSON.stringify({ type: 'snapshot', state: snapshot() }) + '\n\n',
+  }))
+  await page.route('**/ai/session/reset', r => {
+    id = 'second'
+    return r.fulfill({ json: snapshot() })
+  })
+  const sent: (string | undefined)[] = []
+  await page.route('**/ai/session/messages', r => {
+    sent.push(r.request().postDataJSON().webSearchChatId)
+    return r.fulfill({ status: 202, json: { ok: true } })
+  })
+  await page.goto(url)
+  await button(page, 'Agent').click()
+  const panel = page.locator('[data-tool="ai"]')
+  const send = async () => {
+    await panel.getByRole('textbox', { name: 'Agent' }).fill('Test')
+    await button(page, 'Send').click()
+    await page.getByRole('button', { name: 'Send', disabled: true }).waitFor()
+  }
+  const menu = page.locator('[data-slot=popover-content][data-state=open]')
+  const toggle = menu.getByRole('switch', { name: 'Web search' })
+  const full = panel.getByText('Full access', { exact: true })
+  await full.waitFor()
+  await send()
+  await button(page, 'Model').click()
+  assert.equal(await toggle.isChecked(), false)
+  const list = menu.getByRole('listbox')
+  assert.ok(await list.evaluate(el => el.clientHeight <= 160 && el.scrollHeight > el.clientHeight))
+  await menu.getByRole('option').last().scrollIntoViewIfNeeded()
+  assert.ok(await list.evaluate(el => el.scrollTop > 0))
+  await toggle.click()
+  await panel.getByText('Manual', { exact: true }).waitFor()
+  assert.equal(await menu.getByRole('radiogroup', { name: 'Permissions' }).count(), 0)
+  const hint = menu.getByText('Web search requires Manual.')
+  assert.ok(await hint.evaluate(el => el.clientHeight < 2 * parseFloat(el.ownerDocument.defaultView!.getComputedStyle(el).lineHeight)))
+  await page.keyboard.press('Escape')
+  await button(page, 'Files').click()
+  await button(page, 'Agent').click()
+  await send()
+  await button(page, 'Model').click()
+  assert.ok(await toggle.isChecked())
+  await toggle.click()
+  await full.waitFor()
+  await page.keyboard.press('Escape')
+  await send()
+  assert.deepEqual(sent, [undefined, 'first', undefined])
+  await button(page, 'Model').click()
+  await toggle.click()
+  await page.keyboard.press('Escape')
+  await button(page, 'New chat').click()
+  await full.waitFor()
+  await button(page, 'Model').click()
+  assert.equal(await toggle.isChecked(), false)
+  assert.equal(writes, 0)
+})
+
+test('Agent shows the edit hint, review actions and a single muted undone result', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  const model = { provider: 'test', id: 'quick', name: 'Quick', contextWindow: 8000, reasoning: false, thinkingLevels: ['off'] }
+  await page.route('**/api/ai/status', r => r.fulfill({ json: {
+    available: true, model, models: [model], thinkingLevel: 'off', auto: { on: false, available: false }, web: true,
+  } }))
+  await page.route('**/api/ai/permission', r => r.fulfill({ json: { permission: 'full' } }))
+  const title = 'Polish introduction'
+  const items = [
+    { kind: 'user', id: 'u1', text: 'Please polish the introduction in chapter.tex without changing the title.', attachments: [] },
+    { kind: 'tool', id: 'edit', name: 'edit_file', label: 'Edit chapter.tex', status: 'error', result: 'old_text was not found in chapter.tex.' },
+  ]
+  const files = [{ path: 'chapter.tex', base: 'Old', proposed: 'New', kind: 'modified' }]
+  const results = [
+    { kind: 'changes', id: 'diff', files: [{ kind: 'modified', path: 'chapter.tex', added: 1, removed: 1 }] },
+    { kind: 'notice', id: 'done', outcome: 'undone', level: 'info', text: "Undid the AI agent's changes." },
+  ]
+  let phase = 'editing'
+  await page.route('**/ai/session/events', r => r.fulfill({
+    contentType: 'text/event-stream',
+    body: 'data: ' + JSON.stringify({ type: 'snapshot', state: {
+      id: 'one', title, running: phase === 'editing', items: phase === 'undone' ? [...items, ...results] : items,
+      changes: { files: phase === 'review' ? files : [] },
+    } }) + '\n\n',
+  }))
+  const panel = page.locator('[data-tool="ai"]')
+  const visit = async () => {
+    await page.goto(url)
+    await button(page, 'Agent').click()
+    await panel.getByRole('heading', { name: title }).waitFor()
+  }
+  await visit()
+  await panel.getByPlaceholder('Try to avoid editing the same text while the Agent works.').waitFor()
+  await panel.getByText('Could not find the text to edit.').waitFor()
+  await button(page, 'Model').click()
+  await page.getByRole('switch', { name: 'Web search', disabled: true }).waitFor()
+  await panel.getByText('Full access', { exact: true }).waitFor()
+  await page.keyboard.press('Escape')
+  phase = 'review'
+  await page.goto('about:blank')
+  await visit()
+  await panel.getByRole('button', { name: 'Review', exact: true }).click()
+  for (const name of ['Discard all', 'Apply selected']) {
+    const action = panel.getByRole('button', { name, exact: true })
+    assert.ok((await action.boundingBox())!.height >= 36)
+  }
+  phase = 'undone'
+  await page.goto('about:blank')
+  await visit()
+  const undone = panel.locator('[data-outcome=undone]')
+  await undone.waitFor()
+  assert.equal(await undone.innerText(), 'Undone')
+  assert.equal(await panel.getByText(/Undid the AI|Applied changes/).count(), 0)
+  assert.equal(await panel.getByRole('button', { name: 'Undo', exact: true }).count(), 0)
+})
+
+test('Search checks do not submit queries and group access has distinct all and selected modes', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  let checks = 0
+  let queries = 0
+  await page.route('**/api/admin/ai', async route => {
+    const state = await (await route.fetch()).json()
+    state.settings.web = { ...state.settings.web, services: ['tavily', 'exa'], search: 'tavily' }
+    state.web.keys = ['tavily', 'exa']
+    await route.fulfill({ json: state })
+  })
+  await page.route('**/api/admin/ai/web/*/check', r => {
+    checks++
+    return r.fulfill({ json: r.request().url().includes('/exa/') ? { status: 'unsupported' } : { status: 'reachable', ms: 25, via: 'key' } })
+  })
+  await page.route('**/api/admin/ai/web/test', r => {
+    queries++
+    return r.fulfill({ json: { ok: true, results: 1, ms: 30, message: 'Example' } })
+  })
+  await page.goto(new URL(url).origin + '/#/admin/ai')
+  const web = page.locator('[data-setting=web-search]')
+  await web.getByText('API key verified · 25 ms').waitFor()
+  await web.getByText('Check unavailable').waitFor()
+  assert.equal(await web.getByText('Search not tested').count(), 0)
+  await web.getByRole('button', { name: 'Tavily actions' }).click()
+  await page.getByRole('menuitem', { name: 'Change API key' }).waitFor()
+  assert.equal(await page.getByRole('menuitem', { name: 'Test search' }).count(), 0)
+  await page.keyboard.press('Escape')
+  assert.equal(queries, 0)
+  assert.equal(checks, 2)
+
+  await page.route('**/api/admin/ai/models', r => r.fulfill({ json: [
+    { provider: 'deepseek', id: 'quick', name: 'Quick' }, { provider: 'openrouter', id: 'fast', name: 'Fast' },
+  ] }))
+  await page.goto(new URL(url).origin + '/#/admin/ai/usage')
+  await button(page, 'New group').click()
+  const group = page.getByRole('dialog')
+  await group.getByText('Includes new providers and models automatically.').waitFor()
+  await group.getByText('Selected', { exact: true }).click()
+  await group.getByPlaceholder('Search models…').fill('Quick')
+  await group.getByText('Quick', { exact: true }).click()
+  await group.getByText('All models', { exact: true }).click()
+  assert.equal(await group.getByPlaceholder('Search models…').count(), 0)
+  await group.getByText('Selected', { exact: true }).click()
+  assert.equal(await group.getByRole('checkbox', { name: /Quick/ }).getAttribute('aria-checked'), 'true')
+  const period = group.getByRole('combobox', { name: 'Period' })
+  for (const choice of ['Per day', 'Per month']) {
+    const trigger = (await period.boundingBox())!
+    await period.click()
+    const list = page.getByRole('listbox')
+    await list.waitFor()
+    await list.evaluate(el => Promise.all(el.getAnimations().map((a: { finished: Promise<unknown> }) => a.finished)))
+    assert.ok((await list.boundingBox())!.y >= trigger.y + trigger.height - 1)
+    await page.getByRole('option', { name: choice }).click()
+    assert.equal(await period.innerText(), choice)
+  }
+  await group.getByLabel('Group name').fill('Editors')
+  await group.getByRole('button', { name: 'Save' }).click()
+  await group.waitFor({ state: 'hidden' })
+  await page.getByText('Editors', { exact: true }).first().waitFor()
+})
+
+test('Groups centers the first action, expands one group at a time and keeps Delete group on one line', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  await page.goto(new URL(url).origin + '/#/settings/groups')
+  const groups = page.locator('[data-setting="groups"]')
+  const create = groups.getByRole('button', { name: 'Create group', exact: true })
+  const heading = groups.getByText('Share projects with a group')
+  await heading.waitFor()
+  const area = (await groups.boundingBox())!
+  const action = (await create.boundingBox())!
+  assert.ok(Math.abs(area.x + area.width / 2 - action.x - action.width / 2) < 2)
+  const names = ['Research team', 'Lab meetings', 'Journal editors']
+  const row = (name: string) => groups.locator('[data-slot="collapsible-trigger"]').filter({ hasText: name })
+  for (const name of names) {
+    await create.click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByLabel('Name of the group').fill(name)
+    await dialog.getByRole('button', { name: 'Save' }).click()
+    await dialog.waitFor({ state: 'hidden' })
+    assert.equal(await row(name).getAttribute('aria-expanded'), 'true')
+  }
+  await row(names[0]).click()
+  assert.equal(await row(names[0]).getAttribute('aria-expanded'), 'true')
+  assert.equal(await row(names[2]).getAttribute('aria-expanded'), 'false')
+  for (const [index, name] of names.entries()) {
+    if (index === 1) await page.setViewportSize({ width: 390, height: 740 })
+    await button(page, 'Actions for ' + name).click()
+    const remove = page.getByRole('menuitem', { name: 'Delete group', exact: true })
+    await remove.waitFor()
+    assert.ok(await remove.evaluate(el => el.clientHeight < 2 * parseFloat(el.ownerDocument.defaultView!.getComputedStyle(el).lineHeight)))
+    await remove.click()
+    await button(page, 'Delete').click()
+    await row(name).waitFor({ state: 'detached' })
+  }
+  await heading.waitFor()
+})
+
 test('Agent picker follows the panel, keeps long names readable and reports cache statistics separately', async t => {
   const page = await context.newPage()
   t.after(() => page.close())
@@ -677,11 +980,12 @@ test('Agent picker follows the panel, keeps long names readable and reports cach
     return r.fulfill({ json: { permission } })
   })
   await page.route('**/api/ai/preference', r => r.fulfill({ json: { ...status, auto: { ...status.auto, on: r.request().postDataJSON().auto } } }))
+  let rate: number | null = 42.56
   let cache: { read: number; input: number } | null = { read: 600, input: 1000 }
   await page.route('**/ai/session/events', route => route.fulfill({
     contentType: 'text/event-stream',
     body: 'data: ' + JSON.stringify({ type: 'snapshot', state: {
-      id: 'chat', running: false, contextTokens: 1500, lastRequestCache: cache, items: [], changes: { files: [] },
+      id: 'chat', running: false, contextTokens: 1500, lastRequestCache: cache, lastRequestOutputRate: rate, items: [], changes: { files: [] },
     } }) + '\n\n',
   }))
   await page.goto(url)
@@ -736,6 +1040,7 @@ test('Agent picker follows the panel, keeps long names readable and reports cach
   await pair()
   await meter.hover()
   await tooltip.filter({ hasText: 'Last model request' }).waitFor()
+  assert.match(await tooltip.innerText(), /42\.6 tok\/s/)
   assert.match(await tooltip.innerText(), /Cache hits\s*600 tokens\s*Cache hit rate\s*60%/)
   const bounds = (await panel.boundingBox())!
   await page.mouse.move(bounds.x + bounds.width, 300)
@@ -755,11 +1060,12 @@ test('Agent picker follows the panel, keeps long names readable and reports cach
   await menu.waitFor({ state: 'hidden' })
   await pair()
   cache = null
+  rate = null
   await page.reload()
   await button(page, 'Agent').click()
   await meter.filter({ hasText: '1.5k' }).hover()
   await tooltip.filter({ hasText: 'Last model request' }).waitFor()
-  assert.equal((await tooltip.innerText()).match(/Unavailable/g)?.length, 2)
+  assert.equal((await tooltip.innerText()).match(/Unavailable/g)?.length, 3)
 })
 
 test('Agent collects exact excerpts, removes individual quotes and follows up below the answer', async t => {
@@ -833,6 +1139,11 @@ test('Agent collects exact excerpts, removes individual quotes and follows up be
   assert.equal(sent.length, 1)
   assert.ok(!sent[0]!.quotes && !sent[0]!.selection)
   sent.length = 0
+  // Collapse the double-click selection before dragging over those same
+  // characters, or Chromium may drag the selected text instead.
+  await source.focus()
+  await page.keyboard.press('ArrowRight')
+  await page.locator('.cm-selection-actions').waitFor({ state: 'hidden' })
   await quote('ColTex')
   const reply = panel.locator('[data-agent-reply="a"]')
   const model = panel.getByText('Auto · Test model', { exact: true })
@@ -1204,6 +1515,29 @@ test('Auto routing persists each role’s thinking level and limits it to suppor
   await page.keyboard.press('Escape')
   await pick(effort('Light'), 'Default')
   assert.equal(await combo(effort('Light')).innerText(), 'Medium')
+  for (const role of ['Judge', 'Light', 'Strong']) {
+    const left = (await combo(role + ' model').boundingBox())!
+    const right = (await combo(effort(role)).boundingBox())!
+    assert.ok(Math.abs(left.y - right.y) < 2 && right.x > left.x + left.width)
+  }
+  await page.setViewportSize({ width: 390, height: 690 })
+  await combo('Strong model').click()
+  const popup = page.locator('[data-slot=popover-content][data-state=open]')
+  await popup.evaluate(el => Promise.all(el.getAnimations().map((a: { finished: Promise<unknown> }) => a.finished)))
+  const rect = (await popup.boundingBox())!
+  assert.ok(rect.x >= 0 && rect.x + rect.width <= 390, JSON.stringify(rect))
+  await page.keyboard.press('Escape')
+  await popup.waitFor({ state: 'hidden' })
+  await combo('Judge model').click()
+  await button(page, 'Clear · Judge model').click()
+  await combo('Judge model').getByText('Choose a model…').waitFor()
+  await page.reload()
+  await combo('Judge model').getByText('Choose a model…').waitFor()
+  await page.locator('#thinking-judge:disabled').waitFor()
+  assert.equal(await combo(effort('Light')).innerText(), 'Medium')
+  assert.equal(host.ai.getSettings().auto.judge, null)
+  assert.equal(host.ai.getSettings().auto.light?.id, 'Reasoning')
+  assert.equal(host.ai.getSettings().auto.strong?.id, 'Reasoning')
 })
 
 test('Overview shows a single project total for CPU and memory, including on hover', async t => {

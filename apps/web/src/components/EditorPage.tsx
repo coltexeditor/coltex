@@ -791,6 +791,13 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
 
   // Only explicit Ask Agent and Follow up actions attach excerpts.
   const chatId = ai.state?.id
+  // Keep opt-in across sidebar switches only. New chats, reloads and loss
+  // of search capability clear it, without changing the account permission.
+  const [webChat, setWebChat] = useState<string>()
+  const webSearchChatId = aiStatus?.web && webChat === chatId ? webChat : undefined
+  useEffect(() => {
+    if (!aiStatus?.web || webChat !== chatId) setWebChat(undefined)
+  }, [aiStatus?.web, webChat, chatId])
   const previousChat = useRef<string | undefined>(undefined)
   useEffect(() => {
     if (!chatId) return
@@ -817,6 +824,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
     const cursor = editor.current?.getCursor()
     return ai.send({
       text,
+      webSearchChatId,
       skill,
       compile:
         build && (include.errors || only)
@@ -1204,6 +1212,8 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
   ) : aiAvailable && aiOpen ? (
     <AiPanel
       session={ai}
+      webSearch={!!webSearchChatId}
+      onWebSearch={on => setWebChat(on ? chatId : undefined)}
       inputDraft={agentInput}
       status={aiStatus!}
       onChoose={chooseAiModel}
@@ -1230,7 +1240,6 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
         if (layout === 'pdf') changeLayout(narrow ? 'editor' : 'split')
         void run(() => open(path, line, files.find(f => f.path === path)?.binary))
       }}
-      onClose={closeNavigation}
       canEdit={canEdit}
       draft={aiDraft}
       reviewing={aiReviewing}

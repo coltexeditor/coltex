@@ -24,7 +24,7 @@ export function EditorWorkspace({ tool, panel, compact, children }: WorkspacePro
   const width = useRef<number>(undefined)
   const single = useMediaQuery(NARROW_QUERY)
   const laptop = useMediaQuery('(max-width: 1249px)')
-  const max = single ? '52%' : laptop ? '35%' : '48%'
+  const max = single ? '60%' : laptop ? '46%' : '55%'
   const sidebar = tool && panel && (
     <aside data-tool={tool} className={`flex h-full min-w-0 flex-col bg-card ${compact ? 'absolute inset-0 z-20' : ''}`}>{panel}</aside>
   )

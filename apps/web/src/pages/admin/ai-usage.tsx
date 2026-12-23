@@ -13,7 +13,6 @@ import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle }
 import { Checkbox } from '@/components/ui/checkbox'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Field, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -92,7 +91,7 @@ function LimitFields({ id, value, onChange, narrow }: { id: string; value: Limit
           <SelectTrigger className={cn('w-full', narrow && 'col-span-2')} aria-label={t('Period')}>
             <SelectValue />
           </SelectTrigger>
-          <SelectContent>
+          <SelectContent position="popper" align="start">
             {(['day', 'week', 'month'] as const).map(p => (
               <SelectItem key={p} value={p}>
                 {t(PERIOD_LABEL[p])}
@@ -151,6 +150,7 @@ function AccessEditor({
 }) {
   const [query, setQuery] = useState('')
   const mode = value.mode
+  const [previous, setPrevious] = useState(EMPTY_SELECTION)
   const groups = useMemo(() => {
     const q = query.trim().toLowerCase()
     const map = new Map<string, AiModelInfo[]>()
@@ -166,25 +166,41 @@ function AccessEditor({
   const hasModel = (m: AiModelInfo) => selected.models.some(r => r.provider === m.provider && r.id === m.id)
 
   return (
-    <div className="grid gap-4">
-      <ToggleGroup
-        type="single"
-        variant="outline"
-        value={mode}
-        onValueChange={v => {
-          if (!v) return
-          onChange(v === 'selected' ? (value.mode === 'selected' ? value : EMPTY_SELECTION) : { mode: 'all', providers: [], models: [] })
-        }}
-        className="w-full flex-wrap"
-      >
-        <ToggleGroupItem value="all" className="flex-1">
-          {t('All models')}
-        </ToggleGroupItem>
-        <ToggleGroupItem value="selected" className="flex-1">
-          {t('Selected')}
-        </ToggleGroupItem>
-      </ToggleGroup>
-
+    <div className="grid min-w-0 gap-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="font-medium">{t('Model access')}</span>
+        <ToggleGroup type="single" value={mode} spacing={0} aria-label={t('Model access')}
+          onValueChange={next => {
+            if (!next || next === mode) return
+            setQuery('')
+            if (next === 'selected') onChange(previous)
+            else {
+              setPrevious(selected)
+              onChange({ mode: 'all', providers: [], models: [] })
+            }
+          }}
+          className="gap-1 rounded-md bg-muted p-0.5">
+          {(['all', 'selected'] as const).map(option => (
+            <ToggleGroupItem key={option} value={option} className="h-7 rounded-sm! px-3 text-[13px] text-muted-foreground data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-xs">
+              {option === 'all' ? t('All models') : t('Selected')}
+            </ToggleGroupItem>
+          ))}
+        </ToggleGroup>
+      </div>
+      {mode === 'all' && (
+        <div className="flex min-w-0 items-center gap-3 py-1">
+          <div className="flex shrink-0 gap-1.5 text-muted-foreground">
+            {!groups.length && <ShieldCheck className="size-5" />}
+            {groups.slice(0, 4).map(([provider, list]) => (
+              <span key={provider} title={providerName(provider)}><ProviderIcon provider={provider} localService={list[0]?.localService} className="size-5" /></span>
+            ))}
+          </div>
+          <div className="min-w-0 text-[13px]">
+            <div className="font-medium tabular-nums">{plural(models.length, '{n} model', '{n} models')}</div>
+            <div className="text-muted-foreground">{t('Includes new providers and models automatically.')}</div>
+          </div>
+        </div>
+      )}
       {mode === 'selected' && (
         <div className="grid gap-2">
           <InputGroup className="h-8">
@@ -193,14 +209,14 @@ function AccessEditor({
               <Search />
             </InputGroupAddon>
           </InputGroup>
-          <div className="max-h-96 overflow-y-auto rounded-lg border">
+          <div className="max-h-[min(16rem,32dvh)] overflow-y-auto overscroll-contain divide-y">
             {groups.length === 0 && <p className="p-4 text-center text-sm text-muted-foreground">{t('No models found.')}</p>}
             {groups.map(([provider, list]) => {
               const whole = selected.providers.includes(provider)
               const some = list.some(hasModel)
               return (
-                <Collapsible key={provider} defaultOpen={!!query || (some && !whole)} className="border-b last:border-b-0">
-                  <div className="flex items-center gap-2.5 px-3 py-2">
+                <Collapsible key={provider + !!query.trim()} defaultOpen={!!query.trim() || (some && !whole)}>
+                  <div className="flex items-center gap-2.5 px-1 py-2">
                     <Checkbox
                       checked={whole ? true : some ? 'indeterminate' : false}
                       onCheckedChange={c =>
@@ -298,24 +314,21 @@ function GroupDialog({
 
   return (
     <Dialog open={open} onOpenChange={o => !o && onClose()}>
-      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-xl" aria-describedby={undefined}>
-        <form onSubmit={save} className="grid gap-5">
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-lg sm:max-w-[32rem]" aria-describedby={undefined}>
+        <form onSubmit={save} className="grid min-w-0 gap-4 [&_[data-slot=input]]:rounded-md [&_[data-slot=input-group]]:rounded-md [&_[data-slot=select-trigger]]:rounded-md [&_[data-slot=button]]:rounded-md">
           <DialogHeader>
             <DialogTitle>{group ? t('Edit group') : t('New AI group')}</DialogTitle>
           </DialogHeader>
-          <Field>
-            <FieldLabel htmlFor="ai-group-name">{t('Group name')}</FieldLabel>
-            <Input id="ai-group-name" autoFocus required maxLength={60} value={name} onChange={e => setName(e.target.value)} placeholder={t('e.g. PhD students')} />
-          </Field>
-          <Field>
-            <FieldLabel>{t('Model access')}</FieldLabel>
-            <AccessEditor value={policy} onChange={setPolicy} models={models} providerName={providerName} />
-          </Field>
-          <Field>
-            <FieldLabel htmlFor="ai-group-tokens">{t('Usage limit for each member')}</FieldLabel>
+          <div className="grid gap-1.5">
+            <label className="font-medium" htmlFor="ai-group-name">{t('Group name')}</label>
+            <Input id="ai-group-name" autoFocus required maxLength={60} value={name} onChange={e => setName(e.target.value)} />
+          </div>
+          <AccessEditor value={policy} onChange={setPolicy} models={models} providerName={providerName} />
+          <div className="grid gap-2 border-t pt-4">
+            <label className="font-medium" htmlFor="ai-group-tokens">{t('Usage limit for each member')}</label>
             <LimitFields id="ai-group-tokens" value={limits} onChange={setLimits} />
-          </Field>
-          <DialogFooter>
+          </div>
+          <DialogFooter className="rounded-b-lg bg-transparent py-3">
             <Button type="button" variant="outline" onClick={onClose}>
               {t('Cancel')}
             </Button>
@@ -391,7 +404,7 @@ function UserSheet({
                     <SelectTrigger className="w-full" aria-label={t('AI group')}>
                       <SelectValue />
                     </SelectTrigger>
-                    <SelectContent>
+                    <SelectContent position="popper" align="start">
                       <SelectItem value={NO_GROUP}>{t('None (no AI agent)')}</SelectItem>
                       {groups.map(g => (
                         <SelectItem key={g.id} value={g.id}>

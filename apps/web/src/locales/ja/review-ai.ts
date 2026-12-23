@@ -1,5 +1,20 @@
 // Japanese messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'Avg. output (incl. wait)': '平均出力速度（待ち時間込み）',
+  'Web search requires Manual.': 'ウェブ検索時は手動確認が必要です。',
+  'Web content requires Manual.': 'ウェブ情報を含むため手動確認が必要です。',
+  'Try to avoid editing the same text while the Agent works.': 'エージェントの作業中は同じ箇所の編集をお控えください。',
+  'Could not find the text to edit.': '変更するテキストが見つかりません。',
+  'Reverted in History': '履歴で元に戻しました',
+  'Files changed in History': '履歴でファイルが変更されました',
+  'Could not undo changes in {files}.': '{files} の変更を元に戻せませんでした。',
+  'Agent chats': 'エージェントのチャット',
+  'Conversation turns': '会話のターン',
+  'Editing…': '編集中…',
+  'Reading…': '読み込み中…',
+  'Replying…': '返信中…',
+  'Search chats…': 'チャットを検索…',
+  'Summarising…': '要約中…',
   'Previous item': '前の項目',
   'Next item': '次の項目',
   // Review panel
@@ -117,6 +132,7 @@ const messages: Record<string, string> = {
   'Changed {n} file in the draft': '下書きの {n} 個のファイルを変更',
   'Changed {n} files in the draft': '下書きの {n} 個のファイルを変更',
   'View diff': '差分を表示',
+  Undone: '取り消し済み',
   undone: '取り消し済み',
   'Test build of the project with all proposed changes': '提案されたすべての変更を含めたプロジェクトのテストビルド',
   'Test build: {n} errors': 'テストビルド：{n} 件のエラー',

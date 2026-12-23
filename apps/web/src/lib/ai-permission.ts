@@ -17,19 +17,34 @@ export const PERMISSION_TITLE: Record<AiPermission, string> = { manual: tk('Manu
 const CHANGED = 'coltex:ai-permission'
 
 /** The person's AI permission (undefined while loading) and a setter that saves it. */
-export function useAiPermission(): [AiPermission | undefined, (p: AiPermission) => Promise<void>] {
+export function useAiPermission(): [AiPermission | undefined, (p: AiPermission) => Promise<void>, (() => void) | undefined] {
   const [permission, setPermission] = useState<AiPermission>()
 
+  const [retry, setRetry] = useState<() => void>()
   useEffect(() => {
-    let live = true
-    api.aiPermission().then(
-      r => live && setPermission(r.permission),
-      () => live && setPermission('manual'),
-    )
-    const changed = (e: Event) => setPermission((e as CustomEvent<AiPermission>).detail)
+    let version = 0
+    const refresh = () => {
+      setRetry(undefined)
+      const request = ++version
+      api.aiPermission().then(
+        r => { if (request === version) setPermission(r.permission) },
+        e => {
+          if (request !== version) return
+          setRetry(() => refresh)
+          toast.error((e as Error).message)
+        },
+      )
+    }
+    const changed = (e: Event) => {
+      version++
+      setPermission((e as CustomEvent<AiPermission>).detail)
+    }
+    refresh()
+    window.addEventListener('focus', refresh)
     window.addEventListener(CHANGED, changed)
     return () => {
-      live = false
+      version++
+      window.removeEventListener('focus', refresh)
       window.removeEventListener(CHANGED, changed)
     }
   }, [])
@@ -43,5 +58,5 @@ export function useAiPermission(): [AiPermission | undefined, (p: AiPermission) 
     }
   }, [])
 
-  return [permission, choose]
+  return [permission, choose, retry]
 }

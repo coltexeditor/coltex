@@ -1,5 +1,6 @@
 // Portuguese (Brazil) messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'Includes new providers and models automatically.': 'Inclui novos provedores e modelos automaticamente.',
   'Checking…': 'Verificando…',
   'Check unavailable': 'Verificação indisponível',
   'Access denied': 'Acesso negado',

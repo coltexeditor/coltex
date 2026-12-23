@@ -1,5 +1,6 @@
 // Vietnamese messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'Includes new providers and models automatically.': 'Tự động bao gồm nhà cung cấp và mô hình mới.',
   'Checking…': 'Đang kiểm tra…',
   'Check unavailable': 'Không thể kiểm tra',
   'Access denied': 'Truy cập bị từ chối',

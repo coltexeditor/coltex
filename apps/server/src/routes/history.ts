@@ -19,7 +19,7 @@ const IMAGE_TYPES: Record<string, string> = {
 }
 const VersionParams = IdParams.extend({ version: VersionId })
 
-export const historyRoutes: FastifyPluginAsyncZod<Deps> = async (app, { projects, history }) => {
+export const historyRoutes: FastifyPluginAsyncZod<Deps> = async (app, { projects, history, aiSessions }) => {
   // Viewers can browse history; restoring and labelling need edit rights.
 
   app.get(
@@ -136,7 +136,9 @@ export const historyRoutes: FastifyPluginAsyncZod<Deps> = async (app, { projects
     async req => {
       const user = requireUser(req)
       await projects.requireAccess(req.params.id, user.id, 'editor')
-      return { versionId: await history.restore(req.params.id, req.params.version, user.id, req.body.paths) }
+      const versionId = await history.restore(req.params.id, req.params.version, user.id, req.body.paths)
+      await aiSessions.historyChanged(req.params.id, req.body.paths)
+      return { versionId }
     },
   )
 
@@ -146,7 +148,9 @@ export const historyRoutes: FastifyPluginAsyncZod<Deps> = async (app, { projects
     async req => {
       const user = requireUser(req)
       await projects.requireAccess(req.params.id, user.id, 'editor')
-      return { versionId: await history.revert(req.params.id, req.params.version, user.id) }
+      const versionId = await history.revert(req.params.id, req.params.version, user.id)
+      await aiSessions.historyChanged(req.params.id)
+      return { versionId }
     },
   )
 

@@ -17,6 +17,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ByModel, PeriodTabs, UsageChart, formatCost, type Period } from '@/components/usage-chart'
 import { CURRENT_PERIOD, allowanceShare, compactTokens, dollars, useAiAllowance } from '@/lib/ai-limits'
+import { useAiStatus } from '@/lib/ai'
 import { PERMISSIONS, useAiPermission } from '@/lib/ai-permission'
 import { api } from '@/lib/api'
 import { copyText } from '@/lib/clipboard'
@@ -32,20 +33,15 @@ import { cn } from '@/lib/utils'
  * model.
  */
 export function AiSettingsPage() {
-  const [available, setAvailable] = useState<boolean>()
-  useEffect(() => {
-    api.aiStatus().then(
-      s => setAvailable(s.available),
-      () => setAvailable(false),
-    )
-  }, [])
+  const { status } = useAiStatus()
+  const available = status?.available
   const [days, setDays] = useState<Period>(30)
   return (
     <>
       <PageHeader actions={available && <PeriodTabs value={days} onChange={setDays} />} />
       <div className="grid gap-6">
         {available && <Usage days={days} />}
-        <PermissionCard />
+        <PermissionCard web={!!status?.web} />
         <ToolsCard />
       </div>
     </>
@@ -150,8 +146,8 @@ function AllowanceCard({ allowance: a }: { allowance: AiAllowance | null | undef
   )
 }
 
-function PermissionCard() {
-  const [permission, setPermission] = useAiPermission()
+function PermissionCard({ web }: { web: boolean }) {
+  const [permission, setPermission, retry] = useAiPermission()
   const [saving, setSaving] = useState(false)
   const choose = async (p: AiPermission) => {
     setSaving(true)
@@ -167,8 +163,9 @@ function PermissionCard() {
         </CardTitle>
       </CardHeader>
       <CardContent>
+        {web && <p className="mb-3 text-sm text-muted-foreground">{t('Web search requires Manual.')}</p>}
         {!permission ? (
-          <Skeleton className="h-24 w-full" />
+          retry ? <Button variant="outline" onClick={retry}>{t('Try again')}</Button> : <Skeleton className="h-24 w-full" />
         ) : (
           <RadioGroup value={permission} onValueChange={v => void choose(v as AiPermission)} disabled={saving} aria-label={t('Permissions')} className="md:grid-cols-3">
             {PERMISSIONS.map(m => (

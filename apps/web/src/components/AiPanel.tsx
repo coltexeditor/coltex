@@ -10,6 +10,7 @@ import {
   ChevronRight,
   ChevronUp,
   FolderTree,
+  Globe,
   Search,
   FileDiff,
   History,
@@ -35,6 +36,7 @@ import { aiPick, modelFilter, thinkingLabel, type AiSessionHandle } from '../lib
 import { CURRENT_PERIOD, allowanceShare, compactTokens, dollars, useAiAllowance } from '../lib/ai-limits.ts'
 import { PERMISSIONS, PERMISSION_TITLE, useAiPermission } from '../lib/ai-permission.ts'
 import { ApiError } from '../lib/api.ts'
+import { TurnRail } from './agent-turns.tsx'
 import { ChatsDialog, ContextMeter, tokens } from './ai-chats.tsx'
 import { confirmDialog } from './confirm.tsx'
 import { intlLocale, plural, t, tk, translateServerMessage } from '../lib/i18n.ts'
@@ -47,6 +49,7 @@ import { ModelIcon, ProviderIcon } from './provider-icon.tsx'
 import { toast } from 'sonner'
 import { copyText } from '../lib/clipboard.ts'
 import { Button } from './ui/button.tsx'
+import { Switch } from './ui/switch.tsx'
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from './ui/command.tsx'
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from './ui/popover.tsx'
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip.tsx'
@@ -54,6 +57,8 @@ import { useComposerDraft, useComposerHeight } from './composer-height.tsx'
 
 type Props = {
   session: AiSessionHandle
+  webSearch: boolean
+  onWebSearch: (on: boolean) => void
   inputDraft: { current: string }
   /** The models this person may use and their current pick. */
   status: AiStatus
@@ -67,7 +72,6 @@ type Props = {
   onApplied: (result: Awaited<ReturnType<AiSessionHandle['apply']>>) => void
   onUndone: (result: Awaited<ReturnType<AiSessionHandle['undo']>>) => void
   onOpenFile: (path: string, line?: number) => void
-  onClose: () => void
   /** Editors can apply drafts; everyone else asks questions only. */
   canEdit: boolean
   draft: DraftReview
@@ -103,13 +107,16 @@ export function AiPanel(props: Props) {
   // Asked again after each answer, so the meter follows.
   const allowance = useAiAllowance(running)
   const [permission, setPermission] = useAiPermission()
-  // With the web, the built-in agent's changes always wait for review.
+  // During a turn the server owns the policy, including turns sent in another tab.
+  const locked = !!state?.webUsed || (state?.reviewingWeb ?? props.webSearch)
+  const effective = state?.activePermission ?? (locked ? 'manual' : permission)
   const permissionChoice: PermissionChoice | undefined =
-    props.canEdit && permission ? { value: status.web ? 'manual' : permission, locked: status.web, onChoose: p => void setPermission(p) } : undefined
+    props.canEdit && permission ? { value: permission, locked, webUsed: state?.webUsed && !props.webSearch, onChoose: p => void setPermission(p) } : undefined
   const limited = !!allowance?.exceeded
   const changes = state?.changes
   const changed = changes?.files.length ?? 0
   const latestTurnCard = state?.items.findLast(i => i.kind === 'changes')?.id
+  const [turnPreview, setTurnPreview] = useState<string>()
   const [chatsOpen, setChatsOpen] = useState(false)
   /** The highlighted entry of the "/" menu. */
   const [command, setCommand] = useState(0)
@@ -150,11 +157,19 @@ export function AiPanel(props: Props) {
   const matches = slash ? [...commands, ...skillEntries].filter(c => c.name.startsWith(slash[1]!.toLowerCase())) : []
   useEffect(() => setCommand(0), [slash?.[1]])
 
-  // Stick to the bottom while the conversation grows.
-  useEffect(() => {
+  // Follow new output only while reading the tail. A jump or a scroll up
+  // must survive streamed deltas, including the final snapshot.
+  const following = useRef(true)
+  const turns = useMemo(() => state?.items.filter(i => i.kind === 'user') ?? [], [state?.items])
+  const latest = turns.at(-1)?.id
+  const editing = running && props.canEdit && (changed > 0 || state?.phase === 'applying' ||
+    state?.items.slice(state.items.findLastIndex(i => i.kind === 'user') + 1)
+      .some(i => i.kind === 'tool' && EDIT_TOOLS.has(i.name)))
+  useLayoutEffect(() => { following.current = true }, [state?.id, latest])
+  useLayoutEffect(() => {
     const el = scroller.current
-    if (el) el.scrollTop = el.scrollHeight
-  }, [state?.items])
+    if (el && following.current) el.scrollTop = el.scrollHeight
+  }, [state?.items, state?.running, reviewing])
 
   // Leave the review once the draft is gone (applied, discarded or reset).
   useEffect(() => {
@@ -192,15 +207,24 @@ export function AiPanel(props: Props) {
     )
   }
 
+  const entries = groupItems(state?.items ?? [])
+  const applied = state?.lastApplied
+  const undo = applied && !changed && (
+    <Button variant="ghost" size="xs" disabled={busy || running} onClick={async () => props.onUndone(await session.undo())}>
+      <Undo2 /> {t('Undo')}
+    </Button>
+  )
+  const last = entries.at(-1)
+  const inlineUndo = applied?.noticeId && last?.kind === 'item' && last.result?.id === applied.noticeId
   const starting = state?.items.length === 0 && !running && !changed && !error
   return (
     <div className="flex h-full min-h-0 flex-col bg-card">
-      <PanelHeader onClose={props.onClose}>
-        <Button variant="ghost" size="sm" className="min-w-0 shrink px-2" title={t('New chat')} onClick={() => void newChat()} disabled={busy || !state?.items.length}>
-          <SquarePen /><span className="truncate">{t('New chat')}</span>
+      <PanelHeader title={state?.title} preview={turnPreview}>
+        <Button variant="ghost" size="sm" className={cn('px-2', state?.title ? 'shrink-0' : 'min-w-0 shrink')} title={t('New chat')} aria-label={t('New chat')} onClick={() => void newChat()} disabled={busy || !state?.items.length}>
+          <SquarePen />{!state?.title && <span className="truncate">{t('New chat')}</span>}
         </Button>
-        <Button variant="ghost" size="sm" className="min-w-0 shrink px-2" title={t('Chats')} onClick={() => setChatsOpen(true)} disabled={busy}>
-          <History /><span className="truncate">{t('Chats')}</span>
+        <Button variant="ghost" size="sm" className={cn('px-2', state?.title ? 'shrink-0' : 'min-w-0 shrink')} title={t('Agent chats')} aria-label={t('Chats')} onClick={() => setChatsOpen(true)} disabled={busy}>
+          <History />{!state?.title && <span className="truncate">{t('Chats')}</span>}
         </Button>
       </PanelHeader>
       <ChatsDialog
@@ -232,41 +256,52 @@ export function AiPanel(props: Props) {
             </div>
           </div>
         )}
-        <div ref={scroller} hidden={starting} className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 text-sm leading-relaxed [overflow-wrap:anywhere]">
-          {state &&
-            groupItems(state.items).map(entry =>
-              entry.kind === 'tools' ? (
-                <ToolGroup key={entry.id} items={entry.items} onOpenFile={props.onOpenFile} />
-              ) : (
-                <Item
-                  key={entry.item.id}
-                  item={entry.item}
-                  autoModel={entry.autoModel}
-                  onSaveSkill={(body, replace) => session.saveSkill(entry.item.id, { ...body, replace }).then(() => undefined)}
-                  onOpenFile={props.onOpenFile}
-                  reference={reference}
-                  // Only the latest card can show its diff: the draft has moved on since older turns.
-                  onReviewTurn={entry.item.id === latestTurnCard && changed && state.changes.turn ? () => review('turn') : undefined}
-                />
-              ),
-            )}
-          <FollowUp scroller={scroller} onQuote={props.onQuote} />
-          {running && (
-            <div className="flex items-center gap-2 text-sm text-muted-foreground">
-              <Loader2 className="size-3.5 animate-spin" /> {t('Working…')}
-            </div>
-          )}
+        <div hidden={starting} className="relative min-h-0 flex-1">
+          {turns.length > 1 && <TurnRail key={state?.id} turns={turns} scroller={scroller} onPreview={setTurnPreview} />}
+          <div ref={scroller} onScroll={e => {
+            const el = e.currentTarget
+            following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 12
+          }} className={cn('h-full min-w-0 space-y-4 overflow-y-auto p-4 text-[15px] leading-relaxed [overflow-wrap:anywhere]', turns.length > 1 && 'pl-9')}>
+            {state &&
+              entries.map(entry =>
+                entry.kind === 'tools' ? (
+                  <ToolGroup key={entry.id} items={entry.items} onOpenFile={props.onOpenFile} />
+                ) : (
+                  <Item
+                    key={entry.item.id}
+                    item={entry.item}
+                    autoModel={entry.autoModel}
+                    muted={entry.result?.outcome === 'undone' || entry.result?.outcome === 'restored'}
+                    result={entry.result && (
+                      <div data-outcome={entry.result.outcome} className={cn('flex items-center gap-2 border-t px-3 py-2 text-[13px]',
+                        entry.result.level === 'success' ? 'bg-accent/60 text-emerald-800 dark:text-emerald-300'
+                          : entry.result.level === 'error' ? 'text-destructive' : 'bg-muted text-muted-foreground')}>
+                        {entry.result.level === 'success' ? <Check className="size-4 shrink-0" />
+                          : entry.result.level === 'error' ? <AlertTriangle className="size-4 shrink-0" /> : <Undo2 className="size-4 shrink-0" />}
+                        <span className="min-w-0 flex-1 wrap-anywhere">{resultText(entry.result)}</span>
+                        {inlineUndo && entry.result.id === applied?.noticeId && undo}
+                      </div>
+                    )}
+                    onSaveSkill={(body, replace) => session.saveSkill(entry.item.id, { ...body, replace }).then(() => undefined)}
+                    onOpenFile={props.onOpenFile}
+                    reference={reference}
+                    // Only the latest card can show its diff: the draft has moved on since older turns.
+                    onReviewTurn={entry.item.id === latestTurnCard && changed && state.changes.turn ? () => review('turn') : undefined}
+                  />
+                ),
+              )}
+            <FollowUp scroller={scroller} onQuote={props.onQuote} />
+            {state?.running && <AgentActivity state={state} />}
+          </div>
         </div>
 
         {error && <div className="border-t border-destructive/20 bg-destructive/10 px-3 py-1.5 text-sm break-words text-destructive">{error}</div>}
 
-        {state?.lastApplied && !changed && (
+        {state?.lastApplied && !changed && !inlineUndo && (
           <div className="flex items-center gap-2 border-t border-border bg-accent px-3 py-1.5 text-sm text-emerald-800 dark:text-emerald-300">
             <Check className="size-3.5" />
             <span className="flex-1 wrap-anywhere">{t('Applied to {files}', { files: state.lastApplied.files.join(', ') })}</span>
-            <Button variant="ghost" size="xs" disabled={busy || running} onClick={async () => props.onUndone(await session.undo())}>
-              <Undo2 /> {t('Undo')}
-            </Button>
+            {undo}
           </div>
         )}
 
@@ -274,7 +309,7 @@ export function AiPanel(props: Props) {
           <DraftCard state={state!} running={running} busy={busy} onReview={() => review('all')} onDiscard={() => void session.discard()} />
         )}
 
-        <div className="mx-auto w-full max-w-md shrink-0 p-3">
+        <div className="mx-auto w-full max-w-2xl shrink-0 p-3">
           <AllowanceWarning allowance={allowance} />
           {errors > 0 && (
             <div className="mb-1.5">
@@ -336,11 +371,12 @@ export function AiPanel(props: Props) {
               ref={box.ref}
               style={box.style}
               aria-label={t('Agent')}
-              placeholder={t('Describe a task, debug an error or ask a question…')}
+              placeholder={editing ? t('Try to avoid editing the same text while the Agent works.') : t('Describe a task, debug an error or ask a question…')}
               className="block min-h-16 w-full bg-transparent p-3 text-sm leading-relaxed outline-none placeholder:text-muted-foreground/85"
             />
             <div className="flex items-center gap-2 px-2 pb-2">
-              <ModelPicker sidebar allowance={allowance} status={status} onChoose={props.onChoose} permission={permissionChoice} />
+              <ModelPicker sidebar allowance={allowance} status={status} onChoose={props.onChoose} permission={permissionChoice}
+                web={{ on: props.webSearch, disabled: !state || running || busy, onChange: props.onWebSearch }} />
               <span className="flex-1" />
               {running ? (
                 <Button variant="secondary" size="icon-sm" onClick={() => void session.abort()} aria-label={t('Stop')}>
@@ -353,7 +389,7 @@ export function AiPanel(props: Props) {
               )}
             </div>
           </div>
-          <SessionStatus className="pt-2" status={status} state={state} permission={permissionChoice?.value} />
+          <SessionStatus className="pt-2" status={status} state={state} permission={permissionChoice && effective} locked={locked} />
         </div>
       </div>
     </div>
@@ -374,31 +410,33 @@ export function SessionStatus({
   status,
   state,
   permission,
+  locked,
   className,
 }: {
   status: AiStatus
   state: AiSessionState | undefined
   permission?: AiPermission
+  locked?: boolean
   className?: string
 }) {
   // Use the last model's context window, or the next model's before the first reply.
   const next = status.auto.on ? status.auto.strong : status.model
   const window = (state?.model?.contextWindow ?? next?.contextWindow) || null
   const used = state?.contextTokens ?? (state && state.items.length === 0 ? 0 : null)
-  if (!window && !used && !permission && !state?.lastRequestCache) return null
+  if (!window && !used && !permission && !state?.lastRequestCache && !state?.lastRequestOutputRate) return null
   return (
     <div className={cn('flex min-w-0 items-center gap-3 px-1 pt-1.5 text-xs whitespace-nowrap text-muted-foreground',
       permission ? 'justify-between' : 'justify-end', className)}>
       {permission && (
-        <span className={cn('font-medium', {
+        <span className={cn('inline-flex items-center gap-1 font-medium', {
           manual: 'text-blue-700 dark:text-blue-300',
           auto: 'text-emerald-700 dark:text-emerald-400',
           full: 'text-amber-700 dark:text-amber-400',
         }[permission])}>
-          {t(PERMISSION_TITLE[permission])}
+          {locked && <ShieldCheck className="size-3.5" />}{t(PERMISSION_TITLE[permission])}
         </span>
       )}
-      <ContextMeter used={used} window={window} cache={state?.lastRequestCache} />
+      <ContextMeter used={used} window={window} cache={state?.lastRequestCache} outputRate={state?.lastRequestOutputRate} />
     </div>
   )
 }
@@ -576,10 +614,10 @@ function DraftCard(props: { state: AiSessionState; running: boolean; busy: boole
   const { files, trial } = props.state.changes
   return (
     <div className="shrink-0 border-t border-primary/30 bg-accent px-3 py-2 text-sm">
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <FileDiff className="size-4 shrink-0 text-primary" />
-        <div className="min-w-0 flex-1">
-          <div className="truncate">
+        <div className="min-w-0 flex-[1_1_9rem]">
+          <div>
             <span className="font-medium text-accent-foreground">
               {plural(files.length, '{n} file changed', '{n} files changed')}
             </span>
@@ -590,9 +628,9 @@ function DraftCard(props: { state: AiSessionState; running: boolean; busy: boole
               </span>
             )}
           </div>
-          <div className="wrap-anywhere text-accent-foreground">{files.map(f => f.path).join(', ')}</div>
+          <div className="truncate text-[13px] text-muted-foreground" title={files.map(f => f.path).join(', ')}>{files.map(f => f.path).join(', ')}</div>
         </div>
-        <div className="flex shrink-0 gap-1.5">
+        <div className="ml-auto flex shrink-0 gap-1.5">
           <Button variant="ghost" size="sm" onClick={props.onDiscard} disabled={props.running || props.busy}>
             {t('Discard')}
           </Button>
@@ -609,15 +647,16 @@ function DraftCard(props: { state: AiSessionState; running: boolean; busy: boole
  * What one turn changed: files in the draft with lines added and removed,
  * and files deleted or moved in the project (full access).
  */
-function TurnCard({ item, onOpenFile, onReview }: { item: Extract<AiItem, { kind: 'changes' }>; onOpenFile: (path: string) => void; onReview?: () => void }) {
+function TurnCard({ item, onOpenFile, onReview, result, muted }: { muted?: boolean; result?: ReactNode; item: Extract<AiItem, { kind: 'changes' }>; onOpenFile: (path: string) => void; onReview?: () => void }) {
   const label = { modified: '', created: t('new file'), reverted: t('undone'), deleted: t('deleted'), moved: t('moved') }
   const inDraft = item.files.every(f => f.kind !== 'deleted' && f.kind !== 'moved')
   return (
-    <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className="rounded-lg border bg-card text-sm">
+    <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className={cn('overflow-hidden rounded-md border text-sm',
+      muted ? 'bg-muted/50 text-muted-foreground grayscale' : 'bg-card')}>
       <div className="flex items-center gap-2 border-b px-3 py-2">
         <FileDiff className="size-4 text-muted-foreground" />
         <span className="flex-1 font-medium">
-          {inDraft
+          {inDraft && !result
             ? plural(item.files.length, 'Changed {n} file in the draft', 'Changed {n} files in the draft')
             : plural(item.files.length, 'Changed {n} file', 'Changed {n} files')}
         </span>
@@ -647,6 +686,7 @@ function TurnCard({ item, onOpenFile, onReview }: { item: Extract<AiItem, { kind
           </li>
         ))}
       </ul>
+      {result}
     </motion.div>
   )
 }
@@ -681,7 +721,7 @@ function SkillCard({ item, onSave }: { item: Extract<AiItem, { kind: 'skill' }>;
     }
   }
   return (
-    <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className="rounded-lg border bg-card text-sm">
+    <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className="overflow-hidden rounded-md border bg-card text-sm">
       <div className="flex items-center gap-2 border-b px-3 py-2">
         <Sparkles className="size-4 text-muted-foreground" />
         <span className="min-w-0 flex-1 truncate font-mono font-medium">{item.name}</span>
@@ -738,7 +778,11 @@ export function Item({
   onOpenFile,
   reference,
   onReviewTurn,
+  result,
+  muted,
 }: {
+  muted?: boolean
+  result?: ReactNode
   item: AiItem
   autoModel?: string
   onSaveSkill: SaveDraftedSkill
@@ -759,12 +803,13 @@ export function Item({
         </div>
       )
     case 'changes':
-      return <TurnCard item={item} onOpenFile={onOpenFile ?? (() => {})} onReview={onReviewTurn} />
+      return <TurnCard item={item} onOpenFile={onOpenFile ?? (() => {})} onReview={onReviewTurn} result={result} muted={muted} />
     case 'user':
       return (
         <motion.div
           initial={{ opacity: 0, y: 6, scale: 0.98 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
+          data-agent-turn={item.id}
           className="ml-auto w-fit max-w-[85%] rounded-2xl rounded-br-sm bg-primary px-3 py-2 text-primary-foreground"
         >
           {item.skill && (
@@ -796,14 +841,25 @@ export function Item({
         success: 'bg-accent text-emerald-800 border-emerald-200 dark:text-emerald-300 dark:border-emerald-500/30',
         error: 'bg-red-50 text-red-700 border-red-200 dark:bg-red-500/10 dark:text-red-300 dark:border-red-500/30',
       }[item.level]
-      return <div className={`rounded border px-2 py-1.5 text-sm ${style}`}>{item.level === 'error' ? item.text : translateServerMessage(item.text)}</div>
+      return <div className={`rounded border px-2 py-1.5 text-sm ${style}`}>{resultText(item)}</div>
     }
   }
 }
 
+const EDIT_TOOLS = new Set(['edit_file', 'create_file', 'delete_file', 'move_file', 'revert_file'])
+
 type ToolItem = Extract<AiItem, { kind: 'tool' }>
 
-type Entry = { kind: 'item'; item: AiItem; autoModel?: string } | { kind: 'tools'; id: string; items: ToolItem[] }
+type Notice = Extract<AiItem, { kind: 'notice' }>
+function resultText(item: Notice) {
+  if (item.outcome === 'undone') return t('Undone')
+  if (item.outcome === 'restored') return t('Reverted in History')
+  if (item.outcome === 'changed') return t('Files changed in History')
+  if (item.outcome === 'conflict') return translateServerMessage(item.text)
+  return item.level === 'error' ? item.text : translateServerMessage(item.text)
+}
+
+type Entry = { kind: 'item'; item: AiItem; autoModel?: string; result?: Notice } | { kind: 'tools'; id: string; items: ToolItem[] }
 
 /** Group successive tools and put the Auto choice on the last reply of its turn.
  * Existing conversations store this as a notice just after the user message. */
@@ -830,11 +886,44 @@ export function groupItems(items: AiItem[]): Entry[] {
       continue
     }
     const last = out.at(-1)
+    if (last?.kind === 'item' && last.item.kind === 'changes' && !last.result &&
+        item.kind === 'notice' && (item.outcome || (item.level === 'success' && item.text.startsWith('Applied changes to ')))) {
+      last.result = item
+      continue
+    }
+    // Older transcripts stored an adjacent undo as a separate notice.
+    if (last?.kind === 'item' && last.result?.level === 'success' && item.kind === 'notice' &&
+        item.level === 'info' && item.text === "Undid the AI agent's changes.") {
+      last.result = { ...item, outcome: 'undone' }
+      continue
+    }
     if (item.kind === 'tool' && last?.kind === 'tools') last.items.push(item)
     else if (item.kind === 'tool' && last?.kind === 'item' && last.item.kind === 'tool') out[out.length - 1] = { kind: 'tools', id: last.item.id, items: [last.item, item] }
     else out.push({ kind: 'item', item })
   }
   return out
+}
+
+export function AgentActivity({ state }: { state: AiSessionState }) {
+  // Parallel tools may complete out of order. Ignore previous turns.
+  let tool: ToolItem | undefined
+  for (let i = state.items.length - 1; i >= 0; i--) {
+    const item = state.items[i]!
+    if (item.kind !== 'tool') break
+    if (item.status === 'running') { tool = item; break }
+  }
+  const label = tool
+    ? ['read_file', 'read_skill', 'read_log', 'read_web_page'].includes(tool.name) ? t('Reading…')
+      : EDIT_TOOLS.has(tool.name) ? t('Editing…')
+      : tool.name === 'compile' ? t('Compiling…')
+      : ['search', 'web_search'].includes(tool.name) ? t('Searching…') : translateServerMessage(tool.label)
+    : state.phase === 'thinking' ? t('Thinking')
+      : state.phase === 'replying' ? t('Replying…')
+      : state.phase === 'compacting' ? t('Summarising…')
+      : state.phase === 'applying' ? t('Applying and compiling…') : t('Working…')
+  return <div role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+    <Loader2 className="size-3.5 shrink-0 animate-spin" /> {label}
+  </div>
 }
 
 function stepIcon(status: ToolItem['status']) {
@@ -866,7 +955,8 @@ function ToolStep({ item, onOpenFile }: { item: ToolItem; onOpenFile?: (path: st
           <span className="min-w-0 break-words">{label}</span>
         )}
       </div>
-      {item.result && <div className="ml-5 mt-0.5 whitespace-pre-wrap break-words text-muted-foreground">{item.status === 'ok' ? translateServerMessage(item.result) : item.result}</div>}
+      {item.result && <div className="ml-5 mt-0.5 whitespace-pre-wrap break-words text-muted-foreground">{item.name === 'edit_file' && /(?:old_text was not found in|Could not find the text to edit in)/.test(item.result)
+          ? t('Could not find the text to edit.') : translateServerMessage(item.result)}</div>}
     </div>
   )
 }
@@ -910,9 +1000,9 @@ const pickerButton =
 function AssistantReply({ id, text, reference, autoModel }: { id: string; text: string; reference?: InlineReference; autoModel?: string }) {
   return (
     <div className="group relative">
-      <div data-agent-reply={id}><Markdown text={text} reference={reference} /></div>
+      <div data-agent-reply={id}><Markdown className="min-w-0 text-[15px] [&_pre]:whitespace-pre-wrap [&_pre]:wrap-anywhere [&_pre]:text-[13px]" text={text} reference={reference} /></div>
       <div className="mt-1 flex items-center gap-1.5">
-        {autoModel && <span className="min-w-0 truncate text-xs text-muted-foreground" title={autoModel}>{t('Auto')} · {autoModel}</span>}
+        {autoModel && <span className="min-w-0 truncate text-[13px] text-muted-foreground" title={autoModel}>{t('Auto')} · {autoModel}</span>}
         <Tooltip>
           <TooltipTrigger asChild>
             <Button
@@ -943,12 +1033,13 @@ function AssistantReply({ id, text, reference, autoModel }: { id: string; text: 
 const PERMISSION_ICON: Record<AiPermission, LucideIcon> = { manual: ShieldCheck, auto: Shield, full: ShieldAlert }
 
 /** The permission choice inside the model picker (editors only): what the agent may change. */
-export type PermissionChoice = { value: AiPermission; locked?: boolean; onChoose: (p: AiPermission) => void }
+export type PermissionChoice = { value: AiPermission; locked?: boolean; webUsed?: boolean; onChoose: (p: AiPermission) => void }
 
-export function ModelPicker({ status, onChoose, permission, sidebar, allowance }: {
+export function ModelPicker({ status, onChoose, permission, web, sidebar, allowance }: {
   status: AiStatus
   onChoose: (pick: AiPreference) => void
   permission?: PermissionChoice
+  web?: { on: boolean; disabled: boolean; onChange: (on: boolean) => void }
   sidebar?: boolean
   allowance?: AiAllowance | null
 }) {
@@ -978,7 +1069,7 @@ export function ModelPicker({ status, onChoose, permission, sidebar, allowance }
   const levels = model?.thinkingLevels ?? []
   const thinking = !!model && levels.length >= 2 && !auto
   const choosable = status.models.length > 1 || status.auto.available
-  const enabled = choosable || thinking || !!permission || !!allowance
+  const enabled = choosable || thinking || !!permission || !!allowance || !!(web && status.web)
   const chooseLevel = (thinkingLevel: ThinkingLevel) => model && onChoose({ model: keep(model), thinkingLevel, auto: false })
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -999,9 +1090,9 @@ export function ModelPicker({ status, onChoose, permission, sidebar, allowance }
         className={cn('max-h-(--radix-popover-content-available-height) w-80 max-w-[calc(100vw-1rem)] gap-0 overflow-y-auto p-0',
           sidebar && 'w-(--radix-popover-trigger-width) max-w-[min(28rem,calc(100vw-1rem))]')}>
         {choosable && (
-          <Command filter={modelFilter} className="h-auto min-h-32 shrink-0">
+          <Command filter={modelFilter} className="h-auto shrink-0">
             <CommandInput placeholder={t('Search models…')} />
-            <CommandList className="max-h-64">
+            <CommandList className="max-h-[min(10rem,25dvh)] overscroll-contain">
               <CommandEmpty>{t('No models found.')}</CommandEmpty>
               {status.auto.available && model && (
                 <CommandGroup>
@@ -1080,45 +1171,63 @@ export function ModelPicker({ status, onChoose, permission, sidebar, allowance }
             </div>
           </div>
         )}
+        {web && (
+          <label className={cn('flex shrink-0 items-center gap-1.5 px-3 py-2.5 text-xs font-medium text-muted-foreground',
+            (choosable || thinking) && 'border-t', status.web && !web.disabled && 'cursor-pointer')}>
+            <Globe className="size-3.5" /> {t('Web search')}
+            <span className="flex-1" />
+            {!status.web && <span className="font-normal">{t('Unavailable')}</span>}
+            <Switch aria-label={t('Web search')} checked={web.on} disabled={!status.web || web.disabled} onCheckedChange={web.onChange} />
+          </label>
+        )}
         {permission && (
-          <div className={cn('grid gap-2 p-3', (choosable || thinking) && 'border-t')}>
+          <div className={cn('grid shrink-0 gap-2 p-3', (choosable || thinking || web) && 'border-t')}>
             <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
               <Shield className="size-3.5" /> {t('Permissions')}
+              {permission.locked && (
+                <span className="ml-auto inline-flex items-center gap-1 text-blue-700 dark:text-blue-300">
+                  <ShieldCheck className="size-3.5" />{t('Manual')}
+                </span>
+              )}
             </span>
-            <div className="@container grid grid-cols-[1fr_1fr_1.4fr] gap-1" role="radiogroup" aria-label={t('Permissions')}>
-              {PERMISSIONS.map(p => {
-                const Icon = PERMISSION_ICON[p.value]
-                return (
-                  <Tooltip key={p.value} disableHoverableContent>
-                    <TooltipTrigger asChild>
-                      <button
-                        type="button"
-                        role="radio"
-                        aria-checked={permission.value === p.value}
-                        disabled={permission.locked && p.value !== permission.value}
-                        onClick={() => permission.onChoose(p.value)}
-                        className={cn(
-                          'flex min-h-9 items-center justify-center gap-1 rounded-md border px-1 py-1.5 text-xs font-medium wrap-anywhere transition-colors disabled:pointer-events-none disabled:opacity-50',
-                          permission.value === p.value ? 'border-primary bg-primary text-primary-foreground' : 'hover:bg-muted',
-                        )}
-                      >
-                        <Icon className="hidden size-3.5 shrink-0 @min-[290px]:block" />
-                        {t(p.title)}
-                      </button>
-                    </TooltipTrigger>
-                    <TooltipContent side="bottom" className="pointer-events-none max-w-64">
-                      {t(p.description)}
-                    </TooltipContent>
-                  </Tooltip>
-                )
-              })}
-            </div>
-            {permission.locked && <span className="text-xs text-muted-foreground">{t('The AI agent can use the web, so its changes wait for your review.')}</span>}
+            {permission.locked ? (
+              <span className="text-xs text-muted-foreground">
+                {permission.webUsed ? t('Web content requires Manual.') : t('Web search requires Manual.')}
+              </span>
+            ) : (
+              <div className="@container grid grid-cols-[1fr_1fr_1.4fr] gap-1" role="radiogroup" aria-label={t('Permissions')}>
+                {PERMISSIONS.map(p => {
+                  const Icon = PERMISSION_ICON[p.value]
+                  return (
+                    <Tooltip key={p.value} disableHoverableContent>
+                      <TooltipTrigger asChild>
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={permission.value === p.value}
+                          onClick={() => { if (permission.value !== p.value) permission.onChoose(p.value) }}
+                          className={cn(
+                            'flex min-h-9 items-center justify-center gap-1 rounded-md border px-1 py-1.5 text-xs font-medium wrap-anywhere transition-colors',
+                            permission.value === p.value ? 'border-primary bg-primary text-primary-foreground' : 'hover:bg-muted',
+                          )}
+                        >
+                          <Icon className="hidden size-3.5 shrink-0 @min-[290px]:block" />
+                          {t(p.title)}
+                        </button>
+                      </TooltipTrigger>
+                      <TooltipContent side="bottom" className="pointer-events-none max-w-64">
+                        {t(p.description)}
+                      </TooltipContent>
+                    </Tooltip>
+                  )
+                })}
+              </div>
+            )}
           </div>
         )}
         {allowance && (
           <div className={cn('flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-xs text-muted-foreground',
-            (choosable || thinking || permission) && 'border-t')}>
+            (choosable || thinking || web || permission) && 'border-t')}>
             <span>{t('AI usage')}</span>
             <AllowanceMeter allowance={allowance} />
           </div>

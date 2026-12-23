@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { motion } from 'motion/react'
-import { ArrowUp, BookOpen, Loader2, PenLine, Sparkles, Square, SquarePen, Wand2 } from 'lucide-react'
+import { ArrowUp, BookOpen, PenLine, Sparkles, Square, SquarePen, Wand2 } from 'lucide-react'
 import { aiPick, useAiStatus, useSkillChat } from '@/lib/ai'
 import { useAiAllowance } from '@/lib/ai-limits'
 import { t } from '@/lib/i18n'
-import { AllowanceWarning, Item, ModelPicker, SessionStatus, ToolGroup, groupItems } from '@/components/AiPanel'
+import { AgentActivity, AllowanceWarning, Item, ModelPicker, SessionStatus, ToolGroup, groupItems } from '@/components/AiPanel'
 import { Button } from '@/components/ui/button'
 import { useComposerHeight } from '@/components/composer-height'
 
@@ -113,11 +113,7 @@ export function SkillChat({ onSaved, prefill }: { onSaved: () => void; prefill?:
                   />
                 ),
               )}
-            {running && (
-              <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                <Loader2 className="size-3.5 animate-spin" /> {t('Working…')}
-              </div>
-            )}
+            {state?.running && <AgentActivity state={state} />}
           </div>
         </div>
 

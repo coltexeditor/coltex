@@ -1,7 +1,7 @@
 import crypto from 'node:crypto'
 import type { Agent, AgentEvent, AgentMessage, BeforeToolCallResult } from '@earendil-works/pi-agent-core'
 import type { AssistantMessage, SimpleStreamOptions, Usage } from '@earendil-works/pi-ai'
-import type { AiItem, AiSessionState, AiStreamEvent } from '@coltex/shared'
+import type { AiItem, AiPhase, AiSessionState, AiStreamEvent } from '@coltex/shared'
 import { contextTokens } from './compact.ts'
 import { SKILLS_SECTION, skillsSection } from './prompt.ts'
 import { ConflictError } from '../errors.ts'
@@ -46,6 +46,17 @@ export function requestCache(usage?: Pick<Usage, 'input' | 'cacheRead' | 'cacheW
   return { read: cacheRead, input: total }
 }
 
+// Pi times one model request with a monotonic clock. Output already
+// includes any reported reasoning tokens. Never estimate them from text.
+export function outputRate(message: Pick<AssistantMessage, 'stopReason' | 'durationMs'> & { usage?: Pick<Usage, 'output'> }) {
+  const { durationMs, stopReason } = message
+  const output = message.usage?.output
+  if (stopReason !== 'stop' && stopReason !== 'length' && stopReason !== 'toolUse') return null
+  if (!durationMs || !Number.isSafeInteger(durationMs) || durationMs < 0 ||
+      !output || !Number.isSafeInteger(output) || output < 0) return null
+  return output * 1000 / durationMs
+}
+
 /** What a conversation starts from when it is reopened. */
 export type SavedChat = { id: string; items: AiItem[]; messages: AgentMessage[]; contextTokens: number | null }
 
@@ -67,6 +78,13 @@ export abstract class AgentChat {
   protected context: number | null
   protected readonly cacheReporting = new CacheReporting()
   protected agent?: Agent
+  protected phase: AiPhase = 'working'
+  protected setPhase(phase: AiPhase): void {
+    if (this.phase === phase) return
+    this.phase = phase
+    this.emit({ type: 'phase', phase })
+  }
+
   protected running = false
   /** Deleted: nothing is saved any more, even by a reply that was still coming. */
   protected forgotten = false
@@ -116,9 +134,13 @@ export abstract class AgentChat {
   }
 
   /** Read the last request only, including on reopening a saved chat. */
-  protected lastRequestCache() {
+  protected lastRequestMetrics() {
     const last = this.transcript().findLast(m => m.role === 'assistant')
-    return last?.role === 'assistant' ? requestCache(last.usage) : null
+    const message = last?.role === 'assistant' ? last : undefined
+    return {
+      lastRequestCache: requestCache(message?.usage),
+      lastRequestOutputRate: message ? outputRate(message) : null,
+    }
   }
 
   /** A connected editor must keep receiving events from this same session. */
@@ -151,6 +173,7 @@ export abstract class AgentChat {
     this.emit({ type: 'running', running: true })
     const finish = () => {
       this.turn = undefined
+      this.phase = 'working'
       this.running = false
       this.lastActive = Date.now()
       this.emit({ type: 'running', running: false })
@@ -264,7 +287,10 @@ export abstract class AgentChat {
         break
       case 'message_update': {
         const e = event.assistantMessageEvent
+        if (e.type === 'thinking_start' || e.type === 'thinking_delta') this.setPhase('thinking')
+        if (e.type === 'thinking_end') this.setPhase('working')
         if (e.type !== 'text_delta' || !e.delta) break
+        this.setPhase('replying')
         this.commitAttempt()
         if (!this.assistantItem) {
           this.assistantItem = { id: shortId(), text: '' }
@@ -276,6 +302,7 @@ export abstract class AgentChat {
       }
       case 'message_end': {
         if (event.message.role !== 'assistant') break
+        this.setPhase('working')
         const message = event.message as AssistantMessage
         const text = message.content.flatMap(b => (b.type === 'text' ? [b.text] : [])).join('')
         if (text.trim()) {

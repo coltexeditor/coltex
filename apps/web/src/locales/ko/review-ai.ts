@@ -1,5 +1,20 @@
 // Korean messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'Avg. output (incl. wait)': '평균 출력 속도(대기 포함)',
+  'Web search requires Manual.': '웹 검색 시 수동 검토가 필요합니다.',
+  'Web content requires Manual.': '웹 콘텐츠가 있어 수동 검토가 필요합니다.',
+  'Try to avoid editing the same text while the Agent works.': '에이전트가 작업하는 동안 같은 내용을 편집하지 마세요.',
+  'Could not find the text to edit.': '수정할 내용을 찾을 수 없습니다.',
+  'Reverted in History': '기록에서 되돌림',
+  'Files changed in History': '기록에서 파일 변경됨',
+  'Could not undo changes in {files}.': '{files}의 변경 사항을 취소할 수 없습니다.',
+  'Agent chats': '에이전트 대화',
+  'Conversation turns': '대화 순서',
+  'Editing…': '편집 중…',
+  'Reading…': '읽는 중…',
+  'Replying…': '답변 중…',
+  'Search chats…': '대화 검색…',
+  'Summarising…': '요약 중…',
   'Previous item': '이전 항목',
   'Next item': '다음 항목',
   // Review panel
@@ -117,6 +132,7 @@ const messages: Record<string, string> = {
   'Changed {n} file in the draft': '초안에서 파일 {n}개 변경',
   'Changed {n} files in the draft': '초안에서 파일 {n}개 변경',
   'View diff': 'diff 보기',
+  Undone: '실행 취소됨',
   undone: '실행 취소됨',
   'Test build of the project with all proposed changes': '제안된 모든 변경 내용을 반영한 프로젝트 테스트 빌드',
   'Test build: {n} errors': '테스트 빌드: 오류 {n}개',

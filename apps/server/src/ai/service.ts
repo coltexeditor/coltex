@@ -44,15 +44,14 @@ import {
   type AiUserRow,
   type CustomAiProvider,
   type WebSearchService,
-  type WebSearchTestResult,
 } from '@coltex/shared'
 import type { SessionUser } from '../auth/auth.ts'
 import type { Db } from '../db/client.ts'
 import { aiGroups, aiPermissions, aiPreferences, aiUsage, aiUserGroups, aiUserSettings, appSettings, user } from '../db/schema.ts'
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '../errors.ts'
 import { ProviderHealth, type FailureScope } from './health.ts'
-import { judgePrompt, parseTier, requiredTools, type RoutingInput, type Tier } from './routing.ts'
-import { NATIVE_SEARCH, SERVICE_NAMES, WebSearch, nativeSearchFits, type WebDeps } from './web.ts'
+import { judgePrompt, parseTier, requiredTools, splitJudgment, type RoutingInput, type Tier } from './routing.ts'
+import { NATIVE_SEARCH, WebSearch, nativeSearchFits, type WebDeps } from './web.ts'
 
 const SETTINGS_KEY = 'ai'
 const DEVICE_ID_KEY = 'ai-device-id'
@@ -119,6 +118,7 @@ export type AiChoice = { model: Model<Api>; thinkingLevel: ThinkingLevel }
 
 /** Only a Light plan can offer one alternate. It is checked again at use. */
 export type MessagePlan = AiChoice & {
+  title?: string
   tier?: Tier
   alternate?: (scope: FailureScope) => Promise<MessagePlan | undefined>
 }
@@ -379,20 +379,6 @@ export class AiService {
     return own || service ? { search: service, native: own, read: true } : NO_WEB
   }
 
-  /** A search for the admin page, with the service in use or another connected one. */
-  async testWebSearch(which?: WebSearchService): Promise<WebSearchTestResult> {
-    const service = which ?? this.settings.web.search
-    if (!service) throw new BadRequestError('Choose a search service first')
-    const started = Date.now()
-    try {
-      const results = await this.web.search(service, 'LaTeX')
-      const top = results[0]
-      return { ok: true, message: top ? `${top.title} (${top.url})` : `${SERVICE_NAMES[service]} found nothing`, results: results.length, ms: Date.now() - started }
-    } catch (err) {
-      return { ok: false, message: err instanceof Error ? err.message : String(err), results: 0, ms: Date.now() - started }
-    }
-  }
-
   /** Models of providers that are configured, for the admin's model picker. */
   async availableModels(): Promise<AiModelInfo[]> {
     const models = await this.backend.getAvailable()
@@ -516,6 +502,7 @@ export class AiService {
     // Auto is the default: people are on it until they pick a model.
     const saved = await this.savedPreference(u.id)
     const on = auto.available && (saved ? saved.auto : true)
+    const web = await Promise.all((on ? [auto.light!.model, auto.strong!.model] : [choice.model]).map(m => this.webAccess(m)))
     return {
       available: true,
       model: modelInfo(choice.model),
@@ -523,7 +510,8 @@ export class AiService {
       models: allowed.map(modelInfo),
       auto: { available: auto.available, on, light: auto.light ? modelInfo(auto.light.model) : null, strong: auto.strong ? modelInfo(auto.strong.model) : null },
       // With Auto either model may answer.
-      web: (await Promise.all((on ? [auto.light?.model, auto.strong?.model] : [choice.model]).map(m => m && this.webAccess(m)))).some(w => w?.read),
+      web: web.some(w => w.read),
+      webVaries: web.some(w => w.read) && web.some(w => !w.read),
     }
   }
 
@@ -556,7 +544,7 @@ export class AiService {
     try {
       const res = await this.backend.completeSimple(
         model,
-        { messages: [{ role: 'user', content: judgePrompt(input.text, input.context, previous), timestamp: Date.now() }] },
+        { messages: [{ role: 'user', content: judgePrompt(input.text, input.context, previous, input.titleRequested), timestamp: Date.now() }] },
         { signal: AbortSignal.any([signal, timeout]), maxRetries: 0, reasoning: thinkingLevel === 'off' ? undefined : thinkingLevel },
       )
       record(res.usage)
@@ -597,8 +585,10 @@ export class AiService {
     signal.throwIfAborted()
     const judge = auto.judge
     const reply = await this.classify(judge, input, previous, usage => record(judge.model, usage), signal)
-    const tier = parseTier(reply) ?? 'strong'
-    const required = requiredTools(input, reply)
+    const { routing, title: suggested } = splitJudgment(reply)
+    const title = input.titleRequested ? suggested : undefined
+    const tier = parseTier(routing) ?? 'strong'
+    const required = requiredTools(input, routing)
     const fits = async ({ model }: AiChoice) => {
       if (this.health.unavailable(model, input.kind !== 'compact')) return false
       if (model.maxTokens && model.contextWindow && input.tokens >= model.contextWindow) return false
@@ -614,9 +604,9 @@ export class AiService {
       if (!(await fits(strong))) {
         throw new BadRequestError('No available Auto model fits this task. Check model availability, PDF or web support and context length.')
       }
-      return { ...strong, tier: 'strong' }
+      return { ...strong, tier: 'strong', title }
     }
-    if (sameModel(light.model, strong.model) || !(await fits(strong))) return { ...light, tier }
+    if (sameModel(light.model, strong.model) || !(await fits(strong))) return { ...light, tier, title }
     const alternate = async (scope: FailureScope): Promise<MessagePlan | undefined> => {
       if (scope === 'request' || scope === 'billing') return
       if (scope === 'provider' && light.model.provider === strong.model.provider) return
@@ -626,7 +616,7 @@ export class AiService {
       signal.throwIfAborted()
       return { ...current, tier: 'strong' }
     }
-    return { ...light, tier, alternate }
+    return { ...light, tier, title, alternate }
   }
 
   // ---- AI groups ----------------------------------------------------------

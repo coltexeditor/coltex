@@ -1,5 +1,20 @@
 // Vietnamese messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'Avg. output (incl. wait)': 'Tốc độ đầu ra TB (gồm thời gian chờ)',
+  'Web search requires Manual.': 'Tìm kiếm web cần duyệt thủ công.',
+  'Web content requires Manual.': 'Nội dung web cần duyệt thủ công.',
+  'Try to avoid editing the same text while the Agent works.': 'Tránh sửa cùng một đoạn văn bản khi tác nhân đang làm việc.',
+  'Could not find the text to edit.': 'Không tìm thấy nội dung cần sửa.',
+  'Reverted in History': 'Đã hoàn tác trong lịch sử',
+  'Files changed in History': 'Tệp đã thay đổi trong lịch sử',
+  'Could not undo changes in {files}.': 'Không thể hoàn tác thay đổi trong {files}.',
+  'Agent chats': 'Trò chuyện với tác nhân',
+  'Conversation turns': 'Lượt trò chuyện',
+  'Editing…': 'Đang sửa…',
+  'Reading…': 'Đang đọc…',
+  'Replying…': 'Đang trả lời…',
+  'Search chats…': 'Tìm cuộc trò chuyện…',
+  'Summarising…': 'Đang tóm tắt…',
   'Previous item': 'Mục trước',
   'Next item': 'Mục tiếp theo',
   // Review panel
@@ -117,6 +132,7 @@ const messages: Record<string, string> = {
   'Changed {n} file in the draft': 'Đã thay đổi {n} tệp trong bản nháp',
   'Changed {n} files in the draft': 'Đã thay đổi {n} tệp trong bản nháp',
   'View diff': 'Xem khác biệt',
+  Undone: 'Đã hoàn tác',
   undone: 'đã hoàn tác',
   'Test build of the project with all proposed changes': 'Biên dịch thử dự án với mọi thay đổi được đề xuất',
   'Test build: {n} errors': 'Biên dịch thử: {n} lỗi',

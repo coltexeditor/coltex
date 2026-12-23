@@ -64,12 +64,13 @@ export class SkillWorkshop extends AgentChat {
     return {
       id: this.id,
       running: this.running,
+      phase: this.phase,
       items: this.items,
       changes: NO_CHANGES,
       lastApplied: null,
       model: model ? modelInfo(model) : null,
       contextTokens: this.context,
-      lastRequestCache: this.lastRequestCache(),
+      ...this.lastRequestMetrics(),
     }
   }
 

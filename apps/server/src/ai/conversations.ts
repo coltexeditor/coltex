@@ -20,7 +20,13 @@ export type SavedConversation = {
 export function conversationTitle(items: AiItem[]): string {
   const first = items.find(i => i.kind === 'user')
   const text = first?.kind === 'user' ? `${first.skill ? `/${first.skill} ` : ''}${first.text}`.replace(/\s+/g, ' ').trim() : ''
-  return text.length > 80 ? `${text.slice(0, 79)}…` : text || 'New chat'
+  const sentence = text.split(/(?<=[。！？])|(?<=[.?!])\s+/u, 1)[0] || 'New chat'
+  const limit = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(sentence) ? 12 : 26
+  const short = [...sentence]
+  if (short.length <= limit) return sentence
+  const prefix = short.slice(0, limit - 1).join('')
+  const boundary = prefix.lastIndexOf(' ')
+  return (boundary >= limit / 2 ? prefix.slice(0, boundary) : prefix).trimEnd() + '…'
 }
 
 /**

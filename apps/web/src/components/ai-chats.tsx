@@ -17,10 +17,11 @@ import { cn } from '../lib/utils.ts'
 export const tokens = compactTokens
 
 /** How much of the model's context the conversation takes: a ring and the numbers. */
-export function ContextMeter({ used, window, cache }: {
+export function ContextMeter({ used, window, cache, outputRate }: {
   used: number | null
   window: number | null
   cache: AiSessionState['lastRequestCache']
+  outputRate: AiSessionState['lastRequestOutputRate']
 }) {
   const locale = intlLocale()
   const share = used === null || !window ? null : Math.min(1, used / window)
@@ -49,6 +50,12 @@ export function ContextMeter({ used, window, cache }: {
         <span>{usage}</span>
         <span className="mt-0.5 border-t border-current/25 pt-1.5 font-medium">{t('Last model request')}</span>
         <span className="flex justify-between gap-4">
+          <span>{t('Avg. output (incl. wait)')}</span>
+          <span>{outputRate && outputRate > 0 && Number.isFinite(outputRate)
+            ? `${outputRate.toLocaleString(locale, outputRate < 1 ? { maximumSignificantDigits: 2 } : { maximumFractionDigits: 1 })} tok/s`
+            : t('Unavailable')}</span>
+        </span>
+        <span className="flex justify-between gap-4">
           <span>{t('Cache hits')}</span>
           <span>{cache ? t('{n} tokens', { n: cache.read.toLocaleString(locale) }) : t('Unavailable')}</span>
         </span>
@@ -75,9 +82,12 @@ export function ChatsDialog({ open, onOpenChange, list, onPick, onRename, onDele
   const [chats, setChats] = useState<AiConversation[]>()
   const [editing, setEditing] = useState<string>()
   const [title, setTitle] = useState('')
+  const [query, setQuery] = useState('')
+  const filtered = chats?.filter(c => c.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
   const reload = () => list().then(setChats, () => setChats([]))
   useEffect(() => {
     if (!open) return
+    setQuery('')
     setChats(undefined)
     setEditing(undefined)
     void reload()
@@ -95,9 +105,12 @@ export function ChatsDialog({ open, onOpenChange, list, onPick, onRename, onDele
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex max-h-[min(36rem,85vh)] flex-col gap-3 sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>{t('Chats')}</DialogTitle>
+          <DialogTitle>{t('Agent chats')}</DialogTitle>
         </DialogHeader>
+        <Input type="search" value={query} placeholder={t('Search chats…')} aria-label={t('Search chats…')}
+          onChange={e => { setQuery(e.target.value); setEditing(undefined) }} />
         <div className="-mx-2 min-h-0 flex-1 overflow-y-auto">
+          {filtered?.length === 0 && !!chats?.length && <p className="py-6 text-center text-sm text-muted-foreground">{t('No results')}</p>}
           {!chats && (
             <div className="grid gap-2 px-2">
               {Array.from({ length: 3 }, (_, i) => (
@@ -107,8 +120,8 @@ export function ChatsDialog({ open, onOpenChange, list, onPick, onRename, onDele
           )}
           {chats?.length === 0 && <p className="py-8 text-center text-sm text-muted-foreground">{t('No chats yet.')}</p>}
           <ul className="grid gap-0.5">
-            {chats?.map(c => (
-              <li key={c.id} className="group flex items-center gap-1 rounded-md px-2 hover:bg-muted/60">
+            {filtered?.map(c => (
+              <li key={c.id} className="group flex min-w-0 items-center gap-1 rounded-md px-2 hover:bg-muted/60">
                 {editing === c.id ? (
                   <form className="flex flex-1 items-center gap-2 py-1.5" onSubmit={e => void save(e, c.id)}>
                     <Input value={title} onChange={e => setTitle(e.target.value)} autoFocus maxLength={120} className="h-8" onKeyDown={e => e.key === 'Escape' && (e.stopPropagation(), setEditing(undefined))} />
@@ -129,7 +142,7 @@ export function ChatsDialog({ open, onOpenChange, list, onPick, onRename, onDele
                       <MessageSquare className="size-4 shrink-0 text-muted-foreground" />
                       <span className="grid min-w-0 flex-1">
                         <span className="flex min-w-0 items-center gap-2">
-                          <span className="truncate text-sm font-medium">{c.title}</span>
+                          <span className="min-w-0 text-sm font-medium wrap-anywhere">{c.title}</span>
                           {c.current && (
                             <Badge variant="secondary" className="shrink-0 font-normal">
                               {t('Current')}
@@ -141,7 +154,7 @@ export function ChatsDialog({ open, onOpenChange, list, onPick, onRename, onDele
                         </span>
                       </span>
                     </button>
-                    <div className="flex shrink-0 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                    <div className="flex shrink-0 text-muted-foreground">
                       <Tooltip>
                         <TooltipTrigger asChild>
                           <Button variant="ghost" size="icon-sm" aria-label={t('Rename')} onClick={() => (setEditing(c.id), setTitle(c.title))}>

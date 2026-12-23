@@ -1,5 +1,6 @@
 // Japanese messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'Includes new providers and models automatically.': '新しいプロバイダーとモデルも自動的に含まれます。',
   'Checking…': '確認中…',
   'Check unavailable': '確認できません',
   'Access denied': 'アクセス拒否',

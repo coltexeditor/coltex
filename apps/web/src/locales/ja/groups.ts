@@ -1,5 +1,7 @@
 /** Settings → Groups, and sharing projects with groups. */
 const messages: Record<string, string> = {
+  'Share projects with a group': 'グループとプロジェクトを共有',
+  'Invite collaborators once, then choose the group when sharing a project. Administrators can also share templates with groups.': '共同編集者を一度招待すれば、プロジェクトを共有するときにグループを選ぶだけで済みます。管理者はテンプレートもグループと共有できます。',
   '{email} · through {group}': '{email} · {group} 経由',
   '{name} invited you to the group {group}': '{name} さんがグループ {group} に招待しました',
   'a deleted group': '削除されたグループ',

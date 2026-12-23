@@ -1,5 +1,7 @@
 /** Settings → Groups, and sharing projects with groups. */
 const messages: Record<string, string> = {
+  'Share projects with a group': '與群組共用專案',
+  'Invite collaborators once, then choose the group when sharing a project. Administrators can also share templates with groups.': '邀請協作者加入群組後，每次共用專案時都可以直接選取該群組。管理員也可以與群組共用範本。',
   '{email} · through {group}': '{email} · 透過 {group}',
   '{name} invited you to the group {group}': '{name} 邀請你加入群組 {group}',
   'a deleted group': '已刪除的群組',

@@ -1,5 +1,7 @@
 /** Settings → Groups, and sharing projects with groups. */
 const messages: Record<string, string> = {
+  'Share projects with a group': 'Bagikan proyek dengan grup',
+  'Invite collaborators once, then choose the group when sharing a project. Administrators can also share templates with groups.': 'Undang kolaborator sekali, lalu pilih grup saat berbagi proyek. Administrator juga dapat membagikan templat dengan grup.',
   '{email} · through {group}': '{email} · melalui {group}',
   '{name} invited you to the group {group}': '{name} mengundang Anda ke grup {group}',
   'a deleted group': 'grup yang dihapus',

@@ -1,5 +1,20 @@
 // Russian messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'Avg. output (incl. wait)': 'Средняя скорость (с ожиданием)',
+  'Web search requires Manual.': 'Веб-поиск требует ручной проверки.',
+  'Web content requires Manual.': 'Данные из сети требуют ручной проверки.',
+  'Try to avoid editing the same text while the Agent works.': 'Старайтесь не редактировать тот же текст, пока агент работает.',
+  'Could not find the text to edit.': 'Текст для изменения не найден.',
+  'Reverted in History': 'Отменено в истории',
+  'Files changed in History': 'Файлы изменены через историю',
+  'Could not undo changes in {files}.': 'Не удалось отменить изменения в {files}.',
+  'Agent chats': 'Чаты агента',
+  'Conversation turns': 'Реплики диалога',
+  'Editing…': 'Редактирование…',
+  'Reading…': 'Чтение…',
+  'Replying…': 'Ответ…',
+  'Search chats…': 'Поиск чатов…',
+  'Summarising…': 'Подведение итогов…',
   'Previous item': 'Предыдущий элемент',
   'Next item': 'Следующий элемент',
   // Review panel
@@ -117,6 +132,7 @@ const messages: Record<string, string> = {
   'Changed {n} file in the draft': 'Изменено файлов в черновике: {n}',
   'Changed {n} files in the draft': 'Изменено файлов в черновике: {n}',
   'View diff': 'Показать различия',
+  Undone: 'Отменено',
   undone: 'отменено',
   'Test build of the project with all proposed changes': 'Пробная сборка проекта со всеми предложенными изменениями',
   'Test build: {n} errors': 'Пробная сборка — ошибок: {n}',

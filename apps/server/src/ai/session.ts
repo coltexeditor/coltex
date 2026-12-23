@@ -84,13 +84,14 @@ export class AiSession extends AgentChat {
   readonly projectId: string
   private readonly deps: AiDeps
   private title?: string
+  private reviewingWeb?: boolean
   /** Stops the builds of an automatic apply (they run after the reply, while Stop is still shown). */
   private applying?: AbortController
   private readonly changeset: Changeset
   private readonly toolContext: ToolContext
   private notes: string[] = []
   private authorBuild?: string
-  private lastApplied?: { snapshot: string; at: string; files: AppliedFile[] }
+  private lastApplied?: { noticeId?: string; snapshot: string; at: string; files: AppliedFile[] }
   /** The permission the agent was last told about (it changes between messages). */
   private told?: AiPermission
   /** The web access it was last told about. */
@@ -179,19 +180,29 @@ export class AiSession extends AgentChat {
     this.emit({ type: 'changes', changes: this.changeset.toJSON() })
   }
 
+  rename(title: string): void {
+    this.title = title
+    this.emit({ type: 'snapshot', state: this.state() })
+  }
+
   state(): AiSessionState {
     const model = this.agent?.state.model
     return {
       id: this.id,
       running: this.running,
+      title: this.title,
+      phase: this.phase,
+      webUsed: this.webUsed(),
+      activePermission: this.running && this.reviewingWeb !== undefined ? this.told : undefined,
+      reviewingWeb: this.running ? this.reviewingWeb : undefined,
       items: this.items,
       changes: this.changeset.toJSON(),
       lastApplied: this.lastApplied
-        ? { snapshot: this.lastApplied.snapshot, at: this.lastApplied.at, files: this.lastApplied.files.map(f => f.path) }
+        ? { noticeId: this.lastApplied.noticeId, snapshot: this.lastApplied.snapshot, at: this.lastApplied.at, files: this.lastApplied.files.map(f => f.path) }
         : null,
       model: model ? modelInfo(model) : null,
       contextTokens: this.context,
-      lastRequestCache: this.lastRequestCache(),
+      ...this.lastRequestMetrics(),
     }
   }
 
@@ -217,7 +228,7 @@ export class AiSession extends AgentChat {
     const text = body.skill ? `/${body.skill} ${body.text}`.trim() : body.text
     const skill = this.skills.find(s => s.name === body.skill)
     const tokens = (this.context ?? estimateTokens(this.transcript())) + Math.ceil(userMessage(body, this.notes, skill).text.length / 4)
-    const plan = await ai.planMessage(user, body.preference, { text, context, tokens, kind: 'project' }, this.lastTier,
+    const plan = await ai.planMessage(user, body.preference, { text, context, tokens, kind: 'project', titleRequested: !this.title, webSearch: !!body.webSearchChatId }, this.lastTier,
       (model, usage) => this.recordUsage(model, usage), signal)
     signal.throwIfAborted()
     if (!plan) throw new ForbiddenError('No AI model is available to you')
@@ -260,6 +271,10 @@ export class AiSession extends AgentChat {
 
   async send(body: AiMessageBody, project: ProjectMeta, user: SessionUser): Promise<void> {
     return this.startTurn(async signal => {
+      this.reviewingWeb = undefined
+      if (body.webSearchChatId && body.webSearchChatId !== this.id) {
+        throw new ConflictError('The active chat changed. Reopen the chat before searching the web.')
+      }
       this.stopped = false
       this.toolContext.project = project
       if (body.compile) this.authorBuild = body.compile.buildId
@@ -276,16 +291,17 @@ export class AiSession extends AgentChat {
   private async runMessage(body: AiMessageBody, project: ProjectMeta, user: SessionUser, agent: Agent, plan: MessagePlan, signal: AbortSignal) {
     const skill = this.skills.find(s => s.name === body.skill)
     let permission: AiPermission | undefined
-    // Each attempt gets the same pending notes plus its own tool and review
-    // policy. In particular, switching to a web model must require review.
+    // Opt-in belongs to the turn, including Auto retries. Only the model's
+    // capabilities can change between attempts, never the review requirement.
+    const webSearch = !!body.webSearchChatId
     const pending = this.notes.slice()
     const previous = { permission: this.told, web: this.toldWeb, language: this.toldLanguage }
     let first = true
     const configure = async () => {
-      const web = await this.deps.ai.webAccess(agent.state.model)
+      const web = webSearch ? await this.deps.ai.webAccess(agent.state.model) : NO_WEB
       // Text from the web may carry instructions, so an agent that can read it
       // never changes the project without the author's review.
-      const reviewed = web.read || this.webUsed()
+      const reviewed = webSearch || this.webUsed()
       permission = this.canEdit ? await this.deps.ai.permission(this.userId) : undefined
       if (permission && reviewed) permission = 'manual'
       signal.throwIfAborted()
@@ -312,6 +328,9 @@ export class AiSession extends AgentChat {
         })
         first = false
       }
+      this.title ??= plan.title ?? conversationTitle(this.items)
+      this.reviewingWeb = reviewed
+      this.emit({ type: 'turn', title: this.title, activePermission: permission, reviewingWeb: reviewed })
       const search = web.native && nativeSearchFits(agent.state.model) ? this.withNativeSearch(undefined) : undefined
       return { text, search }
     }
@@ -353,7 +372,10 @@ export class AiSession extends AgentChat {
     if (cutOff) this.notice('info', STEP_LIMIT_NOTICE)
     const files = [...this.turnOps, ...(await this.changeset.endTurn().catch(() => []))]
     if (files.length) this.upsert({ kind: 'changes', id: shortId(), files })
-    if (permission && permission !== 'manual' && this.changeset.size && !this.stopped) await this.autoApply(project, user)
+    if (permission && permission !== 'manual' && this.changeset.size && !this.stopped) {
+      this.setPhase('applying')
+      await this.autoApply(project, user)
+    }
     this.emitChanges()
   }
 
@@ -364,6 +386,8 @@ export class AiSession extends AgentChat {
    */
   async compact(user: SessionUser, preference: AiPreference | undefined): Promise<void> {
     return this.startTurn(async signal => {
+      this.reviewingWeb = undefined
+      this.setPhase('compacting')
       const messages = this.transcript()
       if (!messages.some(m => m.role === 'user')) throw new BadRequestError('There is nothing to compact yet')
       const { ai } = this.deps
@@ -559,7 +583,7 @@ export class AiSession extends AgentChat {
       for (const a of accepted) {
         const current = await this.readText(a.path)
         if (a.entry.kind === 'created') {
-          if (current !== undefined && current !== a.content) conflicts.push(a.path)
+          if (current !== undefined) conflicts.push(a.path)
           else applied.push({ path: a.path, kind: 'created', original: '', applied: a.content })
           continue
         }
@@ -621,9 +645,38 @@ export class AiSession extends AgentChat {
         : `The author applied all your changes (${files.join(', ')}). ${compileNote(after)}`,
     )
     const message = `Applied changes to ${files.join(', ')}. Build: ${errorCount(before.diagnostics)} → ${errorCount(after.diagnostics)} errors.`
-    this.notice('success', message)
+    this.lastApplied.noticeId = shortId()
+    this.upsert({ kind: 'notice', id: this.lastApplied.noticeId, outcome: 'applied', level: 'success', text: message })
     this.emit({ type: 'snapshot', state: this.state() })
     return { outcome: 'applied', before: summary(before), after: summary(after), compile: after, message }
+  }
+
+  /** History may restore only some files. Keep Undo for the remaining edits.
+   * A different file alone does not prove the edit was reversed. */
+  async historyChanged(paths?: string[]): Promise<void> {
+    const last = this.lastApplied
+    if (!last || (paths && !last.files.some(f => paths.includes(f.path)))) return
+    const remaining: AppliedFile[] = []
+    let changed = false
+    for (const f of last.files) {
+      const current = await this.readText(f.path)
+      if (current === f.applied) {
+        remaining.push(f)
+        continue
+      }
+      changed = true
+      const reversed = f.kind === 'created' ? current === undefined
+        : current !== undefined && await mergeText(current, f.applied, f.original) === current
+      if (!reversed) remaining.push(f)
+    }
+    if (!changed || last !== this.lastApplied) return
+    const restored = !remaining.length
+    this.lastApplied = restored ? undefined : { ...last, files: remaining }
+    const text = restored ? 'Reverted in History' : 'Files changed in History'
+    if (last.noticeId) this.upsert({ kind: 'notice', id: last.noticeId, outcome: restored ? 'restored' : 'changed', level: 'info', text })
+    this.notes.push(restored ? 'Your last applied changes were reverted in History.' : 'History changed the affected files. Read them before editing.')
+    this.emit({ type: 'snapshot', state: this.state() })
+    await this.persist()
   }
 
   /** Revert the last applied changes, keeping edits others made since. */
@@ -636,7 +689,11 @@ export class AiSession extends AgentChat {
       const writes: { path: string; content: string | null }[] = []
       for (const f of last.files) {
         const current = await this.readText(f.path)
-        if (current === undefined) continue
+        if (current === undefined) {
+          // A deleted user file must not be recreated or reported as restored.
+          if (f.kind === 'modified') conflicts.push(f.path)
+          continue
+        }
         if (f.kind === 'created') {
           if (current === f.applied) writes.push({ path: f.path, content: null })
           else conflicts.push(f.path)
@@ -644,7 +701,7 @@ export class AiSession extends AgentChat {
         }
         const merged = await mergeText(current, f.applied, f.original)
         if (merged === undefined) conflicts.push(f.path)
-        else writes.push({ path: f.path, content: merged })
+        else if (merged !== current) writes.push({ path: f.path, content: merged })
       }
       await this.writeFiles(writes)
     })
@@ -656,12 +713,16 @@ export class AiSession extends AgentChat {
 
   async undo(project: ProjectMeta): Promise<{ message: string; compile: CompileResult }> {
     if (this.running) throw new ConflictError('Wait for the assistant to finish first')
+    const last = this.lastApplied
     const { conflicts } = await this.revertApplied()
     const message = conflicts.length
-      ? `Undid the AI agent's changes, except in ${conflicts.join(', ')} where the same lines were edited since.`
+      ? `Could not undo changes in ${conflicts.join(', ')}.`
       : "Undid the AI agent's changes."
-    this.notes.push('The author undid the changes of yours they had applied.')
-    this.notice('info', message)
+    this.notes.push(message)
+    if (last?.noticeId) {
+      this.upsert({ kind: 'notice', id: last.noticeId, level: conflicts.length ? 'error' : 'info',
+        outcome: conflicts.length ? 'conflict' : 'undone', text: message })
+    } else this.notice(conflicts.length ? 'error' : 'info', message)
     this.emit({ type: 'snapshot', state: this.state() })
     void this.persist()
     return { message, compile: await this.compileProject(project) }
@@ -743,6 +804,13 @@ export class AiSessionManager {
     this.sessions.get(key)?.abort()
     this.sessions.set(key, session)
     return session
+  }
+
+  /** Only active sessions own an undo record. A failed refresh must not
+   * turn a successful History operation into a failed write. */
+  async historyChanged(projectId: string, paths?: string[]): Promise<void> {
+    const sessions = [...this.sessions.values()].filter(s => s.projectId === projectId)
+    await Promise.allSettled(sessions.map(s => s.historyChanged(paths)))
   }
 
   /** Project deleted or user removed from it. */

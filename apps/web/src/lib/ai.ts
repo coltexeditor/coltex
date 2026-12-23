@@ -25,25 +25,39 @@ const THINKING_LABEL: Record<ThinkingLevel, string> = {
 }
 
 /**
- * Whether the assistant is set up for the current user (checked once per
- * page), the models they may use, and their pick. `choose` changes the pick
+ * Whether the assistant is set up for the current user (refreshed on
+ * focus), the models they may use, and their pick. `choose` changes the pick
  * at once and saves it for next time.
  */
 export function useAiStatus() {
   const [status, setStatus] = useState<AiStatus>()
+  const version = useRef(0)
   useEffect(() => {
-    api.aiStatus().then(setStatus, () =>
-      setStatus({ available: false, model: null, thinkingLevel: 'off', models: [], auto: { available: false, on: false, light: null, strong: null }, web: false }),
-    )
+    const refresh = () => {
+      const request = ++version.current
+      api.aiStatus().then(
+        s => { if (request === version.current) setStatus(s) },
+        () => {
+          if (request === version.current) setStatus(prev => prev ?? { available: false, model: null, thinkingLevel: 'off', models: [], auto: { available: false, on: false, light: null, strong: null }, web: false })
+        },
+      )
+    }
+    refresh()
+    window.addEventListener('focus', refresh)
+    return () => {
+      version.current++
+      window.removeEventListener('focus', refresh)
+    }
   }, [])
   const choose = useCallback((pick: AiPreference) => {
+    const request = ++version.current
     setStatus(prev => {
       const model = prev?.models.find(m => m.provider === pick.model.provider && m.id === pick.model.id)
       if (!prev || !model) return prev
       const thinkingLevel = model.thinkingLevels.includes(pick.thinkingLevel) ? pick.thinkingLevel : (model.thinkingLevels.at(-1) ?? 'off')
       return { ...prev, model, thinkingLevel, auto: { ...prev.auto, on: pick.auto && prev.auto.available } }
     })
-    api.aiSetPreference(pick).then(setStatus, e => toast.error((e as Error).message))
+    api.aiSetPreference(pick).then(s => { if (request === version.current) setStatus(s) }, e => toast.error((e as Error).message))
   }, [])
   return { status, choose }
 }
@@ -104,7 +118,11 @@ function reduce(prev: AiSessionState | undefined, e: AiStreamEvent): AiSessionSt
     case 'changes':
       return { ...prev, changes: e.changes }
     case 'running':
-      return { ...prev, running: e.running }
+      return { ...prev, running: e.running, phase: 'working', activePermission: undefined, reviewingWeb: undefined }
+    case 'phase':
+      return { ...prev, phase: e.phase }
+    case 'turn':
+      return { ...prev, title: e.title, activePermission: e.activePermission, reviewingWeb: e.reviewingWeb }
     case 'built':
       return prev
   }

@@ -12,7 +12,7 @@ const TIERS = `- light: a quick, self-contained question or a small change. For 
  * "好的") keep the previous tier, so a task doesn't drop to the light model
  * halfway through.
  */
-export function judgePrompt(text: string, context: string, previous: Tier | undefined): string {
+export function judgePrompt(text: string, context: string, previous: Tier | undefined, title = false): string {
   const continuation = previous
     ? `\nThe previous message was classified as ${previous}. Short replies such as "continue", "go on", "ok", "yes", "do it", "好的", "继续", "可以", "开始" continue that task: return <tier>${previous}</tier> for them. Only choose another tier when the message starts a new task.\n`
     : ''
@@ -26,7 +26,7 @@ Message:
 ${text.slice(0, 4000)}
 """
 ${context ? `\nAttached by the editor: ${context}\n` : ''}
-When unsure, choose strong. Respond with <tier>NAME</tier>. Append <vision/> only if you must see the rendered PDF page (not for quoted text). Append <web/> only if the task requires searching or reading the web.`
+When unsure, choose strong. Respond with <tier>NAME</tier>. Append <vision/> only if you must see the rendered PDF page (not for quoted text). Append <web/> only if the task requires searching or reading the web.${title ? '\nAfter the routing tags, append <title>short title</title> in the language of the request. Summarize the first task in up to four words or ten CJK characters. Omit paths, markup and quotes.' : ''}`
 }
 
 export function parseTier(reply: string): Tier | undefined {
@@ -34,7 +34,16 @@ export function parseTier(reply: string): Tier | undefined {
   return m ? (m[1]!.toLowerCase() as Tier) : undefined
 }
 
+/** Keep the display title out of routing and capability detection. */
+export function splitJudgment(reply: string) {
+  const [routing, rest] = reply.split(/<title>/i, 2)
+  const title = /^([^<>\r\n]+)<\/title>\s*$/i.exec(rest ?? '')?.[1]?.trim()
+  return { routing: routing!, title: title && [...title].length <= 32 && !/[\p{Cc}\p{Cf}]/u.test(title) ? title : undefined }
+}
+
 export type RoutingInput = {
+  titleRequested?: boolean
+  webSearch?: boolean
   text: string
   context: string
   /** Estimated input, including the previous conversation and quoted material. */
@@ -49,6 +58,6 @@ export function requiredTools(input: RoutingInput, reply: string) {
   return {
     vision: project && (/<vision\s*\/>/i.test(reply) ||
       /view_pdf_page|(?:pdf|rendered page).{0,28}(?:layout|visually|排版|布局|重叠)|(?:visually inspect|visual(?:ly)? check|排版|布局).{0,28}pdf/i.test(text)),
-    web: project && (/<web\s*\/>/i.test(reply) || /\b(?:search the web|web search|search online)\b|联网搜索|上网查/i.test(text)),
+    web: project && !!input.webSearch && (/<web\s*\/>/i.test(reply) || /\b(?:search the web|web search|search online)\b|联网搜索|上网查/i.test(text)),
   }
 }

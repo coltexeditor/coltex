@@ -126,6 +126,7 @@ test('Pi adapter: probe, credentials, provider, tool authorization, stream and r
     state = (await api('GET', route)).json()
   } while (state.running)
   assert.deepEqual(state.lastRequestCache, { read: 0, input: 500 })
+  assert.ok(state.lastRequestOutputRate && state.lastRequestOutputRate > 0)
   const draft = state.changes.files[0]?.proposed
   assert.ok(draft?.includes('Hello, Pi!'), JSON.stringify(state.items))
   assert.equal(await source(), original)
@@ -149,6 +150,7 @@ test('Pi adapter: probe, credentials, provider, tool authorization, stream and r
   } while (state.running)
   assert.deepEqual(routed, ['judge', 'light', 'strong'])
   assert.equal(state.model?.id, 'strong')
+  assert.ok(state.lastRequestOutputRate && state.lastRequestOutputRate > 0)
   assert.deepEqual(state.items.map(item => item.kind), ['user', 'notice', 'assistant'])
   assert.equal(calls.at(-1)!.split('Quick question').length, 2)
   assert.equal(crashed, false)

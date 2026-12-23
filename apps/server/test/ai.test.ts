@@ -2,12 +2,16 @@ import { after, before, beforeEach, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall, getCurrentTools, type FauxProviderHandle, type Message } from '@earendil-works/pi-ai'
+import { fauxAssistantMessage, fauxProvider, fauxThinking, fauxText, fauxToolCall, getCurrentTools, type FauxProviderHandle, type Message } from '@earendil-works/pi-ai'
 import { autoThinking, type AiSessionState, type AiStreamEvent, type CompileJob, type CompileResult, type ThinkingLevel } from '@coltex/shared'
 import { DbCredentialStore, SecretBox } from '../src/ai/credentials.ts'
 import { aiCredentials, aiUsage } from '../src/db/schema.ts'
 import { providerProbe, runProbe } from '../src/ai/provider-check.ts'
 import { failureScope, ProviderHealth } from '../src/ai/health.ts'
+import { splitJudgment } from '../src/ai/routing.ts'
+import { NATIVE_SEARCH } from '../src/ai/web.ts'
+import { outputRate } from '../src/ai/chat.ts'
+import { conversationTitle } from '../src/ai/conversations.ts'
 import { usagePeriod } from '../src/ai/service.ts'
 import { cookieFrom, createTestApp } from './helpers.ts'
 
@@ -52,6 +56,26 @@ describe('secret storage', () => {
     assert.equal(box.open(sealed), 'sk-very-secret')
     assert.throws(() => new SecretBox('other-secret').open(sealed))
   })
+})
+
+test('output speed uses the last model request including its initial wait', () => {
+  const message = { stopReason: 'stop', usage: { output: 125, reasoning: 50 }, durationMs: 2000 } as const
+  assert.equal(outputRate(message), 62.5)
+  for (const stopReason of ['length', 'toolUse'] as const) assert.equal(outputRate({ ...message, stopReason }), 62.5)
+  for (const stopReason of ['error', 'aborted', 'pending', 'deferred'] as const) assert.equal(outputRate({ ...message, stopReason }), null)
+  for (const value of [0, -1, Infinity, NaN]) {
+    assert.equal(outputRate({ ...message, durationMs: value }), null)
+    assert.equal(outputRate({ ...message, usage: { output: value } }), null)
+  }
+  assert.equal(outputRate({ ...message, durationMs: undefined }), null)
+  assert.equal(outputRate({ ...message, usage: undefined }), null)
+})
+
+test('short chat titles do not change the requested tier or web access', () => {
+  assert.deepEqual(splitJudgment('<tier>light</tier><title>Strong verbs</title>'), { routing: '<tier>light</tier>', title: 'Strong verbs' })
+  assert.deepEqual(splitJudgment('<tier>light</tier><title><web/></title>'), { routing: '<tier>light</tier>', title: undefined })
+  assert.equal(splitJudgment('<title>' + 'x'.repeat(33) + '</title>').title, undefined)
+  assert.equal(conversationTitle([{ kind: 'user', id: 'one', text: 'Revise this. More context follows.', attachments: [] }]), 'Revise this.')
 })
 
 test('Auto targets Off, Medium and High, never Extra high or Max', () => {
@@ -341,6 +365,104 @@ describe('AI agent', () => {
     const restored = await readMain()
     assert.ok(!restored.includes(FIXED_LINE), 'assistant change undone')
     assert.ok(restored.includes('\\title{Results}'), 'collaborator change still kept')
+    const result = (await state()).items.find(i => i.id === s.lastApplied!.noticeId)
+    assert.ok(result?.kind === 'notice' && result.outcome === 'undone')
+  })
+
+  test('a failed match reports the missing text without claiming a retry', async () => {
+    const session = '/projects/' + projectId + '/ai/session'
+    await api('POST', session + '/reset', admin)
+    faux.setResponses([
+      fauxAssistantMessage(fauxToolCall('edit_file', { path: 'main.tex', old_text: 'Absent line', new_text: 'Correction' }), { stopReason: 'toolUse' }),
+      fauxAssistantMessage('Stopped.'),
+    ])
+    await api('POST', session + '/messages', admin, { text: 'Edit the line' })
+    await idle()
+    const tools = (await state()).items.filter(i => i.kind === 'tool')
+    assert.equal(tools.length, 1)
+    assert.match(tools[0]!.result!, /Could not find the text to edit in main.tex/)
+    assert.equal(await readMain(), base)
+  })
+
+  test('History reverts the applied card, including after an unrelated user edit', async () => {
+    const root = '/projects/' + projectId
+    await api('POST', root + '/ai/session/reset', admin)
+    await askForFix()
+    const content = (await state()).changes.files[0]!.proposed
+    const applied = await api('POST', root + '/ai/session/apply', admin, { files: [{ path: 'main.tex', content }] })
+    assert.equal(applied.statusCode, 200, applied.body)
+    const version = await t.history.checkpoint(projectId)
+    const id = (await state()).lastApplied!.noticeId
+    await writeMain(content.replace('Untitled', 'Human title'))
+    const revert = await api('POST', root + '/history/' + version + '/revert', editor, {})
+    assert.equal(revert.statusCode, 200, revert.body)
+    assert.equal(await readMain(), base.replace('Untitled', 'Human title'))
+    const updated = await state()
+    assert.equal(updated.lastApplied, null)
+    const card = updated.items.find(i => i.id === id)
+    assert.ok(card?.kind === 'notice' && card.outcome === 'restored')
+    assert.equal((await api('POST', root + '/ai/session/undo', admin)).statusCode, 400)
+  })
+
+  test('restoring one file keeps Undo for the other and protects a later conflicting edit', async () => {
+    const root = '/projects/' + projectId
+    await api('POST', root + '/ai/session/reset', admin)
+    faux.setResponses([
+      fauxAssistantMessage(fauxToolCall('edit_file', { path: 'main.tex', old_text: ORIGINAL_LINE, new_text: FIXED_LINE }), { stopReason: 'toolUse' }),
+      fauxAssistantMessage(fauxToolCall('create_file', { path: 'extra.tex', content: 'Agent' }), { stopReason: 'toolUse' }),
+      fauxAssistantMessage('Done.'),
+    ])
+    await api('POST', root + '/ai/session/messages', admin, { text: 'Edit two files' })
+    await idle()
+    const files = (await state()).changes.files.map(f => ({ path: f.path, content: f.proposed }))
+    assert.equal(files.length, 2)
+    await api('POST', root + '/ai/session/apply', admin, { files })
+    const last = (await state()).lastApplied!
+    const restore = await api('POST', root + '/history/' + last.snapshot + '/restore', admin, { paths: ['main.tex'] })
+    assert.equal(restore.statusCode, 200, restore.body)
+    assert.deepEqual((await state()).lastApplied?.files, ['extra.tex'])
+    assert.equal(await readMain(), base)
+    const url = '/api' + root + '/files/extra.tex'
+    await t.app.inject({ method: 'PUT', url, headers: { cookie: editor, 'content-type': 'text/plain' }, payload: 'Human' })
+    const undo = await api('POST', root + '/ai/session/undo', admin)
+    assert.match(undo.json().message, /Could not undo.*extra.tex/)
+    assert.equal((await api('GET', root + '/files/extra.tex', admin)).body, 'Human')
+    const card = (await state()).items.find(i => i.id === last.noticeId)
+    assert.ok(card?.kind === 'notice' && card.outcome === 'conflict')
+  })
+
+  test('Undo preserves nonoverlapping edits and refuses to replace conflicting text', async () => {
+    const session = '/projects/' + projectId + '/ai/session'
+    for (const overlap of [false, true]) {
+      await writeMain(base)
+      await api('POST', session + '/reset', admin)
+      await askForFix()
+      const content = (await state()).changes.files[0]!.proposed
+      await api('POST', session + '/apply', admin, { files: [{ path: 'main.tex', content }] })
+      const human = overlap ? content.replace(FIXED_LINE, 'Handwritten') : content.replace('Untitled', 'Handwritten')
+      await writeMain(human)
+      const undo = await api('POST', session + '/undo', admin)
+      assert.equal(undo.statusCode, 200, undo.body)
+      assert.equal(await readMain(), overlap ? human : base.replace('Untitled', 'Handwritten'))
+      assert.equal(undo.json().message.includes('Could not undo'), overlap)
+    }
+  })
+
+  test('Undo cannot recreate a file removed after apply', async () => {
+    const session = '/projects/' + projectId + '/ai/session'
+    await api('POST', session + '/reset', admin)
+    await askForFix()
+    const content = (await state()).changes.files[0]!.proposed
+    const applied = await api('POST', session + '/apply', admin, { files: [{ path: 'main.tex', content }] })
+    assert.equal(applied.statusCode, 200)
+    try {
+      await t.store.deleteFile(projectId, 'main.tex')
+      const undo = await api('POST', session + '/undo', admin)
+      assert.match(undo.json().message, /Could not undo.*main.tex/)
+      assert.equal((await api('GET', '/projects/' + projectId + '/files/main.tex', admin)).statusCode, 404)
+    } finally {
+      await writeMain(base)
+    }
   })
 
   test('changes that make the build worse are rolled back automatically', async () => {
@@ -431,7 +553,89 @@ describe('AI agent', () => {
     }
   })
 
-  test('the web: searches and pages once a search is set up, only known addresses, and always reviewed', async () => {
+  test('web access needs opt-in for the active chat and never overwrites saved permissions', async () => {
+    const route = `/projects/${projectId}/ai/session`
+    const seen: string[][] = []
+    const record = (context: { messages: Message[] }) => {
+      seen.push(getCurrentTools(context.messages).map(t => t.name))
+      return fauxAssistantMessage('OK')
+    }
+    try {
+      await api('PUT', '/admin/ai/web/keys/tavily', admin, { key: 'tvly-test' })
+      await api('PUT', '/admin/ai/settings', admin, { web: { search: 'tavily', nativeOff: [] } })
+      await api('PUT', '/ai/permission', admin, { permission: 'full' })
+      await api('POST', route + '/reset', admin)
+      const id = (await state()).id
+      const send = (webSearchChatId?: string) => api('POST', route + '/messages', admin, { text: 'Hi', webSearchChatId })
+      faux.setResponses([record, record, record])
+      assert.equal((await send('other-chat')).statusCode, 409)
+      for (const web of [undefined, id, undefined]) {
+        assert.equal((await send(web)).statusCode, 202)
+        await idle()
+        const tools = seen.at(-1)!
+        assert.equal(tools.includes('web_search'), !!web)
+        assert.equal(tools.includes('read_web_page'), !!web)
+        assert.equal(tools.includes('delete_file'), !web)
+        assert.equal(tools.includes('move_file'), !web)
+        assert.equal((await state()).webUsed, false)
+        assert.equal((await api('GET', '/ai/permission', admin)).json().permission, 'full')
+      }
+      await api('PUT', '/ai/permission', admin, { permission: 'auto' })
+      faux.setResponses([
+        fauxAssistantMessage(fauxToolCall('edit_file', { path: 'main.tex', old_text: ORIGINAL_LINE, new_text: FIXED_LINE }), { stopReason: 'toolUse' }),
+        fauxAssistantMessage('Done'),
+      ])
+      assert.equal((await send(id)).statusCode, 202)
+      await idle()
+      assert.equal((await state()).changes.files.length, 1, 'Auto cannot apply a draft on a web-enabled turn')
+      assert.equal((await api('GET', '/ai/permission', admin)).json().permission, 'auto')
+    } finally {
+      await api('PUT', '/admin/ai/settings', admin, { web: { search: null, nativeOff: [] } })
+      await api('DELETE', '/admin/ai/web/keys/tavily', admin)
+      await api('PUT', '/ai/permission', admin, { permission: 'manual' })
+      await api('POST', route + '/reset', admin)
+    }
+  })
+
+  test('native search is opt-in and a reopened chat keeps review after search is turned off', async () => {
+    const route = `/projects/${projectId}/ai/session`
+    const payloads: unknown[] = []
+    const tools: string[][] = []
+    NATIVE_SEARCH.faux = faux.api
+    try {
+      await api('PUT', '/ai/permission', admin, { permission: 'full' })
+      await api('POST', route + '/reset', admin)
+      const id = (await state()).id
+      for (const enabled of [false, true, false]) {
+        faux.setResponses([async (context, options, _, model) => {
+          tools.push(getCurrentTools(context.messages).map(t => t.name))
+          payloads.push(await options?.onPayload?.({}, model) ?? {})
+          if (enabled) await options?.onProviderStreamEvent?.({
+            type: 'response.output_item.done', item: { type: 'web_search_call', id: 'ws', action: { type: 'search', query: 'TeX' } },
+          }, model)
+          return fauxAssistantMessage('OK')
+        }])
+        const res = await api('POST', route + '/messages', admin, { text: 'Hi', webSearchChatId: enabled ? id : undefined })
+        assert.equal(res.statusCode, 202, res.body)
+        await idle()
+        if (enabled) {
+          assert.equal((await state()).webUsed, true)
+          await api('POST', route + '/reset', admin)
+          const opened = await api('POST', `/projects/${projectId}/ai/conversations/${id}/open`, admin)
+          assert.equal(opened.json().webUsed, true)
+        }
+      }
+      assert.deepEqual(payloads, [{}, { tools: [{ type: 'web_search' }] }, {}])
+      assert.deepEqual(tools.map(t => t.includes('read_web_page')), [false, true, false])
+      assert.deepEqual(tools.map(t => t.includes('delete_file')), [true, false, false])
+    } finally {
+      delete NATIVE_SEARCH.faux
+      await api('PUT', '/ai/permission', admin, { permission: 'manual' })
+      await api('POST', route + '/reset', admin)
+    }
+  })
+
+  test('opted-in searches and pages use only known addresses and web results keep the chat under review', async () => {
     const seen: { tools: string[]; text: string }[] = []
     const watch = (reply: ReturnType<typeof fauxAssistantMessage>) => (context: { messages: Message[] }) => {
       const last = context.messages.findLast(m => m.role === 'user')
@@ -458,7 +662,7 @@ describe('AI agent', () => {
       assert.equal((await api('PUT', '/admin/ai/web/keys/tavily', admin, { key: 'tvly-test' })).statusCode, 204)
       assert.deepEqual((await api('GET', '/admin/ai', admin)).json().web, { keys: ['tavily'], deepseekConnected: false, native: [] })
       assert.equal(JSON.stringify((await api('GET', '/admin/ai', admin)).json()).includes('tvly-test'), false, 'the key is never sent back')
-      // Then everyone with the AI agent has it.
+      // Availability alone does not authorize a search.
       assert.equal((await api('GET', '/ai/status', editor)).json().web, true)
       assert.equal((await api('GET', '/ai/status', admin)).json().web, true)
 
@@ -474,7 +678,7 @@ describe('AI agent', () => {
         fauxAssistantMessage(fauxText('Done, following the IEEE guide.')),
       ])
       t.webFakes.page = async url => ({ url, data: Buffer.from('<p>My notes</p>'), contentType: 'text/html' })
-      await api('POST', `/projects/${projectId}/ai/session/messages`, admin, { text: 'Check https://my.example/notes and the IEEE guide' })
+      await api('POST', `/projects/${projectId}/ai/session/messages`, admin, { text: 'Check https://my.example/notes and the IEEE guide', webSearchChatId: (await state()).id })
       await idle()
       assert.deepEqual(tools(1), ['web_search', 'read_web_page'])
       assert.match(seen[1]!.text, /Web: You can search the web with web_search/)
@@ -499,15 +703,25 @@ describe('AI agent', () => {
       await api('POST', `/projects/${projectId}/ai/session/messages`, admin, { text: 'Thanks' })
       await idle()
       assert.doesNotMatch(seen[2]!.text, /Permission:/, 'told once')
+      assert.deepEqual(tools(2), [], 'switching off removes both web tools')
+      assert.match(seen[2]!.text, /no web access/)
       assert.ok(!seen[2]!.tools.includes('delete_file'))
       s = await state()
       assert.equal(s.changes.files.length, 1, 'still waiting for review')
 
       faux.setResponses([watch(fauxAssistantMessage(fauxText('Hello again.')))])
-      await api('POST', `/projects/${projectId}/ai/session/messages`, editor, { text: 'Hi again' })
+      await api('POST', `/projects/${projectId}/ai/session/messages`, editor, { text: 'Hi again', webSearchChatId: (await state(editor)).id })
       await waitFor(async () => !(await state(editor)).running, 'the reply')
       assert.deepEqual(tools(3), ['web_search', 'read_web_page'], 'members too')
       assert.match(seen[3]!.text, /Web: You can search the web/)
+      assert.equal((await state()).webUsed, true)
+      await api('PUT', '/admin/ai/settings', admin, { web: { search: null, nativeOff: [] } })
+      assert.equal((await api('GET', '/ai/permission', admin)).json().permission, 'full')
+      assert.equal((await state()).webUsed, true)
+      assert.equal((await state(editor)).webUsed, false, 'no successful web call')
+      await api('POST', `/projects/${projectId}/ai/session/reset`, admin)
+      assert.equal((await state()).webUsed, false)
+      assert.equal((await api('GET', '/ai/permission', admin)).json().permission, 'full')
     } finally {
       await api('PUT', '/admin/ai/settings', admin, { web: { search: null, nativeOff: [] } })
       await api('DELETE', '/admin/ai/web/keys/tavily', admin)
@@ -566,6 +780,39 @@ describe('AI agent', () => {
     await api('POST', `/projects/${projectId}/ai/session/reset`, admin)
   })
 
+  test('web credentials are checked independently and never by running a search', async () => {
+    const calls: string[] = []
+    t.webFakes.service = async (url, init) => {
+      calls.push(url)
+      assert.equal(init.method, 'GET')
+      assert.equal(init.redirect, 'manual')
+      assert.equal(init.body, undefined)
+      const token = new Headers(init.headers).get('authorization')
+      if (token === 'Bearer tvly-test') return Response.json({ key: { usage: 123 } })
+      if (token === 'Bearer deep-test') return Response.json({ is_available: false, balance_infos: [] })
+      return Response.json({ error: 'sensitive details' }, { status: 401 })
+    }
+    const check = (name: string, who = admin) => api('POST', '/admin/ai/web/' + name + '/check', who)
+    try {
+      assert.equal((await check('tavily', editor)).statusCode, 403)
+      for (const [name, key] of [['deepseek', 'deep-test'], ['tavily', 'tvly-test']]) {
+        await api('PUT', '/admin/ai/web/keys/' + name, admin, { key })
+        const result = (await check(name!)).json()
+        assert.deepEqual(result, { status: 'reachable', via: 'key', ms: result.ms })
+        assert.ok(result.ms >= 0)
+      }
+      await api('PUT', '/admin/ai/web/keys/tavily', admin, { key: 'wrong' })
+      assert.deepEqual((await check('tavily')).json(), { status: 'denied' })
+      for (const name of ['exa', 'brave']) assert.deepEqual((await check(name)).json(), { status: 'unsupported' })
+      assert.deepEqual(calls, ['https://api.deepseek.com/user/balance', 'https://api.tavily.com/usage', 'https://api.tavily.com/usage'])
+      t.webFakes.service = async () => Response.json({ data: [] })
+      assert.equal((await check('tavily')).json().status, 'unsupported')
+      assert.equal((await api('POST', '/admin/ai/web/test', admin, { service: 'tavily' })).statusCode, 404)
+    } finally {
+      for (const name of ['deepseek', 'tavily']) await api('DELETE', '/admin/ai/web/keys/' + name, admin)
+    }
+  })
+
   test('several search services can be connected, and one is in use', async () => {
     const sent: string[] = []
     t.webFakes.service = async url => {
@@ -581,9 +828,7 @@ describe('AI agent', () => {
       assert.deepEqual(await settings({ search: 'tavily', services: ['tavily', 'exa'] }), { search: 'tavily', services: ['tavily', 'exa'], nativeOff: [] })
       assert.deepEqual((await api('GET', '/admin/ai', admin)).json().web.keys, ['tavily', 'exa'], 'each keeps its key')
       assert.equal((await settings({ search: 'exa', services: ['tavily', 'exa'] })).search, 'exa')
-      assert.equal((await api('POST', '/admin/ai/web/test', admin, {})).json().ok, true)
-      assert.equal((await api('POST', '/admin/ai/web/test', admin, { service: 'tavily' })).json().ok, true)
-      assert.deepEqual(sent, ['https://api.exa.ai/search', 'https://api.tavily.com/search'], 'the one in use, or the one named')
+      assert.deepEqual(sent, [], 'connecting services and selecting one never submits a search')
       // None chosen: the first connected one is used.
       assert.equal((await settings({ search: null, services: ['tavily', 'exa'] })).search, 'tavily')
     } finally {
@@ -680,6 +925,7 @@ describe('AI agent', () => {
     // Reopened, the model sees the earlier exchange.
     const opened = (await api('POST', `/projects/${projectId}/ai/conversations/${first}/open`, admin)).json() as AiSessionState
     assert.equal(opened.id, first)
+    assert.equal(opened.title, chats[1]!.title)
     assert.ok(opened.items.some(i => i.kind === 'assistant' && i.text === 'Answer one.'))
     let remembered = false
     await say('Go on', context => {
@@ -690,6 +936,7 @@ describe('AI agent', () => {
 
     assert.equal((await api('PUT', `/projects/${projectId}/ai/conversations/${first}`, admin, { title: 'Questions' })).statusCode, 204)
     assert.equal((await list()).find(c => c.id === first)!.title, 'Questions')
+    assert.equal((await state()).title, 'Questions')
 
     // /compact: the summary replaces the transcript; the panel keeps its items.
     faux.setResponses([fauxAssistantMessage(fauxText('SUMMARY: two questions answered.'))])
@@ -698,6 +945,7 @@ describe('AI agent', () => {
     const compacted = await state()
     assert.ok(compacted.items.some(i => i.kind === 'compacted'), JSON.stringify(compacted.items.at(-1)))
     assert.ok(compacted.items.some(i => i.kind === 'user' && i.text === 'Go on'))
+    assert.equal(compacted.items.find(i => i.kind === 'user')?.id, opened.items.find(i => i.kind === 'user')?.id)
     let sent = ''
     await say('Next', context => {
       sent = JSON.stringify(context)
@@ -767,11 +1015,14 @@ describe('AI agent', () => {
     await waitFor(() => events.length > 0, 'snapshot')
     assert.equal(events[0]!.type, 'snapshot')
 
-    faux.setResponses([fauxAssistantMessage(fauxText('Streaming works.'))])
+    faux.setResponses([fauxAssistantMessage([fauxThinking('hidden test content'), fauxText('Streaming works.')])])
     await api('POST', `/projects/${projectId}/ai/session/messages`, admin, { text: 'hi' })
     await waitFor(() => events.some(e => e.type === 'running' && !e.running), 'run to end')
     const streamed = events.flatMap(e => (e.type === 'delta' ? [e.text] : [])).join('')
     assert.equal(streamed, 'Streaming works.')
+    assert.deepEqual(events.flatMap(e => e.type === 'phase' ? [e.phase] : []), ['thinking', 'working', 'replying', 'working'])
+    assert.ok(!JSON.stringify(events).includes('hidden test content'))
+    assert.ok(events.some(e => e.type === 'turn' && e.title === 'hi'))
     controller.abort()
     await pump
   })
@@ -941,8 +1192,14 @@ describe('AI agent', () => {
       const current = await state()
       assert.ok(!('max_tokens' in bodies.at(-1)!) && !('max_completion_tokens' in bodies.at(-1)!), 'regular chat stays uncapped')
       assert.equal(current.contextTokens, 1500)
+      assert.ok(current.lastRequestOutputRate && current.lastRequestOutputRate > 0)
       assert.deepEqual(current.lastRequestCache, cached === undefined ? null : { read: cached, input: 1000 })
     }
+    const prior = await state()
+    await api('POST', route + '/reset', admin)
+    assert.equal((await state()).lastRequestOutputRate, null)
+    const opened = await api('POST', `/projects/${projectId}/ai/conversations/${prior.id}/open`, admin)
+    assert.equal(opened.json().lastRequestOutputRate, prior.lastRequestOutputRate)
     await api('POST', route + '/reset', admin)
     const provider = res.json().customProviders[0]
     provider.thinkingFormat = 'effort'
@@ -1169,7 +1426,7 @@ describe('AI agent', () => {
     const answered: string[] = []
     const judge = (tier: string) => (context: { messages: unknown[] }) => {
       judged.push(JSON.stringify(context.messages))
-      return fauxAssistantMessage(`<tier>${tier}</tier>`)
+      return fauxAssistantMessage(`<tier>${tier}</tier><title>Bold text</title>`)
     }
     const answer = (_c: unknown, options: { reasoning?: string } | undefined, _s: unknown, model: { id: string }) => {
       answered.push(`${model.id}:${options?.reasoning ?? 'off'}`)
@@ -1182,6 +1439,11 @@ describe('AI agent', () => {
       await waitFor(async () => !(await state(editor)).running, 'assistant to finish')
     }
     assert.deepEqual(answered, ['faux-1:off', 'faux-think:high'], 'light gets a quick answer, strong thinks hard')
+    assert.match(judged[0]!, /<title>/)
+    assert.doesNotMatch(judged[1]!, /<title>/)
+    assert.equal((await state(editor)).title, 'Bold text')
+    const first = (await state(editor)).items.find(i => i.kind === 'user')
+    assert.equal(first?.text, 'How do I make text bold?')
     assert.ok(judged[1]!.includes('classified as light'), 'the judge hears the previous tier')
     const notices = (await state(editor)).items.flatMap(i => (i.kind === 'notice' ? [i.text] : []))
     assert.deepEqual(notices, ['Auto: faux-1 for a quick answer', 'Auto: faux-think for this task'])
@@ -1319,7 +1581,14 @@ describe('AI agent', () => {
       assert.equal((await askAuto('Translate this PDF quote')).model?.id, 'text')
       await reset()
       faux.setResponses([fauxAssistantMessage('<tier>light</tier><web/>')])
-      const res = await api('POST', `/projects/${projectId}/ai/session/messages`, editor, { text: 'Look this up.', preference: autoPick })
+      local.setResponses([c => {
+        assert.ok(!getCurrentTools(c.messages).some(tool => tool.name === 'web_search' || tool.name === 'read_web_page'))
+        return fauxAssistantMessage('Offline')
+      }])
+      assert.equal((await askAuto('Search the web')).model?.id, 'text', 'Judge cannot enable web access')
+      await reset()
+      faux.setResponses([fauxAssistantMessage('<tier>light</tier><web/>')])
+      const res = await api('POST', `/projects/${projectId}/ai/session/messages`, editor, { text: 'Look this up.', preference: autoPick, webSearchChatId: (await state(editor)).id })
       assert.equal(res.statusCode, 400)
       assert.equal((await state(editor)).running, false)
     } finally {

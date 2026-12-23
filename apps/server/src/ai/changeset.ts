@@ -93,7 +93,7 @@ export class Changeset {
       if (found.error === 'ambiguous') {
         throw new BadRequestError(`old_text matches ${found.count} places in ${path}; include more surrounding lines so it is unique.`)
       }
-      throw new BadRequestError(`old_text was not found in ${path}. Read the file again and copy the text exactly.`)
+      throw new BadRequestError(`Could not find the text to edit in ${path}.`)
     }
     const { start, end, kind } = found.match
     const next = current.slice(0, start) + newText + current.slice(end)

@@ -1,5 +1,20 @@
 // Italian messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'Avg. output (incl. wait)': 'Velocità media (attesa inclusa)',
+  'Web search requires Manual.': 'Ricerca web solo in modalità manuale.',
+  'Web content requires Manual.': 'Contenuti web da verificare a mano.',
+  'Try to avoid editing the same text while the Agent works.': 'Evita di modificare lo stesso testo mentre l’agente lavora.',
+  'Could not find the text to edit.': 'Testo da modificare non trovato.',
+  'Reverted in History': 'Annullato nella cronologia',
+  'Files changed in History': 'File modificati nella cronologia',
+  'Could not undo changes in {files}.': 'Impossibile annullare le modifiche in {files}.',
+  'Agent chats': 'Chat dell’agente',
+  'Conversation turns': 'Turni di conversazione',
+  'Editing…': 'Modifica…',
+  'Reading…': 'Lettura…',
+  'Replying…': 'Risposta…',
+  'Search chats…': 'Cerca chat…',
+  'Summarising…': 'Riepilogo…',
   'Previous item': 'Elemento precedente',
   'Next item': 'Elemento successivo',
   // Review panel
@@ -117,6 +132,7 @@ const messages: Record<string, string> = {
   'Changed {n} file in the draft': '{n} file modificato nella bozza',
   'Changed {n} files in the draft': '{n} file modificati nella bozza',
   'View diff': 'Mostra diff',
+  Undone: 'Annullato',
   undone: 'annullato',
   'Test build of the project with all proposed changes': 'Compilazione di prova del progetto con tutte le modifiche proposte',
   'Test build: {n} errors': 'Compilazione di prova: {n} errori',

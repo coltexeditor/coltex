@@ -1,17 +1,16 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
-import { motion } from 'motion/react'
-import { Check, Crown, Ellipsis, LogOut, Pencil, Plus, Trash2, UserMinus, Users, X } from 'lucide-react'
+import { Check, ChevronRight, Crown, Ellipsis, FileText, FolderOpen, LogOut, Pencil, Plus, Trash2, UserMinus, Users, X } from 'lucide-react'
 import { toast } from 'sonner'
 import type { Group, GroupMember } from '@coltex/shared'
 import { confirmDialog } from '@/components/confirm'
 import { PersonPicker } from '@/components/person-picker'
-import { PageHeader } from '@/components/shell/app-shell'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardAction, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
-import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
+import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -68,12 +67,21 @@ function NameDialog({ open, title, initial, onOpenChange, onSave }: { open: bool
   )
 }
 
-function GroupCard({ group, me, index, reload }: { group: Group; me: string; index: number; reload: () => Promise<void> }) {
+const groupMenu = 'w-max min-w-44 max-w-[calc(100dvw-1rem)]'
+
+function GroupRow({ group, me, open, onOpenChange, reload }: {
+  group: Group
+  me: string
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  reload: () => Promise<void>
+}) {
   const owner = group.role === 'owner'
   const [text, setText] = useState('')
   const [renaming, setRenaming] = useState(false)
   const exclude = useMemo(() => new Set(group.members.map(m => m.userId)), [group.members])
-  const joined = group.members.filter(m => m.status === 'joined').length
+  const joined = group.members.filter(m => m.status === 'joined')
+  const pending = group.members.length - joined.length
 
   const run = async (fn: () => Promise<unknown>, done?: string) => {
     try {
@@ -117,95 +125,102 @@ function GroupCard({ group, me, index, reload }: { group: Group; me: string; ind
   }
 
   return (
-    <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: index * 0.04 }}>
-      <Card>
-        <CardHeader className="flex items-center gap-3">
-          <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground">
-            <Users className="size-4" />
+    <Collapsible open={open} onOpenChange={onOpenChange} className="min-w-0">
+      <div className="flex items-center gap-2 px-3 sm:px-5">
+        <CollapsibleTrigger className="group flex min-w-0 flex-1 items-center gap-3 rounded-md py-4 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+            <Users className="size-4.5" />
           </span>
-          <div className="min-w-0">
-            <CardTitle className="truncate">{group.name}</CardTitle>
-            <div className="text-xs text-muted-foreground">{plural(joined, '{n} member', '{n} members')}</div>
-          </div>
-          <CardAction className="ml-auto self-center">
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon-sm" aria-label={t('Actions for {name}', { name: group.name })}>
-                  <Ellipsis />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                {owner && (
-                  <DropdownMenuItem onSelect={() => setRenaming(true)}>
-                    <Pencil /> {t('Rename')}
-                  </DropdownMenuItem>
-                )}
-                <DropdownMenuItem onSelect={() => void leave()}>
-                  <LogOut /> {t('Leave group')}
-                </DropdownMenuItem>
-                {owner && (
-                  <>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem variant="destructive" onSelect={() => void remove()}>
-                      <Trash2 /> {t('Delete group')}
-                    </DropdownMenuItem>
-                  </>
-                )}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </CardAction>
-        </CardHeader>
-        <CardContent className="grid gap-3">
-          {owner && (
-            <PersonPicker
-              value={text}
-              onChange={setText}
-              required={false}
-              exclude={exclude}
-              placeholder={t('Invite someone by name or email')}
-              onPick={p => {
-                if (p.kind !== 'user') return
-                setText('')
-                void run(() => api.inviteToGroup(group.id, p.user.id), t('Invited {name}', { name: p.user.name }))
-              }}
-            />
+          <span className="grid min-w-0 flex-1 gap-0.5">
+            <span className="truncate text-sm font-semibold group-hover:text-primary" title={group.name}>{group.name}</span>
+            <span className="text-xs text-muted-foreground">
+              {plural(joined.length, '{n} member', '{n} members')}
+              {pending > 0 && <> · {t('Invited')} {pending}</>}
+            </span>
+          </span>
+          {!open && joined.length > 1 && (
+            <span className="hidden -space-x-1.5 sm:flex" aria-hidden>
+              {joined.slice(0, 4).map(m => <UserAvatar key={m.userId} id={m.userId} name={m.name} className="size-6 ring-2 ring-card" />)}
+            </span>
           )}
-          <div className="grid gap-1">
-            {group.members.map(m => (
-              <div key={m.userId} className="flex items-center gap-3 rounded-lg px-1 py-1.5">
-                <UserAvatar id={m.userId} name={m.name} />
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-sm font-medium">
-                    {m.name}
-                    {m.userId === me && <span className="font-normal text-muted-foreground"> {t('(you)')}</span>}
-                  </div>
-                  <div className="truncate text-xs text-muted-foreground">{m.email}</div>
+          <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-90" />
+        </CollapsibleTrigger>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="ghost" size="icon-sm" aria-label={t('Actions for {name}', { name: group.name })}>
+              <Ellipsis />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className={groupMenu}>
+            {owner && (
+              <DropdownMenuItem onSelect={() => setRenaming(true)}>
+                <Pencil /> {t('Rename')}
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuItem onSelect={() => void leave()}>
+              <LogOut /> {t('Leave group')}
+            </DropdownMenuItem>
+            {owner && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem variant="destructive" onSelect={() => void remove()}>
+                  <Trash2 /> {t('Delete group')}
+                </DropdownMenuItem>
+              </>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+      <CollapsibleContent className="grid min-w-0 gap-3 px-3 pb-4 sm:px-5">
+        {owner && (
+          <PersonPicker
+            value={text}
+            onChange={setText}
+            required={false}
+            exclude={exclude}
+            placeholder={t('Invite someone by name or email')}
+            onPick={p => {
+              if (p.kind !== 'user') return
+              setText('')
+              void run(() => api.inviteToGroup(group.id, p.user.id), t('Invited {name}', { name: p.user.name }))
+            }}
+          />
+        )}
+        <div className="grid gap-1">
+          {group.members.map(m => (
+            <div key={m.userId} className="flex items-center gap-3 rounded-lg px-1 py-1.5">
+              <UserAvatar id={m.userId} name={m.name} />
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-sm font-medium">
+                  {m.name}
+                  {m.userId === me && <span className="font-normal text-muted-foreground"> {t('(you)')}</span>}
                 </div>
-                {m.status === 'invited' ? <Badge variant="outline">{t('Invited')}</Badge> : m.role === 'owner' && <Badge>{t('Owner')}</Badge>}
-                {owner && m.userId !== me && (
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button variant="ghost" size="icon-sm" aria-label={t('Actions for {name}', { name: m.name })}>
-                        <Ellipsis />
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
-                      {m.status === 'joined' && (
-                        <DropdownMenuItem onSelect={() => void run(() => api.setGroupRole(group.id, m.userId, m.role === 'owner' ? 'member' : 'owner'))}>
-                          <Crown /> {m.role === 'owner' ? t('Make member') : t('Make owner')}
-                        </DropdownMenuItem>
-                      )}
-                      <DropdownMenuItem variant="destructive" onSelect={() => void removeMember(m)}>
-                        <UserMinus /> {m.status === 'invited' ? t('Withdraw invitation') : t('Remove')}
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                )}
+                <div className="truncate text-xs text-muted-foreground">{m.email}</div>
               </div>
-            ))}
-          </div>
-        </CardContent>
-      </Card>
+              {m.status === 'invited' ? <Badge variant="outline">{t('Invited')}</Badge> : m.role === 'owner' && <Badge>{t('Owner')}</Badge>}
+              {owner && m.userId !== me && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button variant="ghost" size="icon-sm" aria-label={t('Actions for {name}', { name: m.name })}>
+                      <Ellipsis />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className={groupMenu}>
+                    {m.status === 'joined' && (
+                      <DropdownMenuItem onSelect={() => void run(() => api.setGroupRole(group.id, m.userId, m.role === 'owner' ? 'member' : 'owner'))}>
+                        <Crown /> {m.role === 'owner' ? t('Make member') : t('Make owner')}
+                      </DropdownMenuItem>
+                    )}
+                    <DropdownMenuItem variant="destructive" onSelect={() => void removeMember(m)}>
+                      <UserMinus /> {m.status === 'invited' ? t('Withdraw invitation') : t('Remove')}
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
+            </div>
+          ))}
+        </div>
+      </CollapsibleContent>
       <NameDialog
         open={renaming}
         onOpenChange={setRenaming}
@@ -216,7 +231,7 @@ function GroupCard({ group, me, index, reload }: { group: Group; me: string; ind
           await reload()
         }}
       />
-    </motion.div>
+    </Collapsible>
   )
 }
 
@@ -224,6 +239,7 @@ function GroupCard({ group, me, index, reload }: { group: Group; me: string; ind
 export function GroupsSettingsPage({ user }: { user: SessionUser }) {
   const [groups, setGroups] = useState<Group[]>()
   const [creating, setCreating] = useState(false)
+  const [expanded, setExpanded] = useState<string | null>()
 
   const reload = useCallback(async () => {
     setGroups(await api.myGroups())
@@ -234,8 +250,10 @@ export function GroupsSettingsPage({ user }: { user: SessionUser }) {
 
   const answer = async (g: Group, accept: boolean) => {
     try {
-      if (accept) await api.acceptGroup(g.id)
-      else await api.removeFromGroup(g.id, user.id)
+      if (accept) {
+        await api.acceptGroup(g.id)
+        setExpanded(g.id)
+      } else await api.removeFromGroup(g.id, user.id)
       toast.success(accept ? t('You joined {group}', { group: g.name }) : t('Invitation declined'))
       await reload()
     } catch (err) {
@@ -246,23 +264,47 @@ export function GroupsSettingsPage({ user }: { user: SessionUser }) {
   const invitations = groups?.filter(g => g.status === 'invited') ?? []
   const joined = groups?.filter(g => g.status === 'joined') ?? []
 
+  const active = expanded === null ? null : joined.find(g => g.id === expanded)?.id ?? joined[0]?.id
+  const create = <Button onClick={() => setCreating(true)}><Plus /> {t('Create group')}</Button>
+  const purpose = t('Invite collaborators once, then choose the group when sharing a project. Administrators can also share templates with groups.')
+
   return (
-    <>
-      <PageHeader
-        actions={
-          <Button onClick={() => setCreating(true)}>
-            <Plus /> {t('Create group')}
-          </Button>
-        }
-      />
+    <div data-setting="groups" className="mx-auto grid w-full max-w-3xl grid-cols-1 gap-5 sm:pt-3">
+      {!groups ? (
+        <Skeleton className="h-48" />
+      ) : groups.length === 0 ? (
+        <Empty className="min-h-[min(65dvh,36rem)] gap-5 px-2">
+          <EmptyHeader className="max-w-md gap-2.5">
+            <div aria-hidden className="mb-3 flex items-center justify-center">
+              <span className="-mr-1 grid size-11 -rotate-12 place-items-center rounded-xl border bg-card text-muted-foreground">
+                <FolderOpen className="size-5" />
+              </span>
+              <span className="z-10 grid size-14 -translate-y-1 place-items-center rounded-2xl bg-primary/10 text-primary ring-4 ring-background">
+                <Users className="size-7" />
+              </span>
+              <span className="-ml-1 grid size-11 rotate-12 place-items-center rounded-xl border bg-card text-muted-foreground">
+                <FileText className="size-5" />
+              </span>
+            </div>
+            <EmptyTitle className="text-xl font-semibold">{t('Share projects with a group')}</EmptyTitle>
+            <EmptyDescription>{purpose}</EmptyDescription>
+          </EmptyHeader>
+          {create}
+        </Empty>
+      ) : (
+        <div className="flex flex-wrap items-center gap-4">
+          <p className="min-w-0 flex-[1_1_20rem] text-sm leading-relaxed text-muted-foreground">{purpose}</p>
+          {create}
+        </div>
+      )}
       {invitations.length > 0 && (
-        <Card className="mb-6">
+        <Card>
           <CardHeader>
             <CardTitle>{t('Invitations')}</CardTitle>
           </CardHeader>
           <CardContent className="grid gap-2">
             {invitations.map(g => (
-              <div key={g.id} className="flex flex-wrap items-center gap-3 rounded-lg border px-3 py-2">
+              <div key={g.id} className="flex flex-wrap items-center gap-3 rounded-lg border px-3 py-2 [&>div]:min-w-24">
                 <Users className="size-4 text-muted-foreground" />
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-sm font-medium">{g.name}</div>
@@ -279,26 +321,13 @@ export function GroupsSettingsPage({ user }: { user: SessionUser }) {
           </CardContent>
         </Card>
       )}
-      {!groups ? (
-        <div className="grid gap-4 xl:grid-cols-2">
-          <Skeleton className="h-48" />
-          <Skeleton className="h-48" />
-        </div>
-      ) : joined.length === 0 ? (
-        <Empty>
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <Users />
-            </EmptyMedia>
-            <EmptyTitle>{t('No groups yet')}</EmptyTitle>
-          </EmptyHeader>
-        </Empty>
-      ) : (
-        <div className="grid items-start gap-4 xl:grid-cols-2">
-          {joined.map((g, i) => (
-            <GroupCard key={g.id} group={g} me={user.id} index={i} reload={reload} />
+      {joined.length > 0 && (
+        <Card className="divide-y gap-0 overflow-visible py-0">
+          {joined.map(g => (
+            <GroupRow key={g.id} group={g} me={user.id} open={active === g.id}
+              onOpenChange={open => setExpanded(open ? g.id : null)} reload={reload} />
           ))}
-        </div>
+        </Card>
       )}
       <NameDialog
         open={creating}
@@ -306,10 +335,11 @@ export function GroupsSettingsPage({ user }: { user: SessionUser }) {
         title={t('Create group')}
         initial=""
         onSave={async name => {
-          await api.createGroup(name)
+          const group = await api.createGroup(name)
+          setExpanded(group.id)
           await reload()
         }}
       />
-    </>
+    </div>
   )
 }

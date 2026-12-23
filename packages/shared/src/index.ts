@@ -1343,14 +1343,6 @@ export type AiAdminState = z.infer<typeof AiAdminState>
 export const WebSearchKeyBody = z.object({ key: z.string().trim().min(1).max(500) })
 export type WebSearchKeyBody = z.infer<typeof WebSearchKeyBody>
 
-/** A test search from the admin page, with the service in use unless another is named. */
-export const WebSearchTestBody = z.object({ service: WebSearchService.optional() })
-export type WebSearchTestBody = z.infer<typeof WebSearchTestBody>
-
-/** A test search from the admin page. */
-export const WebSearchTestResult = z.object({ ok: z.boolean(), message: z.string(), results: z.number(), ms: z.number() })
-export type WebSearchTestResult = z.infer<typeof WebSearchTestResult>
-
 /** A provider login (API key or OAuth) driven step by step from the admin page. */
 export const AiLoginState = z.object({
   id: z.string(),
@@ -1430,8 +1422,9 @@ export const AiStatus = z.object({
   models: z.array(AiModelInfo),
   /** Auto routing: offered when the admin set it up and this person may use both models. */
   auto: z.object({ available: z.boolean(), on: z.boolean(), light: AiModelInfo.nullable(), strong: AiModelInfo.nullable() }),
-  /** The agent can use the web, so its changes always wait for review (the permission is manual). */
+  /** Search is available for at least one selected model. This is not consent to use it. */
   web: z.boolean(),
+  webVaries: z.boolean().optional(),
   /** Why the assistant is unavailable, for the UI. */
   reason: z.string().optional(),
 })
@@ -1463,7 +1456,7 @@ export const AiItem = z.discriminatedUnion('kind', [
     status: z.enum(['running', 'ok', 'error']),
     result: z.string().optional(),
   }),
-  z.object({ kind: z.literal('notice'), id: z.string(), level: z.enum(['info', 'success', 'error']), text: z.string() }),
+  z.object({ kind: z.literal('notice'), id: z.string(), outcome: z.enum(['applied', 'undone', 'changed', 'conflict', 'restored']).optional(), level: z.enum(['info', 'success', 'error']), text: z.string() }),
   /** What one turn changed in the draft, shown after the assistant's reply. */
   z.object({
     kind: z.literal('changes'),
@@ -1526,16 +1519,38 @@ export const AiChanges = z.object({
 })
 export type AiChanges = z.infer<typeof AiChanges>
 
+/**
+ * What AI agents may change for someone, the built-in AI agent and agents
+ * connected over MCP alike (one setting per person, user's decision
+ * 2026-10-23). `manual`: the built-in agent's edits wait in its draft until
+ * the person applies them, an MCP agent's become the person's tracked
+ * suggestions. `auto`: applied directly (the built-in agent's draft when its
+ * turn ends). `full`: like auto, and files can be deleted and moved. The
+ * person's role in each project caps it (see `permissionInProject`).
+ */
+export const AiPermission = z.enum(['manual', 'auto', 'full'])
+export type AiPermission = z.infer<typeof AiPermission>
+
+const AiPhase = z.enum(['working', 'thinking', 'replying', 'applying', 'compacting'])
+export type AiPhase = z.infer<typeof AiPhase>
+
 export const AiSessionState = z.object({
+  title: z.string().optional(),
+  phase: AiPhase.optional(),
+  webUsed: z.boolean().optional(),
+  activePermission: AiPermission.optional(),
+  reviewingWeb: z.boolean().optional(),
   id: z.string(),
   running: z.boolean(),
   items: z.array(AiItem),
   changes: AiChanges,
   /** Set after changes were applied, until they are undone or new changes are applied. */
-  lastApplied: z.object({ snapshot: z.string(), files: z.array(z.string()), at: z.string() }).nullable(),
+  lastApplied: z.object({ noticeId: z.string().optional(), snapshot: z.string(), files: z.array(z.string()), at: z.string() }).nullable(),
   model: AiModelInfo.nullable(),
   /** Tokens the conversation takes in the model's context (after the last reply; estimated right after compacting). */
   contextTokens: z.number().nullable(),
+  /** Pi output tokens per second over the last request, including initial latency. */
+  lastRequestOutputRate: z.number().positive().nullish(),
   /** Last Agent model request in this transcript. Input includes cache reads and writes. */
   lastRequestCache: z.object({ read: z.number().int().nonnegative(), input: z.number().int().positive() }).nullish(),
 })
@@ -1565,6 +1580,8 @@ export const AiStreamEvent = z.discriminatedUnion('type', [
   z.object({ type: z.literal('delta'), id: z.string(), text: z.string() }),
   z.object({ type: z.literal('changes'), changes: AiChanges }),
   z.object({ type: z.literal('running'), running: z.boolean() }),
+  z.object({ type: z.literal('phase'), phase: AiPhase }),
+  z.object({ type: z.literal('turn'), title: z.string(), activePermission: AiPermission.optional(), reviewingWeb: z.boolean() }),
   /** The project was built after the draft was applied automatically, for the PDF viewer. */
   z.object({ type: z.literal('built'), compile: CompileResult }),
 ])
@@ -1596,6 +1613,8 @@ export const AiQuote = z.union([
 export type AiQuote = z.infer<typeof AiQuote>
 
 export const AiMessageBody = z.object({
+  /** Explicit opt-in for this project message, bound to the open conversation. */
+  webSearchChatId: z.string().min(1).max(128).optional(),
   /** May be empty when a skill is invoked on its own. */
   text: z.string().max(20_000),
   /** A skill invoked with `/name`: its instructions go with this message. */
@@ -2243,18 +2262,6 @@ export const CreatedGitToken = GitToken.extend({ token: z.string() })
 export type CreatedGitToken = z.infer<typeof CreatedGitToken>
 
 // --- AI permissions --------------------------------------------------------
-
-/**
- * What AI agents may change for someone, the built-in AI agent and agents
- * connected over MCP alike (one setting per person, user's decision
- * 2026-10-23). `manual`: the built-in agent's edits wait in its draft until
- * the person applies them, an MCP agent's become the person's tracked
- * suggestions. `auto`: applied directly (the built-in agent's draft when its
- * turn ends). `full`: like auto, and files can be deleted and moved. The
- * person's role in each project caps it (see `permissionInProject`).
- */
-export const AiPermission = z.enum(['manual', 'auto', 'full'])
-export type AiPermission = z.infer<typeof AiPermission>
 
 export const AiPermissionBody = z.object({ permission: AiPermission })
 export type AiPermissionBody = z.infer<typeof AiPermissionBody>

@@ -1,5 +1,6 @@
 // Turkish messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'Includes new providers and models automatically.': 'Yeni sağlayıcı ve modelleri otomatik olarak ekler.',
   'Checking…': 'Kontrol ediliyor…',
   'Check unavailable': 'Kontrol edilemiyor',
   'Access denied': 'Erişim reddedildi',

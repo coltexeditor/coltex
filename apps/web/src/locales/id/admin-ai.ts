@@ -1,5 +1,6 @@
 // Indonesian messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'Includes new providers and models automatically.': 'Otomatis mencakup penyedia dan model baru.',
   'Checking…': 'Memeriksa…',
   'Check unavailable': 'Pemeriksaan tidak tersedia',
   'Access denied': 'Akses ditolak',

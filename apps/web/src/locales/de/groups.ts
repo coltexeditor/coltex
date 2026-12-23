@@ -1,5 +1,7 @@
 /** Settings → Groups, and sharing projects with groups. */
 const messages: Record<string, string> = {
+  'Share projects with a group': 'Projekte mit einer Gruppe teilen',
+  'Invite collaborators once, then choose the group when sharing a project. Administrators can also share templates with groups.': 'Lade andere einmal ein und wähle beim Teilen eines Projekts die Gruppe aus. Administratoren können auch Vorlagen mit Gruppen teilen.',
   '{email} · through {group}': '{email} · über {group}',
   '{name} invited you to the group {group}': '{name} hat Sie in die Gruppe {group} eingeladen',
   'a deleted group': 'eine gelöschte Gruppe',

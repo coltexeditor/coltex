@@ -1,5 +1,20 @@
 // Indonesian messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'Avg. output (incl. wait)': 'Rata-rata output (termasuk waktu tunggu)',
+  'Web search requires Manual.': 'Pencarian web perlu tinjauan manual.',
+  'Web content requires Manual.': 'Konten web perlu tinjauan manual.',
+  'Try to avoid editing the same text while the Agent works.': 'Hindari menyunting teks yang sama saat agen bekerja.',
+  'Could not find the text to edit.': 'Teks yang akan disunting tidak ditemukan.',
+  'Reverted in History': 'Dikembalikan melalui riwayat',
+  'Files changed in History': 'Berkas diubah melalui riwayat',
+  'Could not undo changes in {files}.': 'Perubahan pada {files} tidak dapat dibatalkan.',
+  'Agent chats': 'Obrolan agen',
+  'Conversation turns': 'Giliran obrolan',
+  'Editing…': 'Mengedit…',
+  'Reading…': 'Membaca…',
+  'Replying…': 'Menjawab…',
+  'Search chats…': 'Cari obrolan…',
+  'Summarising…': 'Meringkas…',
   'Previous item': 'Item sebelumnya',
   'Next item': 'Item berikutnya',
   // Review panel
@@ -117,6 +132,7 @@ const messages: Record<string, string> = {
   'Changed {n} file in the draft': '{n} file diubah di draf',
   'Changed {n} files in the draft': '{n} file diubah di draf',
   'View diff': 'Lihat diff',
+  Undone: 'Diurungkan',
   undone: 'diurungkan',
   'Test build of the project with all proposed changes': 'Kompilasi uji proyek dengan semua perubahan yang diusulkan',
   'Test build: {n} errors': 'Kompilasi uji: {n} galat',

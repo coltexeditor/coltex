@@ -1,5 +1,6 @@
 // German messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'Includes new providers and models automatically.': 'Neue Anbieter und Modelle sind automatisch enthalten.',
   'Checking…': 'Prüfung…',
   'Check unavailable': 'Prüfung nicht verfügbar',
   'Access denied': 'Zugriff verweigert',

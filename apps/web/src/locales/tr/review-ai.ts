@@ -1,5 +1,20 @@
 // Turkish messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'Avg. output (incl. wait)': 'Ort. çıktı hızı (bekleme dahil)',
+  'Web search requires Manual.': 'Web araması manuel onay gerektirir.',
+  'Web content requires Manual.': 'Web içeriği manuel onay gerektirir.',
+  'Try to avoid editing the same text while the Agent works.': 'Aracı çalışırken aynı metni düzenlemekten kaçının.',
+  'Could not find the text to edit.': 'Düzenlenecek metin bulunamadı.',
+  'Reverted in History': 'Geçmişten geri alındı',
+  'Files changed in History': 'Dosyalar geçmişten değiştirildi',
+  'Could not undo changes in {files}.': '{files} dosyalarındaki değişiklikler geri alınamadı.',
+  'Agent chats': 'Ajan sohbetleri',
+  'Conversation turns': 'Sohbet turları',
+  'Editing…': 'Düzenleniyor…',
+  'Reading…': 'Okunuyor…',
+  'Replying…': 'Yanıtlanıyor…',
+  'Search chats…': 'Sohbet ara…',
+  'Summarising…': 'Özetleniyor…',
   'Previous item': 'Önceki öğe',
   'Next item': 'Sonraki öğe',
   // Review panel
@@ -117,6 +132,7 @@ const messages: Record<string, string> = {
   'Changed {n} file in the draft': 'Taslakta {n} dosya değiştirildi',
   'Changed {n} files in the draft': 'Taslakta {n} dosya değiştirildi',
   'View diff': 'Farkı görüntüle',
+  Undone: 'Geri alındı',
   undone: 'geri alındı',
   'Test build of the project with all proposed changes': 'Önerilen tüm değişikliklerle projenin deneme derlemesi',
   'Test build: {n} errors': 'Deneme derlemesi: {n} hata',

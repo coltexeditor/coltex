@@ -1,5 +1,6 @@
 // Chinese (Simplified) messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'Includes new providers and models automatically.': '自动包含以后接入的服务商和模型。',
   'Checking…': '检测中…',
   'Check unavailable': '无法检测',
   'Access denied': '访问被拒绝',

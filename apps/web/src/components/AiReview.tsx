@@ -141,12 +141,12 @@ export function AiReview({ changes, draft, busy, error, onBack, onDiscard, onOpe
         ))}
       </div>
       {error && <div role="alert" className="border-t px-3 py-1.5 text-destructive">{error}</div>}
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-t p-2">
+      <div className="flex shrink-0 flex-wrap items-center gap-2.5 border-t px-3 py-3.5">
         {turn ? <Button className="ml-auto" onClick={() => { setIndex(-1); draft.setScope('all') }}>{t('Review changes')}</Button> : (
           <>
-            <span className="text-xs text-muted-foreground">{plural(total, '{accepted} of {n} change selected', '{accepted} of {n} changes selected', { accepted: acceptedCount })}</span>
-            <Button variant="ghost" size="sm" disabled={busy} onClick={onDiscard} className="ml-auto">{t('Discard all')}</Button>
-            <Button size="sm" onClick={apply} disabled={busy || !acceptedCount} title={t('Snapshot the project, apply, and recompile. Changes that make the build worse are rolled back.')}>
+            <span className="w-full text-sm font-medium tabular-nums">{plural(total, '{accepted} of {n} change selected', '{accepted} of {n} changes selected', { accepted: acceptedCount })}</span>
+            <Button variant="outline" disabled={busy} onClick={onDiscard} className="min-h-9 flex-auto px-3 text-sm">{t('Discard all')}</Button>
+            <Button className="min-h-9 flex-auto px-3 text-sm" onClick={apply} disabled={busy || !acceptedCount} title={t('Snapshot the project, apply, and recompile. Changes that make the build worse are rolled back.')}>
               {busy && <Loader2 className="animate-spin" />}{busy ? t('Applying and compiling…') : t('Apply selected')}
             </Button>
           </>

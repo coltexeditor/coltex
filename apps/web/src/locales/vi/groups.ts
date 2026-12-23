@@ -1,5 +1,7 @@
 /** Settings → Groups, and sharing projects with groups. */
 const messages: Record<string, string> = {
+  'Share projects with a group': 'Chia sẻ dự án với nhóm',
+  'Invite collaborators once, then choose the group when sharing a project. Administrators can also share templates with groups.': 'Chỉ cần mời cộng tác viên một lần, sau đó chọn nhóm khi chia sẻ dự án. Quản trị viên cũng có thể chia sẻ mẫu với các nhóm.',
   '{email} · through {group}': '{email} · qua {group}',
   '{name} invited you to the group {group}': '{name} đã mời bạn vào nhóm {group}',
   'a deleted group': 'một nhóm đã bị xóa',

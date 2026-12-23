@@ -1,6 +1,6 @@
 import type { AiProviderCheck } from '@coltex/shared'
 
-type Probe = { url: string; via: 'models' | 'key'; auth: 'bearer' | 'anthropic' | 'google' }
+type Probe = { url: string; via: 'models' | 'key'; auth: 'bearer' | 'anthropic' | 'google'; shape?: 'balance' | 'usage' }
 
 /** Use only the provider's own API or a custom endpoint saved by the admin.
  * A working model list does not imply that a credential can run inference. */
@@ -27,7 +27,7 @@ export function providerProbe(
 
 /** Discard the response after checking its shape. Never return credentials,
  * billing details, provider error bodies or internal endpoint URLs. */
-export async function runProbe(probe: Probe, key?: string): Promise<AiProviderCheck> {
+export async function runProbe(probe: Probe, key?: string, request: (url: string, options: RequestInit) => Promise<Response> = fetch): Promise<AiProviderCheck> {
   const headers: Record<string, string> = { accept: 'application/json' }
   if (key) {
     if (probe.auth === 'anthropic') {
@@ -39,7 +39,7 @@ export async function runProbe(probe: Probe, key?: string): Promise<AiProviderCh
   const signal = AbortSignal.timeout(10_000)
   const start = performance.now()
   try {
-    const response = await fetch(probe.url, { method: 'GET', headers, redirect: 'manual', signal })
+    const response = await request(probe.url, { method: 'GET', headers, redirect: 'manual', signal })
     const ms = Math.round(performance.now() - start)
     if (!response.ok) {
       await response.body?.cancel()
@@ -56,10 +56,12 @@ export async function runProbe(probe: Probe, key?: string): Promise<AiProviderCh
       chunks.push(chunk)
     }
     const body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
-    const valid = probe.via === 'key'
+    const valid = probe.shape === 'balance' ? typeof body?.is_available === 'boolean' && Array.isArray(body.balance_infos)
+      : probe.shape === 'usage' ? typeof body?.key?.usage === 'number'
+      : probe.via === 'key'
       ? typeof body?.data?.label === 'string' || typeof body?.data?.usage === 'number'
       : Array.isArray(probe.auth === 'google' ? body?.models : body?.data)
-    return valid ? { status: 'reachable', via: probe.via, ms } : { status: 'unsupported' }
+    return valid && !body.error ? { status: 'reachable', via: probe.via, ms } : { status: 'unsupported' }
   } catch (error) {
     if (signal.aborted) return { status: 'timeout' }
     return { status: error instanceof SyntaxError ? 'unsupported' : 'failed' }

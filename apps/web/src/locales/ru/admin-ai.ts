@@ -1,5 +1,6 @@
 // Russian messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'Includes new providers and models automatically.': 'Новые провайдеры и модели добавляются автоматически.',
   'Checking…': 'Проверка…',
   'Check unavailable': 'Проверка недоступна',
   'Access denied': 'Доступ запрещён',
