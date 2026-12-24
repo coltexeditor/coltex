@@ -11,6 +11,7 @@ import { copyText } from '../lib/clipboard.ts'
 import { t } from '../lib/i18n.ts'
 
 const HAS_MATH = /\$|\\\(|\\\[/
+const REMARK_PLUGINS: ComponentProps<typeof ReactMarkdown>['remarkPlugins'] = [remarkGfm, [remarkMath, { singleDollarTextMath: true }]]
 
 /**
  * Models often write \(…\) and \[…\] instead of $…$ and $$…$$, which is all
@@ -19,6 +20,7 @@ const HAS_MATH = /\$|\\\(|\\\[/
  * leaving code spans and fences alone.
  */
 export function normalizeMathDelimiters(text: string): string {
+  if (!/\$\$|\\\(|\\\[/.test(text)) return text
   return text
     .split(/(```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\n]*`)/)
     .map((part, i) =>
@@ -146,7 +148,7 @@ export const Markdown = memo(function Markdown({ text, className, reference, cop
   const parts = useMemo(() => components(katex, reference, copyBlocks), [katex, reference, copyBlocks])
   return (
     <div className={cn('space-y-2 break-words leading-relaxed [&_li>p]:my-0', className)}>
-      <ReactMarkdown remarkPlugins={[remarkGfm, [remarkMath, { singleDollarTextMath: true }]]} components={parts}>
+      <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={parts}>
         {source}
       </ReactMarkdown>
     </div>

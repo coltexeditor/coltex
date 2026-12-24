@@ -6,8 +6,8 @@ import {
   acceptChanges,
   changesMap,
   commentsMap,
+  LineIndex,
   isValidRelPos,
-  lineAt,
   normalizeRelPos,
   rejectChanges,
   resolveReview,
@@ -61,14 +61,32 @@ export class ReviewService {
     if (!project) throw new NotFoundError('Project not found')
 
     const docs = await this.collab.listDocs(projectId)
-    const resolved = new Map<string, { text: string; review: ReturnType<typeof resolveReview> }>()
+    type ResolvedDoc = {
+      text: string
+      review: ReturnType<typeof resolveReview>
+      lines: LineIndex
+      comments: Map<string, ReturnType<typeof resolveReview>['comments'][number]>
+    }
+    const found = await this.collab.readDocs(
+      projectId,
+      docs,
+      doc => {
+        const review = resolveReview(doc)
+        // Live documents bypass readDoc's stored-state filter.
+        if (!review.changes.length && !review.comments.length) return undefined
+        const text = doc.getText(TEXT_KEY).toString()
+        return {
+          text,
+          review,
+          lines: new LineIndex(text),
+          comments: new Map(review.comments.map(c => [c.id, c])),
+        }
+      },
+      hasReviewData,
+    )
+    const resolved = new Map<string, ResolvedDoc>()
     for (const d of docs) {
-      const r = await this.collab.readDoc(
-        projectId,
-        d.id,
-        doc => ({ text: doc.getText(TEXT_KEY).toString(), review: resolveReview(doc) }),
-        hasReviewData,
-      )
+      const r = found.get(d.id)
       if (r) resolved.set(d.id, r)
     }
 
@@ -80,6 +98,12 @@ export class ReviewService {
           .where(inArray(commentMessages.threadId, threads.map(t => t.id)))
           .orderBy(asc(commentMessages.createdAt))
       : []
+    const messagesByThread = new Map<string, typeof messages>()
+    for (const m of messages) {
+      const list = messagesByThread.get(m.threadId)
+      if (list) list.push(m)
+      else messagesByThread.set(m.threadId, [m])
+    }
 
     const userIds = new Set<string>()
     for (const t of threads) for (const id of [t.createdBy, t.resolvedBy]) if (id) userIds.add(id)
@@ -102,7 +126,7 @@ export class ReviewService {
           path: paths.get(docId)!,
           type: c.type,
           // An insertion that starts with a line break belongs to the line it adds.
-          line: lineAt(r.text, c.type === 'insert' ? c.from + (c.text.match(/^\n*/)?.[0].length ?? 0) : c.from),
+          line: r.lines.lineAt(c.type === 'insert' ? c.from + (c.text.match(/^\n*/)?.[0].length ?? 0) : c.from),
           text: c.text,
           userId: c.userId,
           name: nameOf(c.userId),
@@ -113,26 +137,24 @@ export class ReviewService {
 
     const out: CommentThread[] = threads.map(t => {
       const r = resolved.get(t.docId)
-      const anchor = r?.review.comments.find(c => c.id === t.id)
+      const anchor = r?.comments.get(t.id)
       return {
         id: t.id,
         docId: t.docId,
         path: paths.get(t.docId) ?? '',
-        line: anchor && r ? lineAt(r.text, anchor.from) : null,
+        line: anchor && r ? r.lines.lineAt(anchor.from) : null,
         quote: anchor && r ? r.text.slice(anchor.from, Math.min(anchor.to, anchor.from + QUOTE_LIMIT)) : '',
         createdBy: t.createdBy,
         createdAt: t.createdAt.toISOString(),
         resolved: t.resolvedAt ? { by: t.resolvedBy, name: nameOf(t.resolvedBy), at: t.resolvedAt.toISOString() } : null,
-        messages: messages
-          .filter(m => m.threadId === t.id)
-          .map(m => ({
-            id: m.id,
-            userId: m.userId,
-            name: nameOf(m.userId),
-            content: m.content,
-            createdAt: m.createdAt.toISOString(),
-            editedAt: m.editedAt?.toISOString() ?? null,
-          })),
+        messages: (messagesByThread.get(t.id) ?? []).map(m => ({
+          id: m.id,
+          userId: m.userId,
+          name: nameOf(m.userId),
+          content: m.content,
+          createdAt: m.createdAt.toISOString(),
+          editedAt: m.editedAt?.toISOString() ?? null,
+        })),
       }
     })
 

@@ -77,6 +77,12 @@ export interface CollabHooks {
    * documents without anything of interest are skipped without loading them.
    */
   readDoc<T>(projectId: string, docId: string, fn: (doc: Y.Doc) => T, filter?: (stored: Y.Doc) => boolean): Promise<T | undefined>
+  /**
+   * Read several documents. Live documents are read from memory; persisted
+   * states of offline documents are fetched in bounded batches and filtered
+   * before Hocuspocus loads the ones that matched.
+   */
+  readDocs<T>(projectId: string, docs: readonly { id: string }[], fn: (doc: Y.Doc) => T, filter?: (stored: Y.Doc) => boolean): Promise<Map<string, T>>
 }
 
 export type CollabOptions = {
@@ -323,6 +329,73 @@ export class CollabServer implements CollabHooks {
     } finally {
       await connection.disconnect()
     }
+  }
+
+  async readDocs<T>(projectId: string, docs: readonly { id: string }[], fn: (doc: Y.Doc) => T, filter?: (stored: Y.Doc) => boolean): Promise<Map<string, T>> {
+    const out = new Map<string, T>()
+    const offline: { id: string }[] = []
+    const readLive = (id: string) => {
+      const live = this.hocuspocus.documents.get(`${projectId}/${id}`)
+      if (!live) return false
+      const result = fn(live)
+      if (result !== undefined) out.set(id, result)
+      return true
+    }
+    for (const d of docs) if (!readLive(d.id)) offline.push(d)
+    if (!offline.length) return out
+    if (!filter) {
+      for (const d of offline) {
+        const connection = await this.hocuspocus.openDirectConnection(`${projectId}/${d.id}`)
+        try {
+          const result = fn(connection.document!)
+          if (result !== undefined) out.set(d.id, result)
+        } finally {
+          await connection.disconnect()
+        }
+      }
+      return out
+    }
+    // Bounded batches keep a large project's state bytes from peaking all at once.
+    const BATCH = 50
+    const skipped: string[] = []
+    for (let i = 0; i < offline.length; i += BATCH) {
+      const batch = offline.slice(i, i + BATCH)
+      const states = await this.opts.docs.states(batch.map(d => d.id))
+      for (const d of batch) {
+        // A collaborator may have opened this file while we awaited the query
+        // or another document. Even a null stored state can now have live edits.
+        if (readLive(d.id)) continue
+        const state = states.get(d.id)
+        if (!state) {
+          skipped.push(d.id)
+          continue
+        }
+        const stored = new Y.Doc()
+        let wanted: boolean
+        try {
+          Y.applyUpdate(stored, state)
+          wanted = filter(stored)
+        } finally {
+          stored.destroy()
+        }
+        if (!wanted) {
+          skipped.push(d.id)
+          continue
+        }
+        // Load properly so the text is reconciled with the file on disk.
+        const connection = await this.hocuspocus.openDirectConnection(`${projectId}/${d.id}`)
+        try {
+          const result = fn(connection.document!)
+          if (result !== undefined) out.set(d.id, result)
+        } finally {
+          await connection.disconnect()
+        }
+      }
+    }
+    // Earlier batches may have come online while later batches loaded.
+    // Only recheck the live map, never the database or a second Yjs decode.
+    for (const id of skipped) readLive(id)
+    return out
   }
 
   async readDoc<T>(projectId: string, docId: string, fn: (doc: Y.Doc) => T, filter?: (stored: Y.Doc) => boolean): Promise<T | undefined> {

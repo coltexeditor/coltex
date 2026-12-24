@@ -299,9 +299,14 @@ export const api = {
   readSources: (id: string, paths: string[], signal: AbortSignal) =>
     request<ProjectSources>(`/api/projects/${id}/sources/batch`, { ...json('POST', { paths }), signal }),
 
-  /** Current text of the project's .tex files, after flushing live edits (for the word count). */
-  projectSources: (id: string, include: 'tex' | 'text' = 'tex', signal?: AbortSignal) =>
-    request<ProjectSources>(`/api/projects/${id}/sources${include === 'text' ? '?include=text' : ''}`, { signal }),
+  /** Current text of the project's sources, after flushing live edits (for the word count and search). */
+  projectSources: (id: string, include: 'tex' | 'text' = 'tex', signal?: AbortSignal, version?: string) => {
+    const params = new URLSearchParams()
+    if (include === 'text') params.set('include', 'text')
+    if (version) params.set('version', version)
+    const query = params.size ? `?${params}` : ''
+    return request<ProjectSources>(`/api/projects/${id}/sources${query}`, { signal })
+  },
   // Git bridge tokens (the token itself only comes back when created).
   gitTokens: () => request<GitToken[]>('/api/me/git-tokens'),
   createGitToken: (body: CreateGitTokenBody) => request<CreatedGitToken>('/api/me/git-tokens', json('POST', body)),

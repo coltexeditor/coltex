@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { Text } from '@codemirror/state'
 import { CompileTargets } from '../src/lib/compile-target.ts'
 
 test('compile targets follow nested includes, standalone sources and relative directives', () => {
@@ -67,4 +68,40 @@ test('a project containing only fragments has no suggested main file', () => {
   index.update('main.tex', '\\section{Introduction}')
   assert.deepEqual(index.candidates(['main.tex']), [])
   assert.equal(index.resolve('main.tex', 'main.tex', ['main.tex']), undefined)
+})
+
+
+test('immediate target reads do not consume the next UI notification', () => {
+  const index = new CompileTargets()
+  const paths = ['main.tex', 'other.tex']
+  for (const path of paths) index.update(path, '\\documentclass{article}')
+  assert.equal(index.sync(), true)
+  index.update('main.tex', '% !TeX root = other.tex\n\\documentclass{article}')
+  assert.equal(index.resolve('main.tex', 'main.tex', paths), 'other.tex')
+  assert.equal(index.sync(), true)
+  assert.equal(index.sync(), false)
+  index.update('main.tex', 'fragment')
+  assert.deepEqual(index.candidates(paths), ['other.tex'])
+  index.update('main.tex', 'more prose')
+  assert.equal(index.sync(), true)
+  assert.equal(index.sync(), false)
+})
+
+test('depends on immutable Text snapshots and sync reports only target changes', () => {
+  const index = new CompileTargets()
+  const paths = ['main.tex', 'chapter.tex']
+  index.update('main.tex', Text.of(['\\documentclass{article}', '\\input{chapter}']))
+  assert.equal(index.sync(), true)
+  assert.equal(index.resolve('chapter.tex', 'main.tex', paths), 'main.tex')
+  // An ordinary prose edit parses to the same target shape.
+  index.update('main.tex', Text.of(['\\documentclass{article}', '\\input{chapter}', 'Some new prose.']))
+  assert.equal(index.sync(), false)
+  assert.equal(index.resolve('chapter.tex', 'main.tex', paths), 'main.tex')
+  // A new magic root or input changes the graph.
+  index.update('chapter.tex', Text.of(['% !TeX root = main.tex']))
+  assert.equal(index.sync(), true)
+  assert.equal(index.resolve('chapter.tex', 'main.tex', paths), 'main.tex')
+  index.update('main.tex', Text.of(['\\documentclass{article}', '\\input{other}']))
+  assert.equal(index.sync(), true)
+  assert.equal(index.resolve('chapter.tex', 'main.tex', paths), 'main.tex')
 })

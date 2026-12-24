@@ -3,6 +3,7 @@ import { z } from 'zod'
 import {
   AddMemberBody,
   CopyProjectBody,
+  eachLimit,
   CreateProjectBody,
   ProjectId,
   ProjectMember,
@@ -16,6 +17,7 @@ import { requireUser, sendWebResponse } from '../auth/fastify.ts'
 import type { Deps } from '../deps.ts'
 
 const IdParams = z.object({ id: ProjectId })
+const COPY_READ_CONCURRENCY = 8
 
 export const projectRoutes: FastifyPluginAsyncZod<Deps> = async (app, { projects, store, collab, aiSessions, history, notifications, templates, groups }) => {
   app.get('/projects', { schema: { response: { 200: z.array(ProjectSummary) } } }, req =>
@@ -50,7 +52,8 @@ export const projectRoutes: FastifyPluginAsyncZod<Deps> = async (app, { projects
     },
     async req => {
       const { project, role } = await projects.requireAccess(req.params.id, requireUser(req).id, 'viewer')
-      return { project, role, ...(await store.listTree(project.id)), docs: await collab.listDocs(project.id) }
+      const [tree, docs] = await Promise.all([store.listTree(project.id), collab.listDocs(project.id)])
+      return { project, role, ...tree, docs }
     },
   )
 
@@ -64,8 +67,11 @@ export const projectRoutes: FastifyPluginAsyncZod<Deps> = async (app, { projects
       const { project } = await projects.requireAccess(req.params.id, user.id, 'viewer')
       await collab.flushProject(project.id)
       const tree = await store.listTree(project.id)
-      const files = new Map<string, Buffer>()
-      for (const f of tree.files) files.set(f.path, await store.readFile(project.id, f.path))
+      const buffers = new Array<Buffer>(tree.files.length)
+      await eachLimit(tree.files, COPY_READ_CONCURRENCY, async (f, index) => {
+        buffers[index] = await store.readFile(project.id, f.path)
+      })
+      const files = new Map(tree.files.map((f, index) => [f.path, buffers[index]!]))
       const copy = await projects.create(user.id, req.body.name, project.engine, {
         files,
         folders: tree.folders,

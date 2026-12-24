@@ -4,6 +4,7 @@
 #   coltex start | stop | restart | status | logs [service] | version
 #   coltex update [VERSION]           to the latest release (or VERSION, e.g. v0.0.2, or main)
 #   coltex edition [standard | full]  show or switch the TeX Live edition
+#   coltex set-port <PORT>            change the port ColTex listens on (rebuilds the server)
 #   coltex tailscale [status | up | down | off]
 #   coltex cloudflare [status | quick | token [TOKEN] | off]
 #   coltex reset-password <email>     set a new password for an account
@@ -72,6 +73,10 @@ msg_en() {
     edition_switching) M='Switching to the {edition} edition (downloads TeX Live)…' ;;
     done) M='Done.' ;;
     edition_usage) M='Usage: coltex edition [standard | full]' ;;
+    port_usage) M='Usage: coltex set-port <PORT> (currently {port})' ;;
+    port_already) M='Already on port {port}' ;;
+    port_switching) M='Moving ColTex to port {port} (recreates the server container)…' ;;
+    port_url_hint) M='COLTEX_URL in .env is still {url}; update it if links should use the new port.' ;;
     help) M='ColTex on this machine. Run from anywhere:
 
   Running it
@@ -79,6 +84,7 @@ msg_en() {
     coltex start | stop | restart
     coltex logs [service]             follow a log (the server’s, or postgres, compiler…)
     coltex version
+    coltex set-port <PORT>            change the port it listens on (rebuilds the server container)
 
   Updates
     coltex update [VERSION]           to the newest release (or VERSION, e.g. v0.0.2, or main)
@@ -133,6 +139,10 @@ msg_zh_CN() {
     edition_switching) M='正在切换到 {edition} 版本（会下载 TeX Live）…' ;;
     done) M='完成。' ;;
     edition_usage) M='用法：coltex edition [standard | full]' ;;
+    port_usage) M='用法：coltex set-port <PORT>（当前 {port}）' ;;
+    port_already) M='已经在使用端口 {port}' ;;
+    port_switching) M='正在把 ColTex 切换到端口 {port}（会重建 server 容器）…' ;;
+    port_url_hint) M='.env 里的 COLTEX_URL 仍是 {url}，如果链接要使用新端口请一并修改。' ;;
     help) M='本机上的 ColTex。可以在任何目录运行：
 
   运行
@@ -140,6 +150,7 @@ msg_zh_CN() {
     coltex start | stop | restart     启动 | 停止 | 重启
     coltex logs [服务]                查看日志（默认是 server，也可以是 postgres、compiler…）
     coltex version                    当前版本
+    coltex set-port <PORT>            修改监听端口（会重建 server 容器）
 
   更新
     coltex update [版本]              更新到最新版本（或指定版本，如 v0.0.2，或 main）
@@ -194,6 +205,10 @@ msg_zh_TW() {
     edition_switching) M='正在切換到 {edition} 版本（會下載 TeX Live）…' ;;
     done) M='完成。' ;;
     edition_usage) M='用法：coltex edition [standard | full]' ;;
+    port_usage) M='用法：coltex set-port <PORT>（目前 {port}）' ;;
+    port_already) M='已經在使用連接埠 {port}' ;;
+    port_switching) M='正在將 ColTex 切換到連接埠 {port}（會重建 server 容器）…' ;;
+    port_url_hint) M='.env 裡的 COLTEX_URL 仍是 {url}，如果連結要使用新連接埠請一併修改。' ;;
     help) M='本機上的 ColTex。可以在任何目錄執行：
 
   執行
@@ -201,6 +216,7 @@ msg_zh_TW() {
     coltex start | stop | restart     啟動 | 停止 | 重新啟動
     coltex logs [服務]                查看記錄檔（預設為 server，也可以是 postgres、compiler…）
     coltex version                    目前版本
+    coltex set-port <PORT>            修改監聽連接埠（會重建 server 容器）
 
   更新
     coltex update [版本]              更新到最新版本（或指定版本，如 v0.0.2，或 main）
@@ -255,6 +271,10 @@ msg_ja() {
     edition_switching) M='{edition} エディションに切り替え中（TeX Live をダウンロードします）…' ;;
     done) M='完了しました。' ;;
     edition_usage) M='使い方：coltex edition [standard | full]' ;;
+    port_usage) M='使い方：coltex set-port <PORT>（現在 {port}）' ;;
+    port_already) M='すでにポート {port} を使用しています' ;;
+    port_switching) M='ColTex をポート {port} に切り替えています（server コンテナを再作成します）…' ;;
+    port_url_hint) M='.env の COLTEX_URL はまだ {url} です。リンクに新しいポートを使う場合は更新してください。' ;;
     help) M='このマシン上の ColTex。どこからでも実行できます：
 
   実行
@@ -262,6 +282,7 @@ msg_ja() {
     coltex start | stop | restart
     coltex logs [サービス]                  ログを表示（既定は server。postgres、compiler なども指定可）
     coltex version
+    coltex set-port <PORT>                  待ち受けるポートを変更（server コンテナを再作成）
 
   更新
     coltex update [バージョン]              最新のリリースに更新（またはバージョンを指定。例：v0.0.2、main）
@@ -316,6 +337,10 @@ msg_ko() {
     edition_switching) M='{edition} 에디션으로 전환하는 중(TeX Live를 다운로드합니다)…' ;;
     done) M='완료.' ;;
     edition_usage) M='사용법: coltex edition [standard | full]' ;;
+    port_usage) M='사용법: coltex set-port <PORT> (현재 {port})' ;;
+    port_already) M='이미 포트 {port}를 사용 중입니다' ;;
+    port_switching) M='ColTex를 포트 {port}(으)로 옮기는 중입니다(server 컨테이너를 다시 만듭니다)…' ;;
+    port_url_hint) M='.env의 COLTEX_URL이 아직 {url}입니다. 링크에 새 포트를 쓰려면 함께 바꾸세요.' ;;
     help) M='이 컴퓨터의 ColTex. 어디서나 실행할 수 있습니다:
 
   실행
@@ -323,6 +348,7 @@ msg_ko() {
     coltex start | stop | restart     시작 | 중지 | 다시 시작
     coltex logs [서비스]              로그 보기(기본은 server, postgres, compiler 등도 가능)
     coltex version                    현재 버전
+    coltex set-port <PORT>            수신 포트 변경(server 컨테이너 재생성)
 
   업데이트
     coltex update [버전]              최신 릴리스로 업데이트(또는 버전 지정, 예: v0.0.2 또는 main)
@@ -377,6 +403,10 @@ msg_es() {
     edition_switching) M='Cambiando a la edición {edition} (descarga TeX Live)…' ;;
     done) M='Listo.' ;;
     edition_usage) M='Uso: coltex edition [standard | full]' ;;
+    port_usage) M='Uso: coltex set-port <PORT> (actualmente {port})' ;;
+    port_already) M='Ya usa el puerto {port}' ;;
+    port_switching) M='Moviendo ColTex al puerto {port} (vuelve a crear el contenedor server)…' ;;
+    port_url_hint) M='COLTEX_URL en .env sigue siendo {url}; cámbialo si los enlaces deben usar el puerto nuevo.' ;;
     help) M='ColTex en esta máquina. Se puede ejecutar desde cualquier carpeta:
 
   Uso
@@ -384,6 +414,7 @@ msg_es() {
     coltex start | stop | restart
     coltex logs [servicio]            sigue un registro (el del servidor, o postgres, compiler…)
     coltex version
+    coltex set-port <PORT>            cambia el puerto de escucha (recrea el contenedor server)
 
   Actualizaciones
     coltex update [VERSIÓN]           a la última versión (o VERSIÓN, p. ej., v0.0.2, o main)
@@ -438,6 +469,10 @@ msg_fr() {
     edition_switching) M='Passage à l’édition {edition} (télécharge TeX Live)…' ;;
     done) M='Terminé.' ;;
     edition_usage) M='Utilisation : coltex edition [standard | full]' ;;
+    port_usage) M='Utilisation : coltex set-port <PORT> (actuellement {port})' ;;
+    port_already) M='Déjà sur le port {port}' ;;
+    port_switching) M='Déplacement de ColTex vers le port {port} (recrée le conteneur server)…' ;;
+    port_url_hint) M='COLTEX_URL dans .env vaut toujours {url} ; modifiez-le si les liens doivent utiliser le nouveau port.' ;;
     help) M='ColTex sur cette machine. À lancer depuis n’importe où :
 
   Fonctionnement
@@ -445,6 +480,7 @@ msg_fr() {
     coltex start | stop | restart
     coltex logs [service]             suit un journal (celui du serveur, ou postgres, compiler…)
     coltex version
+    coltex set-port <PORT>            change le port d’écoute (recrée le conteneur server)
 
   Mises à jour
     coltex update [VERSION]           vers la dernière version publiée (ou VERSION, p. ex. v0.0.2, ou main)
@@ -499,6 +535,10 @@ msg_de() {
     edition_switching) M='Wechsel zur Edition {edition} (lädt TeX Live herunter)…' ;;
     done) M='Fertig.' ;;
     edition_usage) M='Verwendung: coltex edition [standard | full]' ;;
+    port_usage) M='Verwendung: coltex set-port <PORT> (derzeit {port})' ;;
+    port_already) M='Läuft bereits auf Port {port}' ;;
+    port_switching) M='ColTex wird auf Port {port} umgestellt (erstellt den server-Container neu)…' ;;
+    port_url_hint) M='COLTEX_URL in .env ist noch {url}; ändern Sie es, wenn Links den neuen Port verwenden sollen.' ;;
     help) M='ColTex auf diesem Rechner. Von überall ausführbar:
 
   Betrieb
@@ -506,6 +546,7 @@ msg_de() {
     coltex start | stop | restart
     coltex logs [Dienst]              einem Protokoll folgen (dem des Servers oder postgres, compiler…)
     coltex version
+    coltex set-port <PORT>            ändert den Port, auf dem ColTex lauscht (erstellt den server-Container neu)
 
   Updates
     coltex update [VERSION]           auf die neueste Version (oder VERSION, z. B. v0.0.2, oder main)
@@ -560,6 +601,10 @@ msg_pt_BR() {
     edition_switching) M='Mudando para a edição {edition} (baixa o TeX Live)…' ;;
     done) M='Concluído.' ;;
     edition_usage) M='Uso: coltex edition [standard | full]' ;;
+    port_usage) M='Uso: coltex set-port <PORT> (atualmente {port})' ;;
+    port_already) M='Já está na porta {port}' ;;
+    port_switching) M='Movendo o ColTex para a porta {port} (recria o contêiner server)…' ;;
+    port_url_hint) M='COLTEX_URL no .env ainda é {url}; atualize se os links devem usar a nova porta.' ;;
     help) M='ColTex nesta máquina. Execute de qualquer lugar:
 
   Em execução
@@ -567,6 +612,7 @@ msg_pt_BR() {
     coltex start | stop | restart
     coltex logs [serviço]             acompanha um log (o do servidor, ou postgres, compiler…)
     coltex version
+    coltex set-port <PORT>            muda a porta de escuta (recria o contêiner server)
 
   Atualizações
     coltex update [VERSÃO]            para a versão mais recente (ou VERSÃO, ex.: v0.0.2, ou main)
@@ -621,6 +667,10 @@ msg_it() {
     edition_switching) M='Passaggio all’edizione {edition} (scarica TeX Live)…' ;;
     done) M='Fatto.' ;;
     edition_usage) M='Uso: coltex edition [standard | full]' ;;
+    port_usage) M='Uso: coltex set-port <PORT> (attualmente {port})' ;;
+    port_already) M='Già sulla porta {port}' ;;
+    port_switching) M='Spostando ColTex sulla porta {port} (ricrea il contenitore server)…' ;;
+    port_url_hint) M='COLTEX_URL in .env è ancora {url}; aggiornala se i link devono usare la nuova porta.' ;;
     help) M='ColTex su questa macchina. Si può eseguire da qualsiasi cartella:
 
   In esecuzione
@@ -628,6 +678,7 @@ msg_it() {
     coltex start | stop | restart
     coltex logs [servizio]            segue un log (quello del server, o postgres, compiler…)
     coltex version
+    coltex set-port <PORT>            cambia la porta di ascolto (ricrea il contenitore server)
 
   Aggiornamenti
     coltex update [VERSIONE]          all’ultima release (o a VERSIONE, ad es. v0.0.2, o main)
@@ -682,6 +733,10 @@ msg_ru() {
     edition_switching) M='Переключение на редакцию {edition} (загружается TeX Live)…' ;;
     done) M='Готово.' ;;
     edition_usage) M='Использование: coltex edition [standard | full]' ;;
+    port_usage) M='Использование: coltex set-port <PORT> (сейчас {port})' ;;
+    port_already) M='Уже используется порт {port}' ;;
+    port_switching) M='Перенос ColTex на порт {port} (пересоздаёт контейнер server)…' ;;
+    port_url_hint) M='COLTEX_URL в .env всё ещё {url}; измените его, если ссылки должны использовать новый порт.' ;;
     help) M='ColTex на этой машине. Запускается из любого каталога:
 
   Работа
@@ -689,6 +744,7 @@ msg_ru() {
     coltex start | stop | restart
     coltex logs [служба]              следить за журналом (сервера, или postgres, compiler…)
     coltex version
+    coltex set-port <PORT>            изменяет порт прослушивания (пересоздаёт контейнер server)
 
   Обновления
     coltex update [ВЕРСИЯ]            до последнего выпуска (или до ВЕРСИИ, например v0.0.2, или main)
@@ -743,6 +799,10 @@ msg_tr() {
     edition_switching) M='Şu sürüme geçiliyor: {edition} (TeX Live indirilir)…' ;;
     done) M='Bitti.' ;;
     edition_usage) M='Kullanım: coltex edition [standard | full]' ;;
+    port_usage) M='Kullanım: coltex set-port <PORT> (şu anda {port})' ;;
+    port_already) M='Zaten {port} numaralı bağlantı noktasında' ;;
+    port_switching) M='ColTex {port} numaralı bağlantı noktasına taşınıyor (server kapsayıcısı yeniden oluşturulur)…' ;;
+    port_url_hint) M='.env içindeki COLTEX_URL hâlâ {url}; bağlantılar yeni bağlantı noktasını kullanacaksa güncelleyin.' ;;
     help) M='Bu makinedeki ColTex. Her yerden çalıştırın:
 
   Çalıştırma
@@ -750,6 +810,7 @@ msg_tr() {
     coltex start | stop | restart
     coltex logs [hizmet]                bir günlüğü izle (sunucunun ya da postgres, compiler…)
     coltex version
+    coltex set-port <PORT>              dinlenen bağlantı noktasını değiştirir (server kapsayıcısını yeniden oluşturur)
 
   Güncellemeler
     coltex update [SÜRÜM]               en son sürüme (veya SÜRÜM, ör. v0.0.2 ya da main)
@@ -804,6 +865,10 @@ msg_vi() {
     edition_switching) M='Đang chuyển sang phiên bản {edition} (tải TeX Live)…' ;;
     done) M='Xong.' ;;
     edition_usage) M='Cách dùng: coltex edition [standard | full]' ;;
+    port_usage) M='Cách dùng: coltex set-port <PORT> (hiện tại {port})' ;;
+    port_already) M='Đã dùng cổng {port}' ;;
+    port_switching) M='Đang chuyển ColTex sang cổng {port} (tạo lại container server)…' ;;
+    port_url_hint) M='COLTEX_URL trong .env vẫn là {url}; hãy cập nhật nếu liên kết cần dùng cổng mới.' ;;
     help) M='ColTex trên máy này. Chạy được từ bất kỳ thư mục nào:
 
   Vận hành
@@ -811,6 +876,7 @@ msg_vi() {
     coltex start | stop | restart
     coltex logs [dịch vụ]             theo dõi nhật ký (của máy chủ, hoặc postgres, compiler…)
     coltex version
+    coltex set-port <PORT>            đổi cổng lắng nghe (tạo lại container server)
 
   Cập nhật
     coltex update [PHIÊN BẢN]         lên bản phát hành mới nhất (hoặc PHIÊN BẢN, vd. v0.0.2, hoặc main)
@@ -865,6 +931,10 @@ msg_id() {
     edition_switching) M='Beralih ke edisi {edition} (mengunduh TeX Live)…' ;;
     done) M='Selesai.' ;;
     edition_usage) M='Penggunaan: coltex edition [standard | full]' ;;
+    port_usage) M='Penggunaan: coltex set-port <PORT> (saat ini {port})' ;;
+    port_already) M='Sudah di port {port}' ;;
+    port_switching) M='Memindahkan ColTex ke port {port} (membuat ulang kontainer server)…' ;;
+    port_url_hint) M='COLTEX_URL di .env masih {url}; perbarui jika tautan harus memakai port baru.' ;;
     help) M='ColTex di mesin ini. Dapat dijalankan dari mana saja:
 
   Menjalankan
@@ -872,6 +942,7 @@ msg_id() {
     coltex start | stop | restart
     coltex logs [layanan]             ikuti log (server, atau postgres, compiler…)
     coltex version
+    coltex set-port <PORT>            mengubah port yang didengarkan (membuat ulang kontainer server)
 
   Pembaruan
     coltex update [VERSI]             ke rilis terbaru (atau VERSI, mis. v0.0.2, atau main)
@@ -1342,6 +1413,27 @@ case "${1:-help}" in
     # Used by install.sh.
     shift
     deploy "$@"
+    ;;
+  set-port)
+    # A wrong or missing port only shows usage; the running port stays as it is.
+    old="$(get COLTEX_PORT)"; old="${old:-3690}"
+    new="${2:-}"
+    bad=0
+    case "$new" in '' | *[!0-9]* | 0*) bad=1 ;; esac
+    if [ "$bad" = 0 ]; then
+      [ "$#" -le 2 ] && [ "${#new}" -le 5 ] && [ "$new" -ge 1 ] && [ "$new" -le 65535 ] || bad=1
+    fi
+    if [ "$bad" = 1 ]; then T port_usage port="$old" >&2; exit 2; fi
+    if [ "$new" = "$old" ]; then T port_already port="$new"; exit 0; fi
+    setting COLTEX_PORT "$new"
+    T port_switching port="$new"
+    # No image pull: only the port mapping changed. Compose recreates just the server container
+    # (`coltex restart` would only restart the old one, with the old mapping).
+    quiet_bind
+    ensure_data
+    up server
+    case "$(get COLTEX_URL)" in *":$old" | *":$old/"*) T port_url_hint url="$(get COLTEX_URL)" ;; esac
+    T up url="http://localhost:$new"
     ;;
   edition)
     current="$(get COLTEX_EDITION)"

@@ -13,16 +13,15 @@
         --accent-ink: var(--primary, #0075f7);
         position: fixed; inset: 0; z-index: 1;
         display: grid; place-items: center; overflow: auto;
-        background: var(--background, Canvas); color: var(--ink);
+        background-color: var(--background, Canvas);
+        background-image: radial-gradient(
+          ellipse min(440px, 86vw) min(315px, 54vh) at 50% calc(50% - 42px),
+          color-mix(in srgb, var(--accent-ink) 11%, transparent), transparent
+        );
+        color: var(--ink);
         font: 14px/1.5 system-ui, sans-serif; text-align: center;
       }
       .dark #startup { color-scheme: dark }
-      #startup::before {
-        content: ""; position: absolute; inset: 0; pointer-events: none;
-        background-image: linear-gradient(currentColor 1px, transparent 1px), linear-gradient(90deg, currentColor 1px, transparent 1px);
-        background-size: 32px 32px; background-position: center; opacity: .055;
-        mask-image: radial-gradient(ellipse 480px 340px at center, black, transparent);
-      }
       #startup main {
         position: relative; display: grid; justify-items: center;
         box-sizing: border-box; padding: 24px; width: min(100%, 360px);

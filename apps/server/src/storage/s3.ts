@@ -2,6 +2,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { eachLimit, ProjectId, type FileEntry, type ProjectTree } from '@coltex/shared'
 import { BadRequestError, ConflictError, NotFoundError } from '../errors.ts'
+import { projectEntries, writeProjectEntries } from './create.ts'
 import { cleanPath, isTextPath } from './paths.ts'
 import type { S3Client, S3Object } from './s3-client.ts'
 import type { ProjectStore } from './types.ts'
@@ -87,9 +88,21 @@ export class S3ProjectStore implements ProjectStore {
   }
 
   async createProject(id: string, files: Map<string, string | Buffer>, folders: Iterable<string> = []): Promise<void> {
-    await this.s3.put(this.markerKey(id, ''), '')
-    await eachLimit([...folders].map(f => cleanPath(f)), 8, f => this.s3.put(this.markerKey(id, f), ''))
-    await eachLimit([...files], 8, ([p, content]) => this.s3.put(this.key(id, p), content))
+    const { explicit, entries } = projectEntries(files, folders)
+    if (await this.isFolder(id, '')) throw new ConflictError('Project already exists')
+    const attempted: string[] = []
+    const put = async (key: string, content: string | Buffer) => {
+      attempted.push(key)
+      await this.s3.put(key, content)
+    }
+    try {
+      await put(this.markerKey(id, ''), '')
+      await writeProjectEntries(explicit, f => put(this.markerKey(id, f), ''))
+      await writeProjectEntries([...entries], ([p, content]) => put(this.key(id, p), content))
+    } catch (err) {
+      await this.s3.deleteMany(attempted)
+      throw err
+    }
   }
 
   async deleteProject(id: string): Promise<void> {
@@ -131,6 +144,13 @@ export class S3ProjectStore implements ProjectStore {
     const object = await this.s3.head(this.key(id, p))
     if (!object) throw new NotFoundError(`File ${p} not found`)
     return object.etag || null
+  }
+
+  async checkFile(id: string, p: string): Promise<void> {
+    const clean = cleanPath(p)
+    if (await this.s3.head(this.key(id, clean))) return
+    if (await this.isFolder(id, clean)) throw new BadRequestError(`${p} is a folder`)
+    throw new NotFoundError(`File ${p} not found`)
   }
 
   async readFile(id: string, p: string): Promise<Buffer> {

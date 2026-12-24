@@ -9,10 +9,12 @@ import { config } from '../config.ts'
 import type { Db } from '../db/client.ts'
 import { projects, user } from '../db/schema.ts'
 import type { Deps } from '../deps.ts'
+import { StorageTotals } from '../storage/totals.ts'
 
 const startedAt = new Date()
 /** Summing storage walks every project, so the overview's polling reuses it for a while. */
 const STORAGE_TTL_MS = 60_000
+const STORAGE_SCAN_CONCURRENCY = 4
 
 async function countWhere(db: Db, table: typeof user | typeof projects, where?: ReturnType<typeof and>) {
   const [row] = await db.select({ n: count() }).from(table).where(where)
@@ -20,22 +22,12 @@ async function countWhere(db: Db, table: typeof user | typeof projects, where?: 
 }
 
 export const adminRoutes: FastifyPluginAsyncZod<Deps> = async (app, { db, store, queue, monitor }) => {
-  let storage: { at: number; bytes: number; files: number } | undefined
-
-  async function storageTotals() {
-    if (storage && Date.now() - storage.at < STORAGE_TTL_MS) return storage
-    let bytes = 0
-    let files = 0
-    for (const { id } of await db.select({ id: projects.id }).from(projects)) {
-      const tree = await store.listTree(id).catch(() => undefined)
-      for (const f of tree?.files ?? []) {
-        bytes += f.size
-        files++
-      }
-    }
-    storage = { at: Date.now(), bytes, files }
-    return storage
-  }
+  const storage = new StorageTotals({
+    listProjects: () => db.select({ id: projects.id }).from(projects),
+    store,
+    ttlMs: STORAGE_TTL_MS,
+    concurrency: STORAGE_SCAN_CONCURRENCY,
+  })
 
   async function pingDatabase(): Promise<number | null> {
     const started = Date.now()
@@ -59,7 +51,7 @@ export const adminRoutes: FastifyPluginAsyncZod<Deps> = async (app, { db, store,
       countWhere(db, user, and(gte(user.createdAt, new Date(now - 30 * day)))),
       countWhere(db, projects),
       countWhere(db, projects, and(gte(projects.updatedAt, new Date(now - 7 * day)))),
-      storageTotals(),
+      storage.get(),
       pingDatabase(),
       queue.stats().catch(() => ({ workers: 0, slots: 0, waiting: 0, active: 0, failed: 0, valkeyMs: null, containers: [] })),
       monitor.builds(new Date(now - day)),

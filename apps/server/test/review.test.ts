@@ -5,6 +5,8 @@ import { HocuspocusProvider } from '@hocuspocus/provider'
 import * as Y from 'yjs'
 import { TEXT_KEY, applyTrackedEdits, changesMap, commentsMap, relPos } from '@coltex/review'
 import type { ReviewState } from '@coltex/shared'
+import { commentThreads, projectDocs } from '../src/db/schema.ts'
+import { DocService } from '../src/collab/docs.ts'
 import { cookieFrom, createTestApp } from './helpers.ts'
 
 type TestApp = Awaited<ReturnType<typeof createTestApp>>
@@ -68,6 +70,19 @@ describe('review: comments and tracked changes', () => {
   after(async () => {
     for (const p of providers) p.destroy()
     await t?.close()
+  })
+
+  test('review skips reading live text when there are no changes or comments', async ctx => {
+    const conn = await t.collab.hocuspocus.openDirectConnection(`${projectId}/${docId}`)
+    const text: { toString(): string } = conn.document!.getText(TEXT_KEY)
+    const read = ctx.mock.method(text, 'toString')
+    try {
+      assert.deepEqual((await state()).changes, [])
+      assert.equal(read.mock.callCount(), 0)
+    } finally {
+      read.mock.restore()
+      await conn.disconnect()
+    }
   })
 
   test('tracked edits made by a client show up in the review state', async () => {
@@ -162,6 +177,115 @@ describe('review: comments and tracked changes', () => {
     const res = await api(owner, 'PUT', '/review/track-changes', { everyone: false, users: [viewerId, viewerId] })
     assert.deepEqual(res.json(), { everyone: false, users: [viewerId] })
     assert.deepEqual((await state()).trackChanges, { everyone: false, users: [viewerId] })
+  })
+
+  test('state builds line numbers and grouped messages across multiple documents', async () => {
+    const put = await t.app.inject({
+      method: 'PUT',
+      url: `/api/projects/${projectId}/files/multi.tex`,
+      headers: { cookie: owner, 'content-type': 'text/plain' },
+      payload: 'line one\nline two\nline three\nline four\nline five\n',
+    })
+    assert.equal(put.statusCode, 204)
+    const multiDocId = (await api(owner, 'GET', '/docs/resolve?path=multi.tex')).json().docId
+    const c = connect(owner, `${projectId}/${multiDocId}`)
+    await waitFor(c.synced, 'multi sync')
+    applyTrackedEdits(c.doc, [
+      { fromA: 18, toA: 18, insert: 'NEW ' },
+      { fromA: 34, toA: 38, insert: '' },
+    ], 'owner-id', Date.now())
+    await waitFor(async () => (await state()).changes.filter(ch => ch.docId === multiDocId).length === 2, 'multi changes')
+    const a = (await api(owner, 'POST', '/review/threads', {
+      docId: multiDocId, start: relPos(c.text, 18, 0), end: relPos(c.text, 24, -1), content: 'First thread',
+    })).json().id
+    const b = (await api(owner, 'POST', '/review/threads', {
+      docId: multiDocId, start: relPos(c.text, 33, 0), end: relPos(c.text, 37, -1), content: 'Second thread',
+    })).json().id
+    await api(owner, 'POST', `/review/threads/${a}/messages`, { content: 'Reply one' })
+    await waitFor(async () => (await state()).threads.find(th => th.id === b)?.quote === 'line', 'both anchors')
+    const s = await state()
+    assert.deepEqual(
+      s.changes.filter(ch => ch.docId === multiDocId).map(ch => [ch.path, ch.line, ch.text]),
+      [['multi.tex', 3, 'NEW '], ['multi.tex', 4, 'four']],
+    )
+    const ta = s.threads.find(th => th.id === a)!
+    const tb = s.threads.find(th => th.id === b)!
+    assert.equal(ta.line, 3)
+    assert.equal(ta.quote, 'NEW li')
+    assert.deepEqual(ta.messages.map(m => m.content), ['First thread', 'Reply one'])
+    assert.equal(tb.line, 4)
+    assert.equal(tb.quote, 'line')
+    assert.deepEqual(tb.messages.map(m => m.content), ['Second thread'])
+    await api(owner, 'DELETE', '/files/multi.tex')
+  })
+
+  test('state batches persisted offline documents and keeps only the ones with review data', async () => {
+    const created = await t.app.inject({ method: 'POST', url: '/api/projects', headers: { cookie: owner }, payload: { name: 'Offline batch' } })
+    const project = created.json().id as string
+    try {
+      const ownerId = (await t.app.inject({ method: 'GET', url: '/api/auth/get-session', headers: { cookie: owner } })).json().user.id as string
+      const rows = []
+      for (let i = 0; i < 120; i++) {
+        const doc = new Y.Doc()
+        const ytext = doc.getText(TEXT_KEY)
+        const text = `line one ${i}\nline two\nline three\n`
+        ytext.insert(0, text)
+        if (i === 70) {
+          changesMap(doc).set('offline-change', { type: 'insert', start: relPos(ytext, 5, 0), end: relPos(ytext, 8, -1), userId: ownerId, ts: Date.now() })
+          commentsMap(doc).set('offline-thread', { start: relPos(ytext, 12, 0), end: relPos(ytext, 16, -1) })
+        }
+        rows.push({ id: `offline-${i}`, projectId: project, path: `f${i}.tex`, state: Y.encodeStateAsUpdate(doc) })
+        doc.destroy()
+      }
+      await t.db.insert(projectDocs).values(rows)
+      await t.store.writeFile(project, 'f70.tex', 'line one 70\nline two\nline three\n')
+      await t.db.insert(commentThreads).values({ id: 'offline-thread', projectId: project, docId: 'offline-70', createdBy: ownerId })
+      const res = await t.app.inject({ method: 'GET', url: `/api/projects/${project}/review`, headers: { cookie: owner } })
+      assert.equal(res.statusCode, 200, res.body)
+      const data = res.json() as ReviewState
+      assert.deepEqual(data.changes.map(c => [c.docId, c.path, c.line, c.text]), [['offline-70', 'f70.tex', 1, 'one']])
+      assert.deepEqual(data.threads.map(th => [th.docId, th.path, th.line, th.quote]), [['offline-70', 'f70.tex', 2, 'line']])
+    } finally {
+      await t.app.inject({ method: 'DELETE', url: `/api/projects/${project}`, headers: { cookie: owner } })
+    }
+  })
+
+  test('review picks up unsaved changes in a document opened during a batch read', async ctx => {
+    const headers = { cookie: owner }
+    const created = await t.app.inject({ method: 'POST', url: '/api/projects', headers, payload: { name: 'Joining review' } })
+    const project = created.json().id
+    const documents = Array.from({ length: 51 }, (_, i) => ({
+      id: 'join' + i, projectId: project, path: 'join' + i + '.tex',
+    }))
+    await t.db.insert(projectDocs).values(documents)
+    const states = DocService.prototype.states
+    const hp = t.collab.hocuspocus
+    const connections: Awaited<ReturnType<typeof hp.openDirectConnection>>[] = []
+    const joining: string[] = []
+    const read = ctx.mock.method(DocService.prototype, 'states', async function (this: DocService, ids: readonly string[]) {
+      const rows = await states.call(this, ids)
+      joining.push(ids[0]!)
+      // While the second batch is in flight, open one file from each batch.
+      if (joining.length === 2) {
+        for (const id of joining) {
+          await t.store.writeFile(project, id + '.tex', 'Original')
+          const connection = await hp.openDirectConnection(project + '/' + id)
+          connections.push(connection)
+          applyTrackedEdits(connection.document!, [{ fromA: 0, toA: 0, insert: 'live' }], 'owner-id', Date.now())
+        }
+      }
+      return rows
+    })
+    try {
+      const res = await t.app.inject({ method: 'GET', url: '/api/projects/' + project + '/review', headers })
+      assert.equal(res.statusCode, 200, res.body)
+      assert.equal(read.mock.callCount(), 2)
+      assert.deepEqual((res.json() as ReviewState).changes.map(c => [c.docId, c.text]), joining.map(id => [id, 'live']))
+    } finally {
+      read.mock.restore()
+      for (const connection of connections) await connection.disconnect()
+      await t.app.inject({ method: 'DELETE', url: '/api/projects/' + project, headers })
+    }
   })
 
   test('reviewers can only suggest: tracked edits sync, untracked ones are refused', async () => {

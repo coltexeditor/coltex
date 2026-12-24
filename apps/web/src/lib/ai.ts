@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { MAX_AI_QUOTES, MAX_AI_QUOTE_CHARS, type AiQuote } from '@coltex/shared'
 import type { AiApplyBody, AiMessageBody, AiPreference, AiSaveProposedSkill, AiStatus, AiStreamEvent, CompileResult, ThinkingLevel } from '@coltex/shared'
 import { toast } from 'sonner'
@@ -104,15 +104,75 @@ export function quotesFit(items: AiQuote[]) {
   return false
 }
 
+export type AiChatSnapshot = {
+  state: ChatState | undefined
+  error: string | undefined
+  busy: boolean
+}
+
+export type AiChatStore = {
+  getSnapshot(): AiChatSnapshot
+  subscribe(listener: () => void): () => void
+}
+
+/** Subscribe to the full session state only inside the component that renders the conversation. */
+export function useAiChat(session: AiChatStore): AiChatSnapshot {
+  return useSyncExternalStore(session.subscribe, session.getSnapshot, session.getSnapshot)
+}
+
+/** Subscribe to one derived field, so unrelated streaming text does not re-render the caller. */
+export function useAiSessionSelector<T>(session: AiChatStore, select: (snapshot: AiChatSnapshot) => T): T {
+  const selectRef = useRef(select)
+  selectRef.current = select
+  const cache = useRef<{ snapshot: AiChatSnapshot; value: T } | undefined>(undefined)
+  const getSelection = useCallback(() => {
+    const snapshot = session.getSnapshot()
+    const cached = cache.current
+    if (cached && cached.snapshot === snapshot) return cached.value
+    const value = selectRef.current(snapshot)
+    if (cached && Object.is(cached.value, value)) {
+      cache.current = { snapshot, value: cached.value }
+      return cached.value
+    }
+    cache.current = { snapshot, value }
+    return value
+  }, [session.getSnapshot])
+  return useSyncExternalStore(session.subscribe, getSelection, getSelection)
+}
+
+function useChatStore() {
+  const snapshotRef = useRef<AiChatSnapshot>({ state: undefined, error: undefined, busy: false })
+  const listeners = useRef(new Set<() => void>())
+  const publish = useCallback((patch: Partial<AiChatSnapshot>) => {
+    const prev = snapshotRef.current
+    const next = { ...prev, ...patch }
+    if (next.state === prev.state && next.error === prev.error && next.busy === prev.busy) return
+    snapshotRef.current = next
+    for (const listener of [...listeners.current]) listener()
+  }, [])
+  const getSnapshot = useCallback(() => snapshotRef.current, [])
+  const subscribe = useCallback((listener: () => void) => {
+    listeners.current.add(listener)
+    return () => {
+      listeners.current.delete(listener)
+    }
+  }, [])
+  const setState = useCallback((next: ChatState | undefined | ((prev: ChatState | undefined) => ChatState | undefined)) => {
+    const prev = snapshotRef.current.state
+    publish({ state: typeof next === 'function' ? next(prev) : next })
+  }, [publish])
+  const setError = useCallback((error: string | undefined) => publish({ error }), [publish])
+  const setBusy = useCallback((busy: boolean) => publish({ busy }), [publish])
+  return { getSnapshot, subscribe, setState, setError, setBusy }
+}
+
 /**
  * The user's conversation with the assistant about this project. Updates
  * arrive over server-sent events; the first event is always a full snapshot,
  * so reconnecting (EventSource retries on its own) resynchronises.
  */
 export function useAiSession(projectId: string, enabled: boolean, onBuilt?: (compile: CompileResult) => void) {
-  const [state, setState] = useState<ChatState>()
-  const [error, setError] = useState<string>()
-  const [busy, setBusy] = useState(false)
+  const { getSnapshot, subscribe, setState, setError, setBusy } = useChatStore()
   // Bumped after "new chat": the server replaced the session, so resubscribe.
   const [epoch, setEpoch] = useState(0)
 
@@ -135,7 +195,7 @@ export function useAiSession(projectId: string, enabled: boolean, onBuilt?: (com
       stop()
       batcher.dispose()
     }
-  }, [projectId, enabled, epoch])
+  }, [projectId, enabled, epoch, setState])
 
   const guard = useCallback(async <T,>(action: () => Promise<T>): Promise<T | undefined> => {
     setError(undefined)
@@ -148,7 +208,7 @@ export function useAiSession(projectId: string, enabled: boolean, onBuilt?: (com
     } finally {
       setBusy(false)
     }
-  }, [])
+  }, [setBusy, setError])
 
   const send = useCallback((body: AiMessageBody) => guard(() => api.aiSend(projectId, { ...body, language: getLocale() })), [guard, projectId])
   const abort = useCallback(() => guard(() => api.aiAbort(projectId)), [guard, projectId])
@@ -159,7 +219,7 @@ export function useAiSession(projectId: string, enabled: boolean, onBuilt?: (com
         setState(await api.aiReset(projectId))
         setEpoch(n => n + 1)
       }),
-    [guard, projectId],
+    [guard, projectId, setState],
   )
   /** Reopen a saved conversation (the server switches the session; resubscribe like a new chat). */
   const open = useCallback(
@@ -168,7 +228,7 @@ export function useAiSession(projectId: string, enabled: boolean, onBuilt?: (com
         setState(await api.aiOpenConversation(projectId, conversation))
         setEpoch(n => n + 1)
       }),
-    [guard, projectId],
+    [guard, projectId, setState],
   )
   /** Delete a saved conversation; when it is the open one, the server starts a new one. */
   const remove = useCallback(
@@ -192,7 +252,7 @@ export function useAiSession(projectId: string, enabled: boolean, onBuilt?: (com
     [guard, projectId],
   )
 
-  return { state, error, busy, setError, send, abort, discard, reset, open, remove, compact, conversations, rename, skillMenu, saveSkill, apply, undo }
+  return { getSnapshot, subscribe, send, abort, discard, reset, open, remove, compact, conversations, rename, skillMenu, saveSkill, apply, undo }
 }
 
 export type AiSessionHandle = ReturnType<typeof useAiSession>
@@ -202,9 +262,7 @@ export type AiSessionHandle = ReturnType<typeof useAiSession>
  * write skills. Like `useAiSession`, without a project or a draft.
  */
 export function useSkillChat() {
-  const [state, setState] = useState<ChatState>()
-  const [error, setError] = useState<string>()
-  const [busy, setBusy] = useState(false)
+  const { getSnapshot, subscribe, setState, setError, setBusy } = useChatStore()
   const [epoch, setEpoch] = useState(0)
 
   useEffect(() => {
@@ -214,7 +272,7 @@ export function useSkillChat() {
       stop()
       batcher.dispose()
     }
-  }, [epoch])
+  }, [epoch, setState])
 
   const guard = useCallback(async <T,>(action: () => Promise<T>): Promise<T | undefined> => {
     setError(undefined)
@@ -227,7 +285,7 @@ export function useSkillChat() {
     } finally {
       setBusy(false)
     }
-  }, [])
+  }, [setBusy, setError])
 
   const send = useCallback((body: AiMessageBody) => guard(() => api.skillChatSend({ ...body, language: getLocale() })), [guard])
   const abort = useCallback(() => guard(() => api.skillChatAbort()), [guard])
@@ -239,10 +297,10 @@ export function useSkillChat() {
         setEpoch(n => n + 1)
         return next
       }),
-    [guard],
+    [guard, setState],
   )
   /** Save a drafted skill (errors go to the caller: a name clash asks whether to replace). */
   const saveSkill = useCallback((item: string, body: AiSaveProposedSkill) => api.skillChatSave(item, body), [])
 
-  return { state, error, busy, send, abort, reset, saveSkill }
+  return { getSnapshot, subscribe, send, abort, reset, saveSkill }
 }

@@ -5,7 +5,7 @@ import { and, asc, eq, exists, inArray, or, sql } from 'drizzle-orm'
 import { customAlphabet } from 'nanoid'
 import type { z } from 'zod'
 import { TARGETS } from '@coltex/convert'
-import { EngineSetting, TemplateField, type ProjectTemplateState, type TemplateAudience, type TemplateBody, type TemplateInfo } from '@coltex/shared'
+import { eachLimit, EngineSetting, TemplateField, type ProjectTemplateState, type TemplateAudience, type TemplateBody, type TemplateInfo } from '@coltex/shared'
 import type { CollabHooks } from '../collab/server.ts'
 import type { Db } from '../db/client.ts'
 import { projectTemplates, projects, templateGroups, templateUsers, user, userGroupMembers, userGroups } from '../db/schema.ts'
@@ -14,6 +14,7 @@ import type { ProjectStore } from '../storage/types.ts'
 import type { ProjectContent } from './service.ts'
 
 const newTemplateId = customAlphabet('0123456789abcdefghijklmnopqrstuvwxyz', 12)
+const FILE_READ_CONCURRENCY = 8
 
 type Viewer = { id: string; role?: string | null }
 
@@ -183,8 +184,11 @@ export class TemplateService {
     const builtin = (await this.loadBuiltins()).find(b => b.id === templateId)
     if (builtin) {
       const tree = await walk(builtin.dir)
-      const files = new Map<string, Buffer>()
-      for (const f of tree.files) files.set(f, await fs.readFile(path.join(builtin.dir, f)))
+      const buffers = new Array<Buffer>(tree.files.length)
+      await eachLimit(tree.files, FILE_READ_CONCURRENCY, async (f, index) => {
+        buffers[index] = await fs.readFile(path.join(builtin.dir, f))
+      })
+      const files = new Map(tree.files.map((f, index) => [f, buffers[index]!]))
       return { files, folders: tree.folders, rootFile: builtin.rootFile, engine: builtin.engine }
     }
     const [row] = await this.db
@@ -197,8 +201,11 @@ export class TemplateService {
     // What people see in the template's editor, not what was last saved.
     await this.collab.flushProject(project.id)
     const tree = await this.store.listTree(project.id)
-    const files = new Map<string, Buffer>()
-    for (const f of tree.files) files.set(f.path, await this.store.readFile(project.id, f.path))
+    const buffers = new Array<Buffer>(tree.files.length)
+    await eachLimit(tree.files, FILE_READ_CONCURRENCY, async (f, index) => {
+      buffers[index] = await this.store.readFile(project.id, f.path)
+    })
+    const files = new Map(tree.files.map((f, index) => [f.path, buffers[index]!]))
     return { files, folders: tree.folders, rootFile: project.rootFile, engine: project.engine, spellCheckLanguage: project.spellCheckLanguage }
   }
 

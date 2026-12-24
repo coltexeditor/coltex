@@ -155,6 +155,121 @@ describe('compile options, sources, spelling', () => {
     assert.deepEqual(paths, ['chapters/intro.tex', 'main.tex', 'refs.bib'])
   })
 
+  test('source versions skip unchanged reads and reflect external, live and tree changes', async ctx => {
+    const base = `/api/projects/${id}`
+    const get = (query: string) => t.app.inject({ method: 'GET', url: `${base}/sources${query}`, headers: { cookie: admin } })
+    const put = (path: string, body: string) =>
+      t.app.inject({ method: 'PUT', url: `${base}/files/${path}`, headers: { cookie: admin, 'content-type': 'text/plain' }, payload: body })
+    const del = (path: string) => t.app.inject({ method: 'DELETE', url: `${base}/files/${path}`, headers: { cookie: admin } })
+    const created = ['cache-live.tex', 'cache-ext.tex', 'cache-file.tex']
+    ctx.after(async () => {
+      for (const path of [...created, 'cache-added.tex', 'cache-moved.tex']) await del(path)
+    })
+    assert.equal((await put('cache-live.tex', 'base\n')).statusCode, 204)
+    assert.equal((await put('cache-ext.tex', 'external\n')).statusCode, 204)
+    assert.equal((await put('cache-file.tex', 'one\n')).statusCode, 204)
+
+    const first = await get('?include=text')
+    assert.equal(first.statusCode, 200, first.body)
+    const v0 = first.json().version as string
+    assert.ok(v0)
+    assert.ok((first.json().files as { path: string }[]).some(f => f.path === 'cache-file.tex'))
+
+    // The same version returns no files and does not read storage.
+    const origRead = t.store.readFile.bind(t.store)
+    let reads = 0
+    ;(t.store as { readFile: typeof t.store.readFile }).readFile = async (...args) => {
+      reads++
+      return origRead(...args)
+    }
+    try {
+      const unchanged = await get(`?include=text&version=${encodeURIComponent(v0)}`)
+      assert.deepEqual(unchanged.json(), { files: [], version: v0, notModified: true })
+      assert.equal(reads, 0)
+    } finally {
+      ;(t.store as { readFile: typeof t.store.readFile }).readFile = origRead
+    }
+
+    // The tex variant has its own version.
+    const tex = await get('?include=tex')
+    assert.ok(tex.json().version)
+    assert.notEqual(tex.json().version, v0)
+
+    // A disk write outside collaboration (external modification) invalidates the corpus.
+    await t.store.writeFile(id, 'cache-ext.tex', 'external changed\n')
+    const external = await get(`?include=text&version=${encodeURIComponent(v0)}`)
+    const v1 = external.json().version as string
+    assert.notEqual(v1, v0)
+    assert.equal(external.json().notModified, undefined)
+    assert.match(external.json().files.find((f: { path: string }) => f.path === 'cache-ext.tex').content, /external changed/)
+
+    // An edit in the live collaborative document is flushed and included.
+    const liveDocId = (await t.app.inject({ method: 'GET', url: `${base}/docs/resolve?path=cache-live.tex`, headers: { cookie: admin } })).json().docId as string
+    const adminId = (await t.app.inject({ method: 'GET', url: '/api/auth/get-session', headers: { cookie: admin } })).json().user.id as string
+    await t.collab.editDoc(id, liveDocId, adminId, doc => {
+      const ytext = doc.getText('content')
+      ytext.delete(0, ytext.length)
+      ytext.insert(0, 'live changed\n')
+    })
+    const live = await get(`?include=text&version=${encodeURIComponent(v1)}`)
+    const v2 = live.json().version as string
+    assert.notEqual(v2, v1)
+    assert.equal(live.json().files.find((f: { path: string }) => f.path === 'cache-live.tex').content, 'live changed\n')
+
+    // Adding, moving and deleting files each produce a new version.
+    assert.equal((await put('cache-added.tex', 'added\n')).statusCode, 204)
+    const added = await get(`?include=text&version=${encodeURIComponent(v2)}`)
+    const v3 = added.json().version as string
+    assert.notEqual(v3, v2)
+    assert.ok(added.json().files.some((f: { path: string }) => f.path === 'cache-added.tex'))
+    const moved = await t.app.inject({ method: 'POST', url: `${base}/move`, headers: { cookie: admin }, payload: { from: 'cache-added.tex', to: 'cache-moved.tex' } })
+    assert.equal(moved.statusCode, 204)
+    const afterMove = await get(`?include=text&version=${encodeURIComponent(v3)}`)
+    const v4 = afterMove.json().version as string
+    assert.notEqual(v4, v3)
+    assert.ok(afterMove.json().files.some((f: { path: string }) => f.path === 'cache-moved.tex'))
+    assert.ok(!afterMove.json().files.some((f: { path: string }) => f.path === 'cache-added.tex'))
+    assert.equal((await del('cache-moved.tex')).statusCode, 204)
+    const afterDelete = await get(`?include=text&version=${encodeURIComponent(v4)}`)
+    assert.notEqual(afterDelete.json().version, v4)
+    assert.ok(!afterDelete.json().files.some((f: { path: string }) => f.path === 'cache-moved.tex'))
+  })
+
+  test('without storage versions, search rereads sources and replacement checks the full text', async ctx => {
+    const base = `/api/projects/${id}`
+    const path = 'lookahead.tex'
+    const headers = { cookie: admin }
+    const listTree = t.store.listTree.bind(t.store)
+    ctx.mock.method(t.store, 'listTree', async (projectId: string) => {
+      const tree = await listTree(projectId)
+      for (const file of tree.files) if (file.path === path) delete file.version
+      return tree
+    })
+    const search = async () => {
+      const res = await t.app.inject({ method: 'GET', url: `${base}/sources?include=text`, headers })
+      assert.equal(res.statusCode, 200, res.body)
+      assert.equal(res.json().version, undefined)
+      const file = res.json().files.find((f: { path: string }) => f.path === path)
+      assert.ok(file.revision)
+      return file
+    }
+    const replace = async (revision: string) => {
+      const edits = [{ from: 0, to: 3, expected: 'foo', insert: 'new' }]
+      const payload = { files: [{ path, revision, edits }] }
+      return (await t.app.inject({ method: 'POST', url: `${base}/replace`, headers, payload })).json()
+    }
+    await t.store.writeFile(id, path, 'foo cat')
+    const first = await search()
+    await t.store.writeFile(id, path, 'foo dog')
+    // The slice still says "foo", but /foo(?= cat)/ no longer matches.
+    assert.deepEqual(await replace(first.revision), { replaced: 0, skipped: [path] })
+    const fresh = await search()
+    assert.equal(fresh.content, 'foo dog')
+    assert.deepEqual(await replace(fresh.revision), { replaced: 1, skipped: [] })
+    assert.equal((await search()).content, 'new dog')
+    await t.app.inject({ method: 'DELETE', url: `${base}/files/${path}`, headers })
+  })
+
   test('project-wide replace edits checked ranges and skips files that changed', async () => {
     const put = (path: string, body: string) =>
       t.app.inject({ method: 'PUT', url: `/api/projects/${id}/files/${path}`, headers: { cookie: admin, 'content-type': 'text/plain' }, payload: body })

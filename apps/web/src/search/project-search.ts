@@ -29,6 +29,16 @@ export type SearchMatch = {
   named?: Record<string, string | undefined>
 }
 
+export type SearchResult = { matches: SearchMatch[]; truncated: boolean }
+export type SearchWorkerRequest = {
+  id: number
+  /** Present when the worker's corpus must be loaded or replaced; omitted for queries on the loaded corpus. */
+  files?: { path: string; content: string }[]
+  options: SearchOptions
+  limit?: number
+}
+export type SearchWorkerResponse = { id: number; result: SearchResult } | { id: number; error: string }
+
 const WORD_CHAR = '(?![\\p{sc=Han}\\p{sc=Hiragana}\\p{sc=Katakana}\\p{sc=Hangul}])[\\p{L}\\p{N}_]'
 
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -67,7 +77,7 @@ export function searchFiles(
   files: { path: string; content: string }[],
   options: SearchOptions,
   limit = 2000,
-): { matches: SearchMatch[]; truncated: boolean } {
+): SearchResult {
   const matches: SearchMatch[] = []
   if (!options.query) return { matches, truncated: false }
   const pattern = buildPattern(options)

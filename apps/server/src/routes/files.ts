@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod'
 import { z } from 'zod'
 import { eachLimit, METADATA_BATCH_BYTES, METADATA_BATCH_FILES, METADATA_SOURCE, ProjectId, ProjectSources, ReplaceBody, ReplaceResult, SourcesQuery } from '@coltex/shared'
@@ -13,6 +14,25 @@ const SOURCE_FILE = /\.(tex|ltx)$/i
 /** What the project search looks through. */
 const SEARCHABLE_FILE = /\.(tex|ltx|bib|sty|cls|bst|bbx|cbx|dtx|ins|txt|md|cfg|def)$/i
 const MAX_SOURCE_BYTES = 5 * 1024 * 1024
+
+/** A cheap metadata fingerprint: changed paths, sizes, mtimes or storage versions invalidate cached search text. */
+function sourcesVersion(include: 'tex' | 'text', files: { path: string; size: number; modifiedAt?: number; version?: string }[]): string | undefined {
+  const hash = createHash('sha256')
+  hash.update(include).update('\0')
+  for (const f of files) {
+    if (!f.version) return undefined
+    hash.update(f.path).update('\0')
+      .update(String(f.size)).update('\0')
+      .update(String(f.modifiedAt ?? '')).update('\0')
+      .update(f.version ?? '').update('\n')
+  }
+  return hash.digest('base64url')
+}
+
+// A whole-word or regex match can become invalid even when the matched slice is unchanged.
+function searchRevision(text: string, version?: string): string {
+  return createHash('sha256').update(version ?? '').update('\0').update(text).digest('base64url')
+}
 
 const IMAGE_TYPES: Record<string, string> = {
   png: 'image/png',
@@ -109,11 +129,17 @@ export const fileRoutes: FastifyPluginAsyncZod<Deps> = async (app, { projects, s
     const { files } = await store.listTree(id)
     const pattern = req.query.include === 'text' ? SEARCHABLE_FILE : SOURCE_FILE
     const wanted = files.filter(f => !f.binary && pattern.test(f.path) && f.size <= MAX_SOURCE_BYTES)
+    const version = sourcesVersion(req.query.include, wanted)
+    reply.header('cache-control', 'no-store')
+    if (version && req.query.version === version) return { files: [], version, notModified: true }
     const sources: ProjectSources['files'] = []
-    await eachLimit(wanted, 6, async ({ path }, index) => {
-      if (!reply.raw.destroyed) sources[index] = { path, content: (await store.readFile(id, path)).toString('utf8') }
+    await eachLimit(wanted, 6, async (file, index) => {
+      if (reply.raw.destroyed) return
+      const content = (await store.readFile(id, file.path)).toString('utf8')
+      const revision = req.query.include === 'text' ? searchRevision(content, file.version) : undefined
+      sources[index] = { path: file.path, content, revision }
     })
-    return { files: sources }
+    return { files: sources, version }
   })
 
   // Project-wide replace. The edits go into each file's live document (so open
@@ -126,10 +152,10 @@ export const fileRoutes: FastifyPluginAsyncZod<Deps> = async (app, { projects, s
       const { id } = req.params
       const user = requireUser(req)
       await projects.requireAccess(id, user.id, 'editor')
-      const { files } = await store.listTree(id)
-      const existing = new Set(files.filter(f => !f.binary).map(f => f.path))
       // A bulk change: keep the state before it as a version of its own.
       await history.checkpoint(id)
+      const { files } = await store.listTree(id)
+      const existing = new Map(files.filter(f => !f.binary).map(f => [f.path, f.version]))
       let replaced = 0
       const skipped: string[] = []
       for (const file of req.body.files) {
@@ -143,6 +169,7 @@ export const fileRoutes: FastifyPluginAsyncZod<Deps> = async (app, { projects, s
         const done = await collab.editDoc(id, docId, user.id, doc => {
           const ytext = doc.getText(TEXT_KEY)
           const text = ytext.toString()
+          if (file.revision !== undefined && searchRevision(text, existing.get(path)) !== file.revision) return 0
           for (let i = 0; i < edits.length; i++) {
             const e = edits[i]!
             const overlaps = i > 0 && e.to > edits[i - 1]!.from
@@ -180,7 +207,7 @@ export const fileRoutes: FastifyPluginAsyncZod<Deps> = async (app, { projects, s
       await projects.requireAccess(req.params.id, requireUser(req).id, 'viewer')
       const path = cleanPath(req.query.path)
       if (!isTextPath(path)) throw new BadRequestError(`${path} is not a text file`)
-      await store.readFile(req.params.id, path) // 404 if it does not exist
+      await store.checkFile(req.params.id, path) // 404 if it does not exist; no full content read
       return { docId: await collab.resolveDoc(req.params.id, path) }
     },
   )

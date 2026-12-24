@@ -97,3 +97,63 @@ test('disposing drops buffered deltas without applying them', () => {
   callbacks.shift()!()
   assert.equal(applied, 0)
 })
+
+
+test('applyAiEvents merges consecutive deltas per id and matches reduceAiEvent for mixed sequences', () => {
+  const base = state([
+    { kind: 'user', id: 'u', text: 'q', attachments: [] },
+    { kind: 'assistant', id: 'a', text: 'A' },
+    { kind: 'assistant', id: 'b', text: 'B' },
+    { kind: 'assistant', id: 'c', text: 'C' },
+  ])
+  const events: AiStreamEvent[] = [
+    delta('a', '1'), delta('b', '2'), delta('a', '3'), delta('b', '4'), delta('missing', 'x'),
+    { type: 'phase', phase: 'replying' },
+    delta('a', '5'),
+    { type: 'changes', changes: { files: [] } },
+    delta('b', '6'), delta('c', '7'),
+    { type: 'item', item: { kind: 'assistant', id: 'a', text: 'replaced' } },
+    delta('a', '8'),
+    { type: 'running', running: false },
+    delta('a', 'late'),
+    { type: 'snapshot', state: state([{ kind: 'assistant', id: 'a', text: 'S' }]) },
+    delta('a', '9'), delta('unknown', 'z'),
+    { type: 'built', compile: { buildId: 'b', status: 'success', outputFiles: [], diagnostics: [], durationMs: 1 } } as AiStreamEvent,
+  ]
+  const expected = events.reduce<ChatState | undefined>((current, event) => reduceAiEvent(current, event), base)
+  assert.deepEqual(applyAiEvents(base, events), expected)
+  assert.deepEqual(applyAiEvents(undefined, events), expected)
+})
+
+test('applyAiEvents keeps unchanged items and unchanged state references', () => {
+  const base = state([
+    { kind: 'assistant', id: 'a', text: 'A' },
+    { kind: 'assistant', id: 'b', text: 'B' },
+  ])
+  const next = applyAiEvents(base, [delta('a', '1'), delta('a', '2')])!
+  assert.notEqual(next, base)
+  assert.notEqual(next.items, base.items)
+  assert.equal(next.items[1], base.items[1])
+  assert.equal(next.items[0]!.text, 'A12')
+  assert.equal(applyAiEvents(base, [delta('missing', 'x')]), base)
+  assert.equal(applyAiEvents(undefined, [delta('a', 'x')]), undefined)
+  // A delta run before a snapshot is ignored, and deltas after it attach to the snapshot.
+  const snap = state([{ kind: 'assistant', id: 'a', text: 'new' }])
+  const after = applyAiEvents(undefined, [delta('a', 'ignored'), { type: 'snapshot', state: snap }, delta('a', '!')])!
+  assert.equal(after.items[0]!.text, 'new!')
+})
+
+test('applyAiEvents preserves unicode, newlines, code fences and interleaved ids', () => {
+  const base = state([{ kind: 'assistant', id: 'a', text: '' }, { kind: 'assistant', id: 'b', text: '' }])
+  const partsA = ['中文', '\n', '```tex', '\n', 'x^2', '\n```']
+  const events: AiStreamEvent[] = []
+  for (let i = 0; i < partsA.length; i++) {
+    events.push(delta('a', partsA[i]!))
+    events.push(delta('b', String(i)))
+  }
+  const expected = events.reduce<ChatState | undefined>((current, event) => reduceAiEvent(current, event), base)
+  const actual = applyAiEvents(base, events)
+  assert.deepEqual(actual, expected)
+  assert.equal(actual!.items[0]!.text, partsA.join(''))
+  assert.equal(actual!.items[1]!.text, '012345')
+})

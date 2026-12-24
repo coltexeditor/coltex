@@ -660,6 +660,135 @@ test('references locate duplicates and only Build files exposes the generated bi
   await page.close()
 })
 
+test('typing, root directives, file switches and remote edits keep latest content and target', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  const base = new URL(url).origin
+  const project = await (await page.request.post(base + '/api/projects', { data: { name: 'Editor hot path' } })).json()
+  const put = (path: string, text: string) => page.request.put(base + `/api/projects/${project.id}/files/${path}`, {
+    data: text, headers: { 'content-type': 'text/plain' },
+  })
+  const doc = (name: string) => `\\documentclass{article}\n\\begin{document}\n${name}\n\\end{document}\n`
+  for (const [name, text] of [['main.tex', doc('main')], ['submission.tex', doc('submission')], ['sec.tex', doc('sec')]] as const) {
+    assert.equal((await put(name, text)).status(), 204)
+  }
+  const openFile = async (p: Page, name: string) => {
+    await p.locator('[data-tool=files]').getByRole('treeitem').filter({ hasText: name }).click()
+    await active(p, name).waitFor()
+  }
+  await page.goto(`${base}/#/project/${project.id}`)
+  const source = page.locator('.cm-content').first()
+  await source.waitFor()
+  await button(page, 'Compiled').waitFor()
+  assert.equal(await button(page, 'Preview out of date').count(), 0, 'first open is not an edit')
+
+  // A root directive typed just before Recompile must be used by the immediate build.
+  await source.click()
+  await page.keyboard.press('ControlOrMeta+Home')
+  await page.keyboard.type('% !TeX root = submission.tex\n')
+  const compiled = page.waitForResponse(r => r.url() === base + `/api/projects/${project.id}/compile`)
+  await button(page, 'Recompile').click()
+  assert.equal((await (await compiled).json()).rootFile, 'submission.tex')
+  await page.locator('button[aria-label="Recompile"][title="Compile target · submission.tex"]').first().waitFor()
+  await button(page, 'Compiled').waitFor()
+  assert.equal(await button(page, 'Preview out of date').count(), 0)
+
+  // Immediate switch after typing must not lose the last edit on the server.
+  await page.keyboard.press('ControlOrMeta+End')
+  await page.keyboard.type('\nLIVE_MARK')
+  await openFile(page, 'submission.tex')
+  let persisted = false
+  for (let i = 0; i < 40 && !persisted; i++) {
+    const body = await (await page.request.get(base + `/api/projects/${project.id}/files/main.tex`)).text()
+    persisted = body.includes('LIVE_MARK')
+    if (!persisted) await page.waitForTimeout(100)
+  }
+  assert.equal(persisted, true, 'last keystrokes persisted after switching')
+
+  // Return to main, close it, edit sec in another collaborator tab, then reopen it:
+  // the remote change marks the preview stale even though main was never edited again.
+  await openFile(page, 'main.tex')
+  await openFile(page, 'sec.tex')
+  await openFile(page, 'main.tex')
+  const other = await context.newPage()
+  t.after(() => other.close())
+  await other.goto(`${base}/#/project/${project.id}`)
+  await other.locator('.cm-content').first().waitFor()
+  await openFile(other, 'sec.tex')
+  const otherSource = other.locator('.cm-content').first()
+  await otherSource.click()
+  await other.keyboard.press('ControlOrMeta+End')
+  await other.keyboard.type('\nREMOTE_MARK')
+  let remotePersisted = false
+  for (let i = 0; i < 40 && !remotePersisted; i++) {
+    const body = await (await page.request.get(base + `/api/projects/${project.id}/files/sec.tex`)).text()
+    remotePersisted = body.includes('REMOTE_MARK')
+    if (!remotePersisted) await page.waitForTimeout(100)
+  }
+  assert.equal(remotePersisted, true)
+  await openFile(page, 'sec.tex')
+  await button(page, 'Preview out of date').waitFor()
+  const current = await page.locator('.cm-content').first().innerText()
+  assert.match(current, /REMOTE_MARK/)
+})
+
+test('identical paste keeps the preview current and real edits still auto compile', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  const base = new URL(url).origin
+  const project = await (await page.request.post(base + '/api/projects', { data: { name: 'Paste and compile' } })).json()
+  const text = '\\documentclass{article}\n\\begin{document}\nExample\n\\end{document}\n'
+  await host.store.writeFile(project.id, 'main.tex', text)
+  await page.addInitScript(key => localStorage.setItem(key, JSON.stringify({ autoCompile: true })), 'coltex:compile:' + project.id)
+  const endpoint = base + '/api/projects/' + project.id + '/compile'
+  let builds = 0
+  page.on('request', r => { if (r.url() === endpoint) builds++ })
+  await page.goto(base + '/#/project/' + project.id)
+  const source = page.locator('.cm-content').first()
+  const paste = async (value: string) => {
+    await source.click()
+    await page.keyboard.press('ControlOrMeta+a')
+    await source.evaluate((el, text) => {
+      const view = el.ownerDocument.defaultView!
+      const data = new view.DataTransfer()
+      data.setData('text/plain', text)
+      el.dispatchEvent(new view.ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+    }, value)
+  }
+  await button(page, 'Compiled').waitFor()
+  await paste(text)
+  await page.waitForTimeout(250)
+  assert.equal(await button(page, 'Preview out of date').count(), 0)
+  await page.waitForTimeout(2000)
+  assert.equal(builds, 1, 'no redundant automatic build')
+  const compiled = page.waitForResponse(r => r.url() === endpoint)
+  await paste(text.replace('Example', 'Changed'))
+  await button(page, 'Preview out of date').waitFor()
+  assert.equal((await compiled).status(), 200)
+  await button(page, 'Compiled').waitFor()
+  assert.equal(builds, 2)
+})
+
+test('main document candidates update after immediately switching away from a new fragment', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  const base = new URL(url).origin
+  const project = await (await page.request.post(base + '/api/projects', { data: { name: 'Switch targets' } })).json()
+  await host.store.writeFile(project.id, 'other.tex', '\\documentclass{article}\n')
+  await page.goto(base + '/#/project/' + project.id)
+  await button(page, 'Compiled').waitFor()
+  await page.locator('.cm-content').first().click()
+  await page.keyboard.press('ControlOrMeta+a')
+  await page.keyboard.insertText('Just a fragment')
+  await page.getByRole('treeitem').filter({ hasText: 'other.tex' }).click()
+  await active(page, 'other.tex').waitFor()
+  await button(page, 'Settings').click()
+  await page.getByRole('combobox', { name: 'Main document' }).click()
+  await page.getByRole('option', { name: 'other.tex' }).waitFor()
+  await page.getByRole('option', { name: 'main.tex' }).waitFor({ state: 'detached', timeout: 3000 })
+  assert.deepEqual(await page.getByRole('option').allTextContents(), ['Automatic', 'other.tex'])
+})
+
 test('project search invalidates edits immediately and never replaces a truncated result', async () => {
   const page = await editor()
   let reads = 0
@@ -699,6 +828,184 @@ test('project search invalidates edits immediately and never replaces a truncate
   await page.getByText('Replaced 1 match').first().waitFor()
   assert.deepEqual(writes, [{ files: [{ path: 'chapter.tex', edits: [{ from: 4, to: 8, expected: 'term', insert: 'new' }] }] }])
   await page.close()
+})
+
+test('project search reuses cached sources and refreshes them after edits and tree changes', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  let workers = 0
+  let searchWorkers = 0
+  page.on('worker', worker => {
+    workers++
+    if (worker.url().includes('search.worker')) searchWorkers++
+  })
+  const base = new URL(url).origin
+  const project = await (await page.request.post(base + '/api/projects', { data: { name: 'Search cache' } })).json()
+  await host.store.writeFile(project.id, 'main.tex', 'Alpha beta\ncolour color\n')
+  await host.store.writeFile(project.id, 'extra.tex', 'Alpha gamma\nalpha beta\n')
+  let fullResponses = 0
+  let notModified = 0
+  page.on('response', async res => {
+    if (!res.url().includes(`/api/projects/${project.id}/sources?include=text`)) return
+    const body = await res.json().catch(() => null) as { notModified?: boolean } | null
+    if (body?.notModified) notModified++
+    else fullResponses++
+  })
+  await page.goto(`${base}/#/project/${project.id}`)
+  const source = page.locator('.cm-content').first()
+  await source.waitFor()
+  await button(page, 'Search').click()
+  const query = page.getByPlaceholder('Search in project')
+  await query.fill('alpha')
+  await query.press('Enter')
+  await page.getByText('3 results · in 2 files').waitFor()
+  assert.equal(fullResponses, 1)
+  assert.equal(notModified, 0)
+  assert.ok(workers > 0, 'matching runs in a Web Worker')
+
+  // Changing options or the query reuses the cached corpus after a version check.
+  await button(page, 'Match case').click()
+  await page.getByText('1 result · in 1 file').waitFor()
+  await page.waitForTimeout(50)
+  assert.equal(fullResponses, 1)
+  assert.ok(notModified >= 1)
+  const unchangedBeforeRegex = notModified
+  await query.fill('(?<word>gamma)')
+  await button(page, 'Regular expression').click()
+  await page.getByText('1 result · in 1 file').waitFor()
+  await page.waitForTimeout(50)
+  assert.equal(fullResponses, 1)
+  assert.ok(notModified > unchangedBeforeRegex)
+  let replaceBody: { files: { path: string; edits: { from: number; to: number; expected: string; insert: string }[] }[] } | undefined
+  await page.route('**/replace', async route => {
+    replaceBody = route.request().postDataJSON()
+    await route.fulfill({ json: { replaced: 1, skipped: [] } })
+  })
+  await page.getByPlaceholder('Replace with').fill('$<word>!')
+  await button(page, 'Replace all').click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Replace all' }).click()
+  await page.getByText('Replaced 1 match').waitFor()
+  assert.deepEqual(replaceBody?.files.map(f => [f.path, f.edits.map(e => [e.expected, e.insert])]), [['extra.tex', [['gamma', 'gamma!']]]])
+
+  // Worker errors still reach the panel without falling back to stale results.
+  await query.fill('(')
+  await page.getByText(/Invalid regular expression/).waitFor()
+  await query.fill('alpha')
+  await page.getByText('1 result · in 1 file').waitFor()
+  await button(page, 'Regular expression').click()
+  await button(page, 'Match case').click()
+  await page.getByText('3 results · in 2 files').waitFor()
+  await page.waitForTimeout(50)
+  assert.equal(fullResponses, 1)
+
+  // A local edit is flushed by the server and invalidates the cached version.
+  await source.click()
+  await page.keyboard.press('ControlOrMeta+End')
+  await page.keyboard.type(' alpha local')
+  await page.waitForTimeout(400)
+  await query.fill('alpha local')
+  await query.press('Enter')
+  await page.locator('mark').filter({ hasText: 'alpha local' }).waitFor()
+  await page.waitForTimeout(50)
+  assert.equal(fullResponses, 2)
+
+  // A newly added file is discovered on the next search.
+  const added = await page.request.put(base + `/api/projects/${project.id}/files/added.tex`, {
+    data: 'alpha added\n', headers: { 'content-type': 'text/plain' },
+  })
+  assert.equal(added.status(), 204)
+  await query.fill('alpha added')
+  await query.press('Enter')
+  await page.locator('mark').filter({ hasText: 'alpha added' }).waitFor()
+  await page.waitForTimeout(50)
+  assert.equal(fullResponses, 3)
+  assert.equal(searchWorkers, 1, 'queries and corpus updates reuse the same worker')
+
+  // Closing and reopening the panel releases the cached corpus (a fresh request).
+  await page.getByRole('button', { name: 'Search', exact: true }).click()
+  await page.getByRole('button', { name: 'Search', exact: true }).click()
+  await query.waitFor()
+  await query.fill('alpha added')
+  await query.press('Enter')
+  await page.locator('mark').filter({ hasText: 'alpha added' }).waitFor()
+  await page.waitForTimeout(50)
+  assert.equal(fullResponses, 4)
+})
+
+test('project search refreshes on demand and skips stale whole-word replacements', async t => {
+  if (process.env.TEST_STORAGE === 's3') return t.skip('requires an in-place local edit')
+  const page = await context.newPage()
+  t.after(() => page.close())
+  const base = new URL(url).origin
+  const project = await (await page.request.post(base + '/api/projects', { data: { name: 'Search revision' } })).json()
+  const file = path.join(host.projectsDir, project.id, 'external.tex')
+  const write = async (text: string) => {
+    await fs.writeFile(file, text)
+    await fs.utimes(file, 1734000000, 1734000000)
+  }
+  await write('foo bar\n')
+  await page.goto(`${base}/#/project/${project.id}`)
+  await page.locator('.cm-content').first().waitFor()
+  await button(page, 'Search').click()
+  await button(page, 'Whole word').click()
+  await page.getByPlaceholder('Search in project').fill('foo')
+  const result = page.getByText('1 result · in 1 file')
+  await result.waitFor()
+  const refresh = page.waitForResponse(r => r.url().includes('/sources?include=text'))
+  await button(page, 'Search again').click()
+  assert.equal(new URL((await refresh).url()).searchParams.has('version'), false)
+  await result.waitFor()
+  await write('fooxbar\n')
+  await page.getByPlaceholder('Replace with').fill('new')
+  await button(page, 'Replace all').click()
+  const replace = page.waitForResponse(r => r.url().endsWith('/replace'))
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Replace all' }).click()
+  assert.deepEqual(await (await replace).json(), { replaced: 0, skipped: ['external.tex'] })
+  await page.getByText('No results').waitFor()
+  assert.equal(await fs.readFile(file, 'utf8'), 'fooxbar\n')
+
+  // A new query reuses the updated corpus and its matching revision.
+  await page.getByPlaceholder('Search in project').fill('fooxbar')
+  await result.waitFor()
+  await button(page, 'Replace all').click()
+  const retry = page.waitForResponse(r => r.url().endsWith('/replace'))
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Replace all' }).click()
+  assert.deepEqual(await (await retry).json(), { replaced: 1, skipped: [] })
+  await page.getByText('No results').waitFor()
+  assert.equal(await fs.readFile(file, 'utf8'), 'new\n')
+})
+
+test('project search cancels obsolete requests and ignores late results', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  const base = new URL(url).origin
+  const project = await (await page.request.post(base + '/api/projects', { data: { name: 'Search cancel' } })).json()
+  let calls = 0
+  await page.route('**/sources?include=text*', async route => {
+    calls++
+    if (calls === 1) {
+      await new Promise(r => setTimeout(r, 700))
+      await route.fulfill({ json: { files: [{ path: 'slow.tex', content: 'oldterm\n' }], version: 'v1' } }).catch(() => {})
+    } else {
+      await route.fulfill({ json: { files: [{ path: 'fast.tex', content: 'newterm\n' }], version: 'v2' } })
+    }
+  })
+  await page.goto(`${base}/#/project/${project.id}`)
+  await page.locator('.cm-content').first().waitFor()
+  await button(page, 'Search').click()
+  const query = page.getByPlaceholder('Search in project')
+  await query.fill('oldterm')
+  await query.press('Enter')
+  await page.getByText('Searching…').waitFor()
+  await query.fill('newterm')
+  await query.press('Enter')
+  await page.locator('mark').filter({ hasText: 'newterm' }).waitFor()
+  // Let the first request's delayed response arrive; it must not replace the latest result.
+  await page.waitForTimeout(900)
+  assert.equal(await page.locator('mark').filter({ hasText: 'newterm' }).count(), 1)
+  assert.equal(await page.locator('mark').filter({ hasText: 'oldterm' }).count(), 0)
+  assert.equal(await page.getByText('slow.tex').count(), 0)
+  assert.ok(calls >= 2)
 })
 
 test('the build status opens diagnostics and distinguishes success, warnings and failure', async t => {
@@ -1051,11 +1358,20 @@ test('Partial outline parsing keeps the last valid highlight and scrolling until
     `\\item \\textbf{Bold ${i}} with \\emph{italic ${i}} and $a_${i}^2 + b_${i} = \\frac{1}{2}$ and \\cite{ref${i}}.`,
     '\\end{itemize}',
   ].join('\n')).join('\n') + '\n'
+  // On a fast CPU the parser can finish before the outline's first 100 ms
+  // read. Slow only the initial paste so this test actually exercises Partial.
+  const cdp = await context.newCDPSession(page)
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 3 })
   // Observe both controls in the same frame, even if Partial is short-lived.
   const blocked = page.waitForFunction(([heading, breadcrumb]) =>
     heading.disabled && breadcrumb.disabled && heading.ownerDocument.querySelector('[data-tool=files] [title*="outline may be incomplete"]'),
     [await section5.elementHandle(), await crumb.elementHandle()], { timeout: 5000 })
-  await Promise.all([blocked, paste(complex)])
+  try {
+    await Promise.all([blocked, paste(complex)])
+  } finally {
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 })
+    await cdp.detach()
+  }
   await held(expected)
   await waitComplete()
   await held(expected)
@@ -1203,6 +1519,35 @@ test('a comment in the left panel reselects its source after switching tools', a
   await button(page, 'Review').click()
   await review.getByText('Check wording').click()
   assert.ok(await source.evaluate(el => el.ownerDocument.getSelection()?.toString().trim()))
+})
+
+test('Review ignores a slow response after a newer overview has arrived', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  const delayed = Promise.withResolvers<void>()
+  t.after(() => delayed.resolve())
+  let first = true
+  await page.route('**/projects/*/review', async route => {
+    const old = first
+    first = false
+    if (old) await delayed.promise
+    const change = { id: 'change', docId: 'chapter', path: 'chapter.tex', type: 'insert', line: 1,
+      text: 'Newest change', userId: 'owner', name: 'Owner', at: new Date().toISOString() }
+    await route.fulfill({ json: { changes: old ? [] : [change], threads: [], users: {}, trackChanges: { everyone: false, users: [] } } })
+  })
+  const started = page.waitForRequest(r => r.url().endsWith('/review'))
+  await page.goto(url)
+  await page.locator('.cm-content').first().waitFor()
+  await started
+  await button(page, 'Review').click()
+  await page.getByRole('tab', { name: /All files/ }).click()
+  const latest = page.locator('[data-review-list]').getByText('Newest change', { exact: false })
+  await latest.waitFor()
+  const response = page.waitForResponse(r => r.url().endsWith('/review'))
+  delayed.resolve()
+  await (await response).finished()
+  await page.waitForTimeout(200)
+  assert.equal(await latest.count(), 1)
 })
 
 test('Review keeps resolved comments at the bottom with separate scrolling and inline composers', async t => {
@@ -2437,6 +2782,59 @@ test('Agent picker follows the panel, keeps long names readable and reports cach
   await meter.filter({ hasText: '1.5k' }).hover()
   await tooltip.filter({ hasText: 'Last model request' }).waitFor()
   assert.equal((await tooltip.innerText()).match(/Unavailable/g)?.length, 3)
+})
+
+test('Agent streaming continues while its panel is closed and keeps one live stream', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  await page.addInitScript(() => {
+    let connections = 0
+    globalThis.EventSource = class extends EventSource {
+      constructor(url: string | URL, options?: EventSourceInit) {
+        super(url, options)
+        if (this.url.endsWith('/ai/session/events')) {
+          connections++
+          Object.assign(globalThis, { agentStream: this, agentConnections: connections })
+        }
+      }
+    }
+  })
+  await page.route('**/api/ai/status', r => r.fulfill({ json: {
+    available: true, model: null, models: [], thinkingLevel: 'off', auto: { on: false }, web: false,
+  } }))
+  const history = [
+    { kind: 'user', id: 'u0', text: 'Old question', attachments: [] },
+    { kind: 'assistant', id: 'a0', text: 'Old answer' },
+  ]
+  await page.route('**/ai/session/events', r => r.fulfill({
+    contentType: 'text/event-stream',
+    body: 'retry: 60000\ndata: ' + JSON.stringify({ type: 'snapshot', state: { id: 's', running: false, items: history, changes: { files: [] } } }) + '\n\n',
+  }))
+  const emit = (event: object) => page.evaluate(data => {
+    const { agentStream } = globalThis as typeof globalThis & { agentStream: EventSource }
+    agentStream.dispatchEvent(new MessageEvent('message', { data }))
+  }, JSON.stringify(event))
+  await page.goto(url)
+  await button(page, 'Agent').click()
+  const panel = page.locator('[data-tool=ai]')
+  await panel.locator('[data-agent-reply=a0]').waitFor()
+  await emit({ type: 'running', running: true })
+  await emit({ type: 'item', item: { kind: 'user', id: 'u1', text: 'New question', attachments: [] } })
+  await emit({ type: 'item', item: { kind: 'assistant', id: 'a1', text: '' } })
+  await emit({ type: 'delta', id: 'a1', text: 'Hel' })
+  await panel.getByText('Hel', { exact: true }).waitFor()
+  // Switching to another tool unmounts the panel while the stream stays connected.
+  await button(page, 'Files').click()
+  await page.locator('[data-tool=files]').waitFor()
+  await emit({ type: 'delta', id: 'a1', text: 'lo' })
+  await page.waitForTimeout(150)
+  await button(page, 'Agent').click()
+  await panel.getByText('Hello', { exact: true }).waitFor()
+  await emit({ type: 'delta', id: 'a1', text: '!' })
+  await panel.getByText('Hello!', { exact: true }).waitFor()
+  await emit({ type: 'running', running: false })
+  assert.equal(await page.evaluate(() => (globalThis as typeof globalThis & { agentConnections: number }).agentConnections), 1)
+  assert.equal(await panel.locator('[data-agent-reply=a0]').count(), 1)
 })
 
 test('Auto labels stay on completed replies and wait for the next turn to finish', async t => {

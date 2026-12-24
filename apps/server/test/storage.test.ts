@@ -22,6 +22,17 @@ function contract(name: string, setup: () => Promise<{ store: ProjectStore; mirr
     before(async () => ({ store, mirror, teardown } = await setup()))
     after(() => teardown())
 
+    test('rejects conflicting entries without leaving a project or overwriting existing data', async () => {
+      const id = newId()
+      await assert.rejects(store.createProject(id, new Map([['clash', 'file'], ['clash/a.tex', 'child']])), ConflictError)
+      await assert.rejects(store.createProject(id, new Map([['a.tex', 'one'], ['./a.tex', 'two']])), ConflictError)
+      await assert.rejects(store.listTree(id), NotFoundError)
+      await store.createProject(id, new Map([['main.tex', 'keep']]))
+      await assert.rejects(store.createProject(id, new Map([['main.tex', 'overwrite']])), ConflictError)
+      assert.equal((await store.readFile(id, 'main.tex')).toString(), 'keep')
+      await store.deleteProject(id)
+    })
+
     test('creates, lists and reads a project', async () => {
       const id = newId()
       await store.createProject(id, new Map<string, string | Buffer>([['main.tex', 'hello'], ['sec/a.tex', Buffer.from('A')], ['fig.png', Buffer.from([0, 1, 2])]]), ['empty'])
@@ -31,6 +42,13 @@ function contract(name: string, setup: () => Promise<{ store: ProjectStore; mirr
       assert.equal((await store.readFile(id, 'sec/a.tex')).toString(), 'A')
       await assert.rejects(store.readFile(id, 'nope.tex'), NotFoundError)
       await assert.rejects(store.readFile(id, 'sec'), BadRequestError)
+      await store.checkFile(id, 'main.tex')
+      await store.checkFile(id, 'fig.png')
+      await assert.rejects(store.checkFile(id, 'nope.tex'), NotFoundError)
+      await assert.rejects(store.checkFile(id, 'sec'), BadRequestError)
+      await assert.rejects(store.checkFile(id, '../escape.tex'), BadRequestError)
+      await store.writeFile(id, 'empty.tex', '')
+      await store.checkFile(id, 'empty.tex')
       await store.deleteProject(id)
       await assert.rejects(store.listTree(id), NotFoundError)
     })
@@ -50,6 +68,20 @@ function contract(name: string, setup: () => Promise<{ store: ProjectStore; mirr
       const id = newId()
       await store.createProject(id, new Map())
       assert.deepEqual(await store.listTree(id), { files: [], folders: [] })
+      await store.deleteProject(id)
+    })
+
+    test('lists many nested files in sorted order with unique versions', async () => {
+      const id = newId()
+      const files = new Map<string, string>()
+      for (let i = 0; i < 120; i++) files.set(`d${i % 7}/sub${i % 3}/f${String(i).padStart(3, '0')}.tex`, `file ${i}`)
+      await store.createProject(id, files, ['empty/a', 'empty/b'])
+      const tree = await store.listTree(id)
+      assert.equal(tree.files.length, 120)
+      assert.deepEqual(tree.files.map(f => f.path), [...files.keys()].sort((a, b) => a.localeCompare(b)))
+      assert.ok(tree.files.every(f => f.size > 0 && !f.binary && f.version))
+      assert.deepEqual(tree.folders, [...new Set([...tree.folders])].sort(), 'folders are unique and sorted')
+      assert.ok(tree.folders.includes('empty/a') && tree.folders.includes('empty/b'))
       await store.deleteProject(id)
     })
 
@@ -140,6 +172,57 @@ function contract(name: string, setup: () => Promise<{ store: ProjectStore; mirr
   })
 }
 
+test('local checkFile preserves read permission errors', async () => {
+  if (process.getuid?.() === 0) return
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'coltex-store-perm-'))
+  const store = new LocalProjectStore(root)
+  try {
+    const id = newId()
+    await store.createProject(id, new Map([['secret.tex', 'hidden']]))
+    const file = path.join(root, id, 'secret.tex')
+    await fs.chmod(file, 0o000)
+    await assert.rejects(store.checkFile(id, 'secret.tex'), (err: NodeJS.ErrnoException) => err.code === 'EACCES')
+    await assert.rejects(store.readFile(id, 'secret.tex'), (err: NodeJS.ErrnoException) => err.code === 'EACCES')
+    await fs.chmod(file, 0o644)
+    await store.checkFile(id, 'secret.tex')
+  } finally {
+    await fs.rm(root, { recursive: true, force: true })
+  }
+})
+
+test('local createProject respects case and Unicode aliases on the actual filesystem', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'coltex-store-alias-'))
+  t.after(() => fs.rm(root, { recursive: true, force: true }))
+  const store = new LocalProjectStore(root)
+  for (const [a, b] of [['Chapter.tex', 'chapter.tex'], ['é.tex', 'e\u0301.tex']] as const) {
+    const id = newId()
+    await fs.writeFile(path.join(root, a), 'probe')
+    const aliases = await fs.stat(path.join(root, b)).then(() => true, () => false)
+    const files = new Map([[a, 'A'.repeat(100000)], [b, 'B']])
+    if (aliases) {
+      await assert.rejects(store.createProject(id, files), ConflictError)
+      await assert.rejects(store.listTree(id), NotFoundError)
+    } else {
+      await store.createProject(id, files)
+      for (const [p, text] of files) assert.equal((await store.readFile(id, p)).toString(), text)
+    }
+  }
+})
+
+test('local createProject waits for failed workers and removes partial files', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'coltex-store-fail-'))
+  const store = new LocalProjectStore(root)
+  try {
+    const id = newId()
+    const files = new Map([['x'.repeat(300), 'too long']])
+    for (let i = 0; i < 50; i++) files.set(`${i}.tex`, 'y'.repeat(25000))
+    await assert.rejects(store.createProject(id, files), { code: 'ENAMETOOLONG' })
+    await assert.rejects(store.listTree(id), NotFoundError)
+  } finally {
+    await fs.rm(root, { recursive: true, force: true })
+  }
+})
+
 contract('local store', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'coltex-store-'))
   return { store: new LocalProjectStore(root), mirror: root, teardown: () => fs.rm(root, { recursive: true, force: true }) }
@@ -150,8 +233,34 @@ async function s3Store(cfg: S3Config, prefix: string) {
   const client = new S3Client(cfg)
   await client.checkBucket()
   const store = new S3ProjectStore({ client, prefix, mirrorDir: path.join(root, 'projects'), manifestDir: path.join(root, 'manifests') })
-  return { store, mirror: path.join(root, 'projects'), root }
+  return { store, mirror: path.join(root, 'projects'), root, client }
 }
+
+test('S3 creation drains pending puts and removes partial objects after a write error', async t => {
+  const fake = await startFakeS3()
+  t.after(() => fake.close())
+  const { store, root, client } = await s3Store(
+    { endpoint: fake.endpoint, region: 'us-east-1', bucket: 'test', accessKeyId: 'k', secretAccessKey: 's', pathStyle: true },
+    'coltex',
+  )
+  t.after(() => fs.rm(root, { recursive: true, force: true }))
+  const put = client.put.bind(client)
+  let started = 0
+  let finished = 0
+  t.mock.method(client, 'put', async (key: string, data: string | Buffer) => {
+    if (key.endsWith('.tex')) {
+      started++
+      if (key.endsWith('/0.tex')) throw new Error('write failed')
+      await put(key, data)
+      finished++
+    } else await put(key, data)
+  })
+  const files = new Map(Array.from({ length: 50 }, (_, i) => [`${i}.tex`, 'text']))
+  await assert.rejects(store.createProject(newId(), files, ['empty']), /write failed/)
+  assert.ok(started > 1 && started <= 8)
+  assert.equal(finished, started - 1)
+  assert.equal(fake.objects.size, 0)
+})
 
 contract('S3 store (fake server)', async () => {
   const fake = await startFakeS3()

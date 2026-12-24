@@ -2,10 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { eachLimit, METADATA_BATCH_BYTES, METADATA_BATCH_FILES, METADATA_SOURCE, type FileEntry } from '@coltex/shared'
 import { METADATA_OUTDATED_EVENT, MetadataCache, buildProjectMetadata, loadPackageCommands, type Metadata, type PackageCommands } from '@coltex/latex-language'
 import { CompileTargets } from './compile-target.ts'
+import { textSourceString, type TextSource } from './text-source.ts'
 import { api } from './api.ts'
 
 const REBUILD_DELAY_MS = 300
-type Source = { path: string; size: number; sig: string; before: string | undefined }
+type Source = { path: string; size: number; sig: string; before: TextSource | undefined }
 
 function groupSources(files: Source[]) {
   const batches: Source[][] = []
@@ -32,7 +33,10 @@ export function useProjectMetadata(projectId: string, files: FileEntry[]) {
   const [targetRevision, setTargetRevision] = useState(0)
   const [indexed, setIndexed] = useState<FileEntry[]>()
   const targetTimer = useRef<number>(undefined)
-  const contents = useRef(new Map<string, string>())
+  const syncTargets = useCallback(() => {
+    if (targets.sync()) setTargetRevision(n => n + 1)
+  }, [targets])
+  const contents = useRef(new Map<string, TextSource>())
   const [metadata, setMetadata] = useState<Metadata>()
   const [cache] = useState(() => new MetadataCache())
   const [bibSources, setBibSources] = useState<{ path: string; content: string }[]>([])
@@ -42,16 +46,32 @@ export function useProjectMetadata(projectId: string, files: FileEntry[]) {
   /** Commands of the packages the project uses (Overleaf's package mapping, loaded once). */
   const packageCommands = useRef<PackageCommands>(undefined)
 
+  /** Materialize a document snapshot to text; replaces the Text reference so it can be collected. */
+  const materialize = useCallback((path: string): string | undefined => {
+    const source = contents.current.get(path)
+    if (source === undefined) return undefined
+    if (typeof source === 'string') return source
+    const text = textSourceString(source)
+    contents.current.set(path, text)
+    targets.update(path, text)
+    return text
+  }, [targets])
+
   const rebuild = useCallback(() => {
     window.clearTimeout(timer.current)
     timer.current = window.setTimeout(() => {
-      setMetadata(buildProjectMetadata(filesRef.current, contents.current, packageCommands.current, cache))
+      const snapshot = new Map<string, string>()
+      for (const path of contents.current.keys()) {
+        const text = materialize(path)
+        if (text !== undefined) snapshot.set(path, text)
+      }
+      setMetadata(buildProjectMetadata(filesRef.current, snapshot, packageCommands.current, cache))
       // Editing a label should not reparse an unchanged reference library.
-      const sources = [...contents.current].filter(([path]) => /\.bib$/i.test(path)).map(([path, content]) => ({ path, content }))
+      const sources = [...snapshot].filter(([path]) => /\.bib$/i.test(path)).map(([path, content]) => ({ path, content }))
       setBibSources(prev => prev.length === sources.length && prev.every((s, i) =>
         s.path === sources[i]!.path && s.content === sources[i]!.content) ? prev : sources)
     }, REBUILD_DELAY_MS)
-  }, [cache])
+  }, [cache, materialize])
 
   /** Size and modification time of each file as last read, to notice changes made elsewhere. */
   const signatures = useRef(new Map<string, string>())
@@ -105,11 +125,11 @@ export function useProjectMetadata(projectId: string, files: FileEntry[]) {
       if (!signal.aborted) {
         rebuild()
         setIndexed(files)
-        setTargetRevision(n => n + 1)
+        syncTargets()
       }
     })
     return () => controller.abort()
-  }, [projectId, files, rebuild, targets])
+  }, [projectId, files, rebuild, targets, syncTargets])
 
   useEffect(() => {
     let cancelled = false
@@ -137,30 +157,37 @@ export function useProjectMetadata(projectId: string, files: FileEntry[]) {
     }
   }, [rebuild])
 
-  /** Report the open document's latest text (no rebuild unless metadata-relevant lines changed). */
-  const updateContent = useCallback((path: string, text: string) => {
-    if (!METADATA_SOURCE.test(path) || text === contents.current.get(path)) return
-    contents.current.set(path, text)
+  /** Report the open document's latest snapshot (no full string unless a consumer needs it). */
+  const updateContent = useCallback((path: string, source: TextSource) => {
+    if (!METADATA_SOURCE.test(path) || contents.current.get(path) === source) return
+    contents.current.set(path, source)
     if (/\.(tex|ltx)$/i.test(path)) {
-      targets.update(path, text)
+      targets.update(path, source)
       window.clearTimeout(targetTimer.current)
-      targetTimer.current = window.setTimeout(() => setTargetRevision(n => n + 1), REBUILD_DELAY_MS)
+      targetTimer.current = window.setTimeout(syncTargets, REBUILD_DELAY_MS)
     }
     // The LaTeX metadata extension doesn't run in a BibTeX editor.
     if (/\.bib$/i.test(path)) rebuild()
-  }, [rebuild, targets])
+  }, [rebuild, targets, syncTargets])
+
+  /** Called when a document is switched away or closed: keep its text for metadata, release the Text tree. */
+  const sealContent = useCallback((path: string) => {
+    materialize(path)
+  }, [materialize])
 
   /** The file and 1-based line of \label{label}, from the contents read for completions. */
   const findLabel = useCallback((label: string): { path: string; line: number } | undefined => {
     const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     const re = new RegExp(`^[^%\\n]*?\\\\label\\s*\\{\\s*${escaped}\\s*\\}`, 'm')
-    for (const [path, text] of contents.current) {
+    for (const path of contents.current.keys()) {
       if (!/\.(tex|ltx)$/i.test(path)) continue
+      const text = materialize(path)
+      if (text === undefined) continue
       const m = re.exec(text)
       if (m) return { path, line: text.slice(0, m.index + m[0].length).split('\n').length }
     }
     return undefined
-  }, [])
+  }, [materialize])
 
-  return { targets, targetRevision, targetsReady: indexed === files, metadata, updateContent, findLabel, bibSources }
+  return { targets, syncTargets, targetRevision, targetsReady: indexed === files, metadata, updateContent, sealContent, findLabel, bibSources }
 }

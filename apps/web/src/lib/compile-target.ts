@@ -1,3 +1,5 @@
+import { textSourceString, type TextSource } from './text-source.ts'
+
 /** Resolve paths within the project, including relative magic comments in subfolders. */
 function resolve(from: string, name: string): string | undefined {
   const parts = from.split('/').slice(0, -1)
@@ -26,30 +28,41 @@ function parse(text: string) {
 export class CompileTargets {
   private readonly entries = new Map<string, ReturnType<typeof parse>>()
 
-  private readonly pending = new Map<string, string>()
+  private readonly pending = new Map<string, TextSource>()
+  // An immediate compile or tab switch can parse an edit before the UI timer runs.
+  private unpublished = false
   private graph?: { paths: readonly string[]; parents: Map<string, Set<string>>; roots: string[] }
 
   private read(path: string) {
-    const text = this.pending.get(path)
+    const source = this.pending.get(path)
     const previous = this.entries.get(path)
-    if (text === undefined) return previous
+    if (source === undefined) return
     this.pending.delete(path)
-    const next = parse(text)
-    if (!previous || next.directive !== previous.directive || next.standalone !== previous.standalone ||
-      next.inputs.length !== previous.inputs.length || next.inputs.some((input, i) => input !== previous.inputs[i])) {
+    const next = parse(textSourceString(source))
+    const changed = !previous || next.directive !== previous.directive || next.standalone !== previous.standalone ||
+      next.inputs.length !== previous.inputs.length || next.inputs.some((input, i) => input !== previous.inputs[i])
+    if (changed) {
       this.graph = undefined
+      this.unpublished = true
     }
     this.entries.set(path, next)
-    return next
   }
 
-  update(path: string, source: string) {
+  /** Report target changes since the last sync, including those already parsed by index(). */
+  sync(): boolean {
+    for (const path of this.pending.keys()) this.read(path)
+    const changed = this.unpublished
+    this.unpublished = false
+    return changed
+  }
+
+  update(path: string, source: TextSource) {
     if (/\.(tex|ltx)$/i.test(path)) this.pending.set(path, source)
   }
 
   remove(path: string) {
     this.pending.delete(path)
-    this.entries.delete(path)
+    if (this.entries.delete(path)) this.unpublished = true
     this.graph = undefined
   }
 

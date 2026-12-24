@@ -38,7 +38,32 @@ export function reduceAiEvent(prev: ChatState | undefined, e: AiStreamEvent): Ch
 
 export function applyAiEvents(prev: ChatState | undefined, events: readonly AiStreamEvent[]): ChatState | undefined {
   let next = prev
-  for (const event of events) next = reduceAiEvent(next, event)
+  for (let i = 0; i < events.length; ) {
+    const event = events[i]!
+    if (event.type !== 'delta') {
+      next = reduceAiEvent(next, event)
+      i++
+      continue
+    }
+    // Consecutive deltas can be merged per message and applied in one pass over
+    // items. Non-delta events always flush this run and keep their original order.
+    const additions = new Map<string, string>()
+    while (i < events.length && events[i]!.type === 'delta') {
+      const delta = events[i] as Extract<AiStreamEvent, { type: 'delta' }>
+      if (next) additions.set(delta.id, (additions.get(delta.id) ?? '') + delta.text)
+      i++
+    }
+    if (!next || additions.size === 0) continue
+    let changed = false
+    const items = next.items.map(item => {
+      if (item.kind !== 'assistant') return item
+      const addition = additions.get(item.id)
+      if (addition === undefined) return item
+      changed = true
+      return { ...item, text: item.text + addition }
+    })
+    if (changed) next = { ...next, items }
+  }
   return next
 }
 

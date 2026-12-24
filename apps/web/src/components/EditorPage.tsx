@@ -39,11 +39,12 @@ import {
   type ProjectMeta,
   type ProjectRole,
 } from '@coltex/shared'
+import type { Text } from '@codemirror/state'
 import { relPos, type ResolvedReview } from '@coltex/review'
 import { ADD_COMMENT_EVENT, type Annotation, type VisualOptions } from '@coltex/latex-language'
 import { loadPdfFigure } from '../lib/pdf-figures.ts'
 import type { AiQuote, ReviewState } from '@coltex/shared'
-import { aiPick, quotesFit, useAiSession, useAiStatus } from '../lib/ai.ts'
+import { aiPick, quotesFit, useAiSession, useAiSessionSelector, useAiStatus } from '../lib/ai.ts'
 import { api } from '../lib/api.ts'
 import type { SessionUser } from '../lib/auth.ts'
 import { collabUser, useCollabSocket, useProjectPresence, userColor, type Peer } from '../lib/collab.ts'
@@ -56,6 +57,7 @@ import { useChat } from '../lib/chat.ts'
 import { useProjectCompile } from '../lib/use-project-compile.ts'
 import { setOnScreen } from '../lib/notifications.ts'
 import { useProjectMetadata } from '../lib/use-project-metadata.ts'
+import { textDigest } from '../lib/text-source.ts'
 import { usePdfWindow } from '../lib/use-pdf-window.ts'
 import { AiPanel } from './AiPanel.tsx'
 import { useDraftReview } from './AiReview.tsx'
@@ -201,7 +203,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
   const reviewOpenRef = useRef(reviewOpen)
   reviewOpenRef.current = reviewOpen
 
-  const { targets, targetRevision, targetsReady, metadata, updateContent, findLabel, bibSources } = useProjectMetadata(projectId, files)
+  const { targets, syncTargets, targetRevision, targetsReady, metadata, updateContent, sealContent, findLabel, bibSources } = useProjectMetadata(projectId, files)
   const learnedWords = useLearnedWords()
   const hunspell = useHunspell(project?.spellCheckLanguage, learnedWords)
   const editor = useRef<CodeEditorHandle>(null)
@@ -252,7 +254,10 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
   const detect = useCallback((meta = project) => meta && targets.resolve(doc?.path, meta.rootFile, texFiles, meta.autoRoot),
     [targets, doc?.path, project, texFiles])
   const target = useMemo(() => detect(), [detect, targetRevision])
-  resolveTarget.current = detect
+  resolveTarget.current = () => {
+    syncTargets()
+    return detect()
+  }
   const previewStale = !!pdfBuild && (stale || !target || (pdfBuild.rootFile ?? project?.rootFile) !== target)
   const { liveRole, peers, treeVersion, reviewVersion, chatVersion, connected } = useProjectPresence(socket, projectId, me, doc?.path ?? binaryPath)
   const role = liveRole ?? initialRole
@@ -262,6 +267,8 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
   // Local actions and presence notifications can report the same tree. An
   // empty folder or a duplicate notification should not invalidate a PDF.
   const lastFiles = useRef<FileEntry[]>(undefined)
+  /** Content fingerprints of files seen before, kept instead of their full text. */
+  const lastSeen = useRef(new Map<string, string>())
   const refresh = useCallback(async () => {
     const data = await api.getProject(projectId)
     setProject(data.project)
@@ -277,6 +284,8 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
       if (previous) sourceChanged()
     }
     setFolders(data.folders)
+    const knownDocs = new Set(data.docs.map(d => d.id))
+    for (const id of lastSeen.current.keys()) if (!knownDocs.has(id)) lastSeen.current.delete(id)
     syncTree(data)
     return data
   }, [projectId, syncTree, sourceChanged])
@@ -320,8 +329,11 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
     refresh().catch(e => setError((e as Error).message))
   }, [treeVersion, refresh])
 
+  const reviewRequest = useRef(0)
   const reloadReview = useCallback(async () => {
-    setReview(await api.review(projectId))
+    const request = ++reviewRequest.current
+    const next = await api.review(projectId)
+    if (request === reviewRequest.current) setReview(next)
   }, [projectId])
 
   // The members, for names and @mentions in the chat and in comments.
@@ -378,16 +390,23 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
     return () => window.removeEventListener('beforeunload', beforeUnload)
   }, [unsynced, copy])
 
-  /** The last text seen per document, so opening a file doesn't count as an edit. */
-  const lastText = useRef(new Map<string, string>())
-  const onChange = (content: string) => {
+  const onChange = useCallback((source: Text, initial: boolean) => {
     if (!doc) return
-    updateContent(doc.path, content)
-    const before = lastText.current.get(doc.docId)
-    lastText.current.set(doc.docId, content)
-    // Anyone's edit counts (remote changes arrive here too), so a viewer's PDF follows the authors.
-    if (before !== undefined && before !== content) sourceChanged()
-  }
+    updateContent(doc.path, source)
+    if (initial) {
+      // Reopening a file that changed remotely while closed still marks the preview stale.
+      const previous = lastSeen.current.get(doc.docId)
+      if (previous !== undefined && previous !== textDigest(source)) sourceChanged()
+    } else {
+      // Anyone's edit counts (remote changes arrive here too), so a viewer's PDF follows the authors.
+      sourceChanged()
+    }
+  }, [doc?.docId, doc?.path, updateContent, sourceChanged])
+  const onEditorClose = useCallback((source: Text) => {
+    if (!doc) return
+    lastSeen.current.set(doc.docId, textDigest(source))
+    sealContent(doc.path)
+  }, [doc?.docId, doc?.path, sealContent])
 
   /** SyncTeX: show the editor's cursor position in the PDF (here, or in the PDF window). */
   const syncToPdf = async () => {
@@ -831,7 +850,12 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
   }
   // Every member can ask the assistant; only editors can apply what it proposes.
   const ai = useAiSession(projectId, aiAvailable && aiStarted, showBuild)
-  const aiDraft = useDraftReview(ai.state?.changes, aiReviewing && aiOpen && aiAvailable, doc?.path, ai.busy)
+  // The conversation text streams inside AiPanel; EditorPage only re-renders for
+  // the fields its layout, preview, draft and build notifications need.
+  const aiChanges = useAiSessionSelector(ai, s => s.state?.changes)
+  const aiRunning = useAiSessionSelector(ai, s => s.state?.running ?? false)
+  const aiBusy = useAiSessionSelector(ai, s => s.busy)
+  const aiDraft = useDraftReview(aiChanges, aiReviewing && aiOpen && aiAvailable, doc?.path, aiBusy)
 
   const openAi = () => {
     setAiStarted(true)
@@ -839,7 +863,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
   }
 
   // Only explicit Ask Agent and Follow up actions attach excerpts.
-  const chatId = ai.state?.id
+  const chatId = useAiSessionSelector(ai, s => s.state?.id)
   // Keep opt-in across sidebar switches only. New chats, reloads and loss
   // of search capability clear it, without changing the account permission.
   const [webChat, setWebChat] = useState<string>()
@@ -911,7 +935,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
   pdfAi.current = message => {
     if (!aiAvailable) return
     if (message.type === 'ask-selection') askWithQuote(message.selection)
-    if (message.type === 'ask-log' && result && message.buildId === result.buildId && !ai.state?.running) {
+    if (message.type === 'ask-log' && result && message.buildId === result.buildId && !aiRunning) {
       if (message.index === undefined) askAiAbout()
       else if (result.diagnostics[message.index]?.level === 'error') askAiAbout(result.diagnostics[message.index])
     }
@@ -941,6 +965,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
               readOnly={!canType}
               metadata={metadata}
               onChange={onChange}
+              onClose={onEditorClose}
               onSave={() => void compile()}
               onLocate={() => void syncToPdf()}
               onFind={openSearch}
@@ -1199,7 +1224,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
           onJump={(file, line) => {
             if (layout === 'pdf') changeLayout(narrow ? 'editor' : 'split')
             void run(() => open(file, line))
-          }} onAskAi={aiAvailable && !ai.state?.running ? askAiAbout : undefined} canFix={canEdit} />
+          }} onAskAi={aiAvailable && !aiRunning ? askAiAbout : undefined} canFix={canEdit} />
       )}
     </section>
   )

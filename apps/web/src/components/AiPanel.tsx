@@ -34,7 +34,7 @@ import {
 } from 'lucide-react'
 import { motion } from 'motion/react'
 import type { AiAllowance, AiItem, AiQuote, AiPermission, AiModelInfo, AiPreference, AiSessionState, AiSkillBody, AiSkillSummary, AiStatus, SkillSource, ThinkingLevel } from '@coltex/shared'
-import { aiPick, modelFilter, thinkingLabel, type AiSessionHandle } from '../lib/ai.ts'
+import { aiPick, modelFilter, thinkingLabel, useAiChat, type AiSessionHandle } from '../lib/ai.ts'
 import { CURRENT_PERIOD, allowanceShare, compactTokens, dollars, useAiAllowance } from '../lib/ai-limits.ts'
 import { PERMISSIONS, PERMISSION_TITLE, useAiPermission } from '../lib/ai-permission.ts'
 import { ApiError } from '../lib/api.ts'
@@ -96,7 +96,7 @@ export function AiPanel(props: Props) {
     props.draft.setScope('all')
     setReviewing(true)
   }
-  const { state, error, busy } = session
+  const { state, error, busy } = useAiChat(session)
   const [text, setText] = useComposerDraft(props.inputDraft)
   const box = useComposerHeight('ai', text)
   const [withErrors, setWithErrors] = useState(true)

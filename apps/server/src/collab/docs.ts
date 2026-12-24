@@ -1,4 +1,4 @@
-import { and, eq, like, or, sql } from 'drizzle-orm'
+import { and, eq, inArray, like, or, sql } from 'drizzle-orm'
 import { customAlphabet } from 'nanoid'
 import type { Db } from '../db/client.ts'
 import { projectDocs } from '../db/schema.ts'
@@ -45,6 +45,18 @@ export class DocService {
   async get(docId: string) {
     const [row] = await this.db.select().from(projectDocs).where(eq(projectDocs.id, docId))
     return row
+  }
+
+  /** Persisted Yjs states for a batch of document ids, without loading metadata or disk files. */
+  async states(ids: readonly string[]): Promise<Map<string, Uint8Array | null>> {
+    const out = new Map<string, Uint8Array | null>()
+    if (!ids.length) return out
+    const rows = await this.db
+      .select({ id: projectDocs.id, state: projectDocs.state })
+      .from(projectDocs)
+      .where(inArray(projectDocs.id, [...ids]))
+    for (const row of rows) out.set(row.id, row.state)
+    return out
   }
 
   async list(projectId: string): Promise<{ id: string; path: string }[]> {

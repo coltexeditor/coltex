@@ -38,6 +38,52 @@ describe('engine detection', () => {
     assert.equal(await detect({ 'main.tex': '\\documentclass{article}\n\\input{a}', 'a.tex': '\\input{b}', 'b.tex': '\\input{a}' }), 'pdflatex')
   })
 
+
+  test('independent preamble files are read in bounded parallel batches without changing results', async () => {
+    const files: Record<string, string> = {
+      'main.tex': '\\documentclass{article}\n' + Array.from({ length: 12 }, (_, i) => `\\input{sec${i}}`).join('\n'),
+    }
+    for (let i = 0; i < 12; i++) files[`sec${i}.tex`] = i === 8 ? '\\usepackage{luacode}' : '\\usepackage{booktabs}'
+    let active = 0
+    let peak = 0
+    const reads: string[] = []
+    const engine = await detectEngine(async p => {
+      reads.push(p)
+      active++
+      peak = Math.max(peak, active)
+      await new Promise(r => setTimeout(r, 5))
+      active--
+      return files[p]
+    }, 'main.tex')
+    assert.equal(engine, 'lualatex')
+    assert.ok(peak > 1 && peak <= 4, `read concurrency was ${peak}`)
+    assert.equal(reads.filter(p => p === 'sec8.tex').length, 1)
+    // Once a queue item needs LuaLaTeX, later queued files aren't parsed for dependencies.
+    assert.ok(!reads.includes('luacode.sty'))
+  })
+
+  test('duplicate reads are cached and the file limit still bounds discovery', async () => {
+    const files: Record<string, string> = {
+      'main.tex': '\\documentclass{article}\n\\input{a}\n\\input{a}\n\\input{latexmkrc}\n' +
+        Array.from({ length: 30 }, (_, i) => `\\input{extra${i}}`).join('\n'),
+      'a.tex': '\\input{a}\n\\usepackage{fontspec}',
+      'latexmkrc': '$pdf_mode = 3;',
+    }
+    const reads: string[] = []
+    const engine = await detectEngine(async p => {
+      reads.push(p)
+      await new Promise(r => setTimeout(r, 1))
+      return files[p]
+    }, 'main.tex')
+    assert.equal(engine, 'xelatex')
+    // main + a + latexmkrc are each read once; the 20-file discovery cap includes main.
+    assert.equal(reads.filter(p => p === 'main.tex').length, 1)
+    assert.equal(reads.filter(p => p === 'a.tex').length, 1)
+    assert.equal(reads.filter(p => p === 'latexmkrc').length, 1)
+    assert.ok(new Set(reads).size === reads.length, 'no file is read twice')
+    assert.ok(reads.length <= 22, `read ${reads.length} files despite the 20-file cap`)
+  })
+
   test("a project's setting wins over detection; trial files are read first", async () => {
     const store = { readFile: async (_id: string, p: string) => (p === 'main.tex' ? Buffer.from('\\documentclass{ctexart}') : Promise.reject(new Error('missing'))) }
     const project = { id: 'p', rootFile: 'main.tex' }

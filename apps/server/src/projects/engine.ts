@@ -1,4 +1,4 @@
-import type { Engine, ProjectMeta } from '@coltex/shared'
+import { eachLimit, type Engine, type ProjectMeta } from '@coltex/shared'
 import { cleanPath } from '../storage/paths.ts'
 import type { ProjectStore } from '../storage/types.ts'
 
@@ -6,6 +6,8 @@ import type { ProjectStore } from '../storage/types.ts'
 export type ReadText = (path: string) => Promise<string | undefined>
 
 const MAX_FILES = 20
+/** Independent preamble inputs are read in bounded parallel batches. */
+const READ_CONCURRENCY = 4
 
 const LUA_PACKAGES = /^(luacode|luatexja.*|luaotfload|luapackageloader|lua-.*)$/
 const XE_PACKAGES = /^(fontspec|xeCJK|ctex|polyglossia|unicode-math|mathspec|xltxtra|xunicode|xecjk)$/
@@ -22,11 +24,22 @@ const withExtension = (name: string, ext: string) => (/\.[A-Za-z]+$/.test(name) 
  * project's own .sty/.cls files, since a shared preamble often lives there.
  */
 export async function detectEngine(read: ReadText, mainFile: string): Promise<Engine> {
-  const main = (await read(mainFile)) ?? ''
+  // Each source is fetched once even when it is named by several references.
+  const cache = new Map<string, Promise<string | undefined>>()
+  const readOnce: ReadText = p => {
+    let pending = cache.get(p)
+    if (!pending) {
+      pending = read(p)
+      cache.set(p, pending)
+    }
+    return pending
+  }
+
+  const main = (await readOnce(mainFile)) ?? ''
   const magic = main.match(/^%\s*!\s*TEX\s+(?:TS-)?program\s*=\s*(\w+)/im)?.[1]?.toLowerCase()
   if (magic === 'xelatex' || magic === 'lualatex' || magic === 'pdflatex') return magic
 
-  const rc = (await read('latexmkrc')) ?? (await read('.latexmkrc')) ?? ''
+  const rc = (await readOnce('latexmkrc')) ?? (await readOnce('.latexmkrc')) ?? ''
   const pdfMode = rc.match(/^\s*\$pdf_mode\s*=\s*(\d)/m)?.[1]
   if (pdfMode === '5') return 'xelatex'
   if (pdfMode === '4') return 'lualatex'
@@ -47,12 +60,18 @@ export async function detectEngine(read: ReadText, mainFile: string): Promise<En
       }
     }
     for (const m of text.matchAll(/\\(?:input|include)\s*\{([^}]+)\}/g)) local.push(withExtension(m[1]!.trim(), '.tex'))
+    const batch: string[] = []
     for (const file of local) {
       if (seen.has(file) || seen.size >= MAX_FILES) continue
       seen.add(file)
-      const content = await read(file)
-      if (content !== undefined) queue.push(stripComments(content))
+      batch.push(file)
     }
+    if (batch.length === 0) continue
+    const contents = new Array<string | undefined>(batch.length)
+    await eachLimit(batch, READ_CONCURRENCY, async (file, index) => {
+      contents[index] = await readOnce(file)
+    })
+    for (const content of contents) if (content !== undefined) queue.push(stripComments(content))
   }
   return xe ? 'xelatex' : 'pdflatex'
 }

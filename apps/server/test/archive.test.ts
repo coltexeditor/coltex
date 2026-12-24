@@ -149,6 +149,17 @@ describe('import and download routes', () => {
     await t?.close()
   })
 
+  test('a zip with a file blocking a folder is rejected before creating a project', async () => {
+    const res = await t.app.inject({
+      method: 'POST',
+      url: '/api/projects/import?name=Conflict',
+      headers: { cookie, 'content-type': 'application/zip' },
+      payload: await makeZip([{ path: 'main.tex' }, { path: 'chapter' }, { path: 'chapter/a.tex' }]),
+    })
+    assert.equal(res.statusCode, 409, res.body)
+    assert.match(res.json().error, /chapter/)
+  })
+
   test('an imported project round-trips through download', async () => {
     const zip = await makeZip([
       { path: 'Thesis/thesis.tex', data: '\\documentclass{ctexbook}\n\\begin{document}中文\\end{document}' },

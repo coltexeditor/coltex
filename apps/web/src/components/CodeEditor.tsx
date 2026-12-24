@@ -1,6 +1,6 @@
 import { tags } from '@lezer/highlight'
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react'
-import { Compartment, EditorState, Prec, type Extension } from '@codemirror/state'
+import { Compartment, EditorState, Prec, type Extension, type Text } from '@codemirror/state'
 import {
   EditorView,
   crosshairCursor,
@@ -108,7 +108,9 @@ type Props = {
   readOnly?: boolean
   /** Project-wide labels, bib keys, packages and files for completions. */
   metadata?: Metadata
-  onChange: (content: string) => void
+  onChange: (content: Text, initial: boolean) => void
+  /** Called as the editor unmounts (switch, close, project change) with its last document snapshot. */
+  onClose?: (content: Text) => void
   onSave: () => void
   onLocate: () => void
   /** Ctrl/Cmd+F (or the person's key for Search), with the selected text; without it the editor's own find panel opens. */
@@ -387,14 +389,14 @@ const diagnosticsTheme = EditorView.theme({
 })
 
 export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEditor(
-  { docKey, path, collab, readOnly = false, metadata, onChange, onSave, onLocate, onFind, review, proposal, spelling, visual = false, visualFiles, annotations },
+  { docKey, path, collab, readOnly = false, metadata, onChange, onClose, onSave, onLocate, onFind, review, proposal, spelling, visual = false, visualFiles, annotations },
   ref,
 ) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView>(null)
   // Keep latest callbacks without rebuilding the editor.
-  const callbacks = useRef({ onChange, onSave, onLocate, onFind })
-  callbacks.current = { onChange, onSave, onLocate, onFind }
+  const callbacks = useRef({ onChange, onClose, onSave, onLocate, onFind })
+  callbacks.current = { onChange, onClose, onSave, onLocate, onFind }
   // Stable, so the shortcut keymap can be rebuilt without the editor.
   const shortcutActions = useRef<{ save: Command; find: Command; locate: Command }>({
     save: () => {
@@ -518,7 +520,9 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
         spellingExt,
         EditorView.updateListener.of(u => {
           if (u.docChanged || u.selectionSet || u.focusChanged) for (const l of listeners.current) l()
-          if (u.docChanged) callbacks.current.onChange(u.state.doc.toString())
+          // A paste can replace a selection with itself. Text.eq skips shared
+          // subtrees and rejects length changes without copying the document.
+          if (u.docChanged && !u.startState.doc.eq(u.state.doc)) callbacks.current.onChange(u.state.doc, false)
         }),
       ],
     })
@@ -526,11 +530,13 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
     if (latestMetadata.current) v.dispatch(setMetadata(latestMetadata.current))
     if (latestAnnotations.current) showAnnotations(v, latestAnnotations.current)
     if (languageFor(path) === 'latex') v.dispatch(setSyntaxValidation(prefs.codeCheck && codeChecked(path)))
-    callbacks.current.onChange(state.doc.toString())
+    callbacks.current.onChange(state.doc, true)
     view.current = v
     for (const l of listeners.current) l()
+    const close = callbacks.current.onClose
     return () => {
       view.current = null
+      close?.(v.state.doc)
       v.destroy()
     }
     // `path` only matters through the language, which is part of `docKey`.

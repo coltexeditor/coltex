@@ -122,6 +122,29 @@ export function lineAt(text: string, offset: number): number {
   return line
 }
 
+/** Newline positions of a text, for repeated line lookups without rescanning from the start. */
+export class LineIndex {
+  private readonly starts: number[]
+
+  constructor(text: string) {
+    const starts = [0]
+    for (let i = text.indexOf('\n'); i !== -1; i = text.indexOf('\n', i + 1)) starts.push(i + 1)
+    this.starts = starts
+  }
+
+  /** 1-based line number of an offset, matching `lineAt`. */
+  lineAt(offset: number): number {
+    let lo = 0
+    let hi = this.starts.length - 1
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1
+      if (this.starts[mid]! <= offset) lo = mid
+      else hi = mid - 1
+    }
+    return lo + 1
+  }
+}
+
 /**
  * How to take back an accept or reject (`undoDecision`), as plain JSON:
  * - `record`: put the record back (accepting only dropped it);

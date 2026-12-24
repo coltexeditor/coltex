@@ -1,11 +1,17 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { ProjectId, type FileEntry, type ProjectTree } from '@coltex/shared'
+import type { BigIntStats } from 'node:fs'
+import { eachLimit, ProjectId, type FileEntry, type ProjectTree } from '@coltex/shared'
 import { BadRequestError, ConflictError, NotFoundError } from '../errors.ts'
+import { projectEntries, writeProjectEntries } from './create.ts'
 import { cleanPath, isTextPath } from './paths.ts'
 import type { ProjectStore } from './types.ts'
 
 const TMP_SUFFIX = '.coltex-tmp'
+const STAT_CONCURRENCY = 16
+
+// In-place edits can preserve both size and mtime (e.g. a sync tool).
+const fileVersion = (s: BigIntStats) => `${s.ino}:${s.mtimeNs}:${s.ctimeNs}:${s.size}`
 
 function errCode(err: unknown): string | undefined {
   return (err as NodeJS.ErrnoException)?.code
@@ -37,12 +43,30 @@ export class LocalProjectStore implements ProjectStore {
   }
 
   async createProject(id: string, files: Map<string, string | Buffer>, folders: Iterable<string> = []): Promise<void> {
-    await fs.mkdir(this.projectDir(id), { recursive: true })
-    for (const folder of folders) await fs.mkdir(this.resolve(id, folder), { recursive: true })
-    for (const [p, content] of files) {
-      const full = this.resolve(id, p)
-      await fs.mkdir(path.dirname(full), { recursive: true })
-      await fs.writeFile(full, content)
+    const base = this.projectDir(id)
+    const { directories, entries } = projectEntries(files, folders)
+    await fs.mkdir(this.root, { recursive: true })
+    // Only roll back a directory we created exclusively.
+    try {
+      await fs.mkdir(base)
+    } catch (err) {
+      if (errCode(err) === 'EEXIST') throw new ConflictError('Project directory already exists')
+      throw err
+    }
+    try {
+      // Let the filesystem decide which names alias (case, Unicode, etc.).
+      for (const dir of directories) await fs.mkdir(path.join(base, dir))
+      await writeProjectEntries([...entries], async ([p, content]) => {
+        await fs.writeFile(path.join(base, p), content, { flag: 'wx' })
+      })
+    } catch (err) {
+      await fs.rm(base, { recursive: true, force: true })
+      if (errCode(err) === 'EEXIST' || errCode(err) === 'EISDIR' || errCode(err) === 'ENOTDIR') {
+        const full = (err as NodeJS.ErrnoException).path
+        const name = full ? path.relative(base, full) : 'unknown'
+        throw new ConflictError(`Conflicting file or folder name: ${name}`)
+      }
+      throw err
     }
   }
 
@@ -52,7 +76,7 @@ export class LocalProjectStore implements ProjectStore {
 
   async listTree(id: string): Promise<ProjectTree> {
     const base = this.projectDir(id)
-    const files: FileEntry[] = []
+    const paths: string[] = []
     const folders: string[] = []
     const rel = (full: string) => path.relative(base, full).split(path.sep).join('/')
     const walk = async (dir: string) => {
@@ -62,14 +86,23 @@ export class LocalProjectStore implements ProjectStore {
           folders.push(rel(full))
           await walk(full)
         } else if (entry.isFile() && !entry.name.endsWith(TMP_SUFFIX)) {
-          const p = rel(full)
-          const stat = await fs.stat(full)
-          files.push({ path: p, size: stat.size, binary: !isTextPath(p), modifiedAt: stat.mtimeMs })
+          paths.push(rel(full))
         }
       }
     }
+    const files: FileEntry[] = new Array(paths.length)
     try {
       await walk(base)
+      await eachLimit(paths, STAT_CONCURRENCY, async (p, index) => {
+        const stat = await fs.stat(path.join(base, p), { bigint: true })
+        files[index] = {
+          path: p,
+          size: Number(stat.size),
+          binary: !isTextPath(p),
+          modifiedAt: Number(stat.mtimeMs),
+          version: fileVersion(stat),
+        }
+      })
     } catch (err) {
       if (errCode(err) === 'ENOENT') throw new NotFoundError(`Project ${id} has no files`)
       throw err
@@ -79,7 +112,22 @@ export class LocalProjectStore implements ProjectStore {
 
   async fileVersion(id: string, p: string): Promise<string> {
     const stat = await fs.stat(this.resolve(id, p), { bigint: true })
-    return `${stat.ino}:${stat.mtimeNs}:${stat.size}`
+    return fileVersion(stat)
+  }
+
+  async checkFile(id: string, p: string): Promise<void> {
+    const full = this.resolve(id, p)
+    try {
+      const stat = await fs.stat(full)
+      if (stat.isDirectory()) throw new BadRequestError(`${p} is a folder`)
+      // Match readFile's permission errors without transferring the file's bytes.
+      await fs.access(full, fs.constants.R_OK)
+    } catch (err) {
+      if (err instanceof BadRequestError) throw err
+      if (errCode(err) === 'ENOENT') throw new NotFoundError(`File ${p} not found`)
+      if (errCode(err) === 'EISDIR') throw new BadRequestError(`${p} is a folder`)
+      throw err
+    }
   }
 
   async readFile(id: string, p: string): Promise<Buffer> {

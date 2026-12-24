@@ -1382,7 +1382,7 @@ write_settings() {
   if [ ! -f .env ]; then
     secret() { head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
     cat >.env <<EOF
-# ColTex settings for docker compose (see docs/operations.md). Created by install.sh.
+# ColTex settings for docker compose (see docs/operations/operations.md). Created by install.sh.
 COLTEX_PORT=${PORT:-3690}
 # standard: TeX Live without package manuals (about 9 GB); full: with them (about 20 GB).
 COLTEX_EDITION=${EDITION:-standard}

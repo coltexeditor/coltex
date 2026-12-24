@@ -132,3 +132,59 @@ describe('file responses', () => {
     assert.equal(res.headers['x-content-type-options'], 'nosniff')
   })
 })
+
+describe('document resolution', () => {
+  let t: TestApp
+  before(async () => {
+    t = await createTestApp()
+  })
+  after(async () => {
+    await t?.close()
+  })
+
+    test('resolving a document checks existence without reading its contents', async () => {
+      const setup = await t.app.inject({
+        method: 'POST',
+        url: '/api/setup',
+        payload: { name: 'Admin', email: 'admin@lab.test', password: 'Correct-horse-1' },
+      })
+      const cookie = cookieFrom(setup)
+      const id = (await t.app.inject({ method: 'POST', url: '/api/projects', headers: { cookie }, payload: { name: 'Resolve' } })).json().id
+      const write = (p: string, body: string | Buffer) => t.app.inject({
+        method: 'PUT', url: `/api/projects/${id}/files/${p}`,
+        headers: { cookie, 'content-type': typeof body === 'string' ? 'text/plain' : 'application/octet-stream' }, payload: body,
+      })
+      assert.equal((await write('large.tex', 'x'.repeat(512 * 1024))).statusCode, 204)
+      assert.equal((await write('empty.tex', '')).statusCode, 204)
+      const origRead = t.store.readFile.bind(t.store)
+      let reads = 0
+      let bytes = 0
+      ;(t.store as { readFile: typeof t.store.readFile }).readFile = async (...args) => {
+        reads++
+        const content = await origRead(...args)
+        bytes += content.length
+        return content
+      }
+      try {
+        const first = await t.app.inject({ method: 'GET', url: `/api/projects/${id}/docs/resolve?path=large.tex`, headers: { cookie } })
+        assert.equal(first.statusCode, 200, first.body)
+        const second = await t.app.inject({ method: 'GET', url: `/api/projects/${id}/docs/resolve?path=large.tex`, headers: { cookie } })
+        assert.equal(second.statusCode, 200)
+        assert.equal(second.json().docId, first.json().docId)
+        const empty = await t.app.inject({ method: 'GET', url: `/api/projects/${id}/docs/resolve?path=empty.tex`, headers: { cookie } })
+        assert.equal(empty.statusCode, 200)
+        assert.equal(reads, 0, 'opening a text file must not transfer its contents')
+        assert.equal(bytes, 0)
+      } finally {
+        ;(t.store as { readFile: typeof t.store.readFile }).readFile = origRead
+      }
+      assert.equal((await t.app.inject({ method: 'GET', url: `/api/projects/${id}/docs/resolve?path=missing.tex`, headers: { cookie } })).statusCode, 404)
+      assert.equal((await t.app.inject({ method: 'POST', url: `/api/projects/${id}/folders`, headers: { cookie }, payload: { path: 'folder.tex' } })).statusCode, 201)
+      assert.equal((await t.app.inject({ method: 'GET', url: `/api/projects/${id}/docs/resolve?path=folder.tex`, headers: { cookie } })).statusCode, 400)
+      assert.equal((await t.app.inject({ method: 'GET', url: `/api/projects/${id}/docs/resolve?path=../escape.tex`, headers: { cookie } })).statusCode, 400)
+      assert.equal((await t.app.inject({ method: 'GET', url: `/api/projects/${id}/docs/resolve?path=fig.png`, headers: { cookie } })).statusCode, 400)
+      assert.equal((await t.app.inject({ method: 'GET', url: `/api/projects/${id}/docs/resolve?path=no-text-path`, headers: { cookie } })).statusCode, 400)
+      await t.store.deleteFile(id, 'large.tex')
+      assert.equal((await t.app.inject({ method: 'GET', url: `/api/projects/${id}/docs/resolve?path=large.tex`, headers: { cookie } })).statusCode, 404)
+    })
+})

@@ -834,14 +834,27 @@ export const METADATA_SOURCE = /\.(tex|sty|cls|ltx|bib)$/i
 export const METADATA_BATCH_FILES = 32
 export const METADATA_BATCH_BYTES = 512 * 1024
 
-/** The project's LaTeX sources as collaborators currently see them (for the word count). */
+/** The project's LaTeX sources as collaborators currently see them (for the word count and search). */
 export const ProjectSources = z.object({
-  files: z.array(z.object({ path: z.string(), content: z.string() })),
+  files: z.array(z.object({
+    path: z.string(),
+    content: z.string(),
+    /** Opaque per-file snapshot for checking replacements, including their surrounding text. */
+    revision: z.string().optional(),
+  })),
+  /** Metadata fingerprint of the selected files; unchanged between searches when contents did not change. */
+  version: z.string().optional(),
+  /** True when the requested version matched and `files` was omitted. */
+  notModified: z.boolean().optional(),
 })
 export type ProjectSources = z.infer<typeof ProjectSources>
 
 /** Which files `GET /projects/:id/sources` returns: LaTeX sources, or every searchable text file. */
-export const SourcesQuery = z.object({ include: z.enum(['tex', 'text']).default('tex') })
+export const SourcesQuery = z.object({
+  include: z.enum(['tex', 'text']).default('tex'),
+  /** Client's previously received version, to skip re-reading unchanged files. */
+  version: z.string().max(200).optional(),
+})
 
 /** Project-wide replace: edits per file, each checked against the text it replaces. */
 export const ReplaceEdit = z.object({
@@ -853,7 +866,12 @@ export const ReplaceEdit = z.object({
 })
 export const ReplaceBody = z.object({
   files: z
-    .array(z.object({ path: z.string().min(1), edits: z.array(ReplaceEdit).min(1).max(10_000) }))
+    .array(z.object({
+      path: z.string().min(1),
+      /** Older clients only send the expected text of each edit. */
+      revision: z.string().min(1).max(200).optional(),
+      edits: z.array(ReplaceEdit).min(1).max(10_000),
+    }))
     .min(1)
     .max(1_000),
 })

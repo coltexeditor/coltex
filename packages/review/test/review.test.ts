@@ -6,6 +6,7 @@ import {
   acceptChanges,
   changesMap,
   commentsMap,
+  LineIndex,
   lineAt,
   applyTrackedEdits,
   baseText,
@@ -209,6 +210,17 @@ test('lineAt counts lines from 1', () => {
   assert.equal(lineAt('a\nb\nc', 0), 1)
   assert.equal(lineAt('a\nb\nc', 2), 2)
   assert.equal(lineAt('a\nb\nc', 4), 3)
+})
+
+test('LineIndex matches lineAt for every offset, including newlines and empty text', () => {
+  for (const text of ['', 'a', 'a\nb\nc', '\n\n', 'a\n\nb\n', '中文\nline\r\nend\n']) {
+    const index = new LineIndex(text)
+    for (let offset = 0; offset <= text.length; offset++) {
+      assert.equal(index.lineAt(offset), lineAt(text, offset), `${JSON.stringify(text)} at ${offset}`)
+    }
+  }
+  assert.equal(new LineIndex('a\nb\nc').lineAt(3), 2)
+  assert.equal(new LineIndex('a\nb\nc').lineAt(100), 3)
 })
 
 test('typing back what you deleted restores it instead of adding an insertion', () => {

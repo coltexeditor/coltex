@@ -92,7 +92,9 @@ export function SearchPanel({
     }
     setReplacing(true)
     try {
-      const res = await api.replaceInProject(projectId, { files: [...byFile].map(([path, edits]) => ({ path, edits })) })
+      const res = await api.replaceInProject(projectId, {
+        files: [...byFile].map(([path, edits]) => ({ path, revision: result?.revisions.get(path), edits })),
+      })
       if (res.skipped.length) {
         toast.warning(t('Some files changed since the search and were left alone: {files}', { files: res.skipped.join(', ') }))
       }
@@ -156,7 +158,7 @@ export function SearchPanel({
           onChange={e => setQuery(e.target.value)}
           onKeyDown={e => {
             if (e.nativeEvent.isComposing) return
-            if (e.key === 'Enter' && !busy) void run()
+            if (e.key === 'Enter' && !busy) void run(!!result)
             if (e.key === 'Escape') onClose()
           }}
           className="h-8"
@@ -164,7 +166,7 @@ export function SearchPanel({
         {toggle(t('Match case'), caseSensitive, setCaseSensitive, 'Aa')}
         {toggle(t('Whole word'), wholeWord, setWholeWord, 'ab')}
         {toggle(t('Regular expression'), regex, setRegex, '.*')}
-        <Button variant="ghost" size="icon-sm" onClick={() => void run()} aria-label={t('Search again')} disabled={!query || busy}>
+        <Button variant="ghost" size="icon-sm" onClick={() => void run(true)} aria-label={t('Search again')} disabled={!query || busy}>
           <RefreshCw className={cn(busy && 'animate-spin')} />
         </Button>
       </div>

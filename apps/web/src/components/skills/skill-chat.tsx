@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, BookOpen, PenLine, SquarePen, Wand2 } from 'lucide-react'
 import type { AiQuote } from '@coltex/shared'
-import { aiPick, quotesFit, useAiStatus, useSkillChat } from '@/lib/ai'
+import { aiPick, quotesFit, useAiChat, useAiStatus, useSkillChat } from '@/lib/ai'
 import { useAiAllowance } from '@/lib/ai-limits'
 import { t } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
@@ -22,7 +22,7 @@ export function SkillChat({ onSaved, prefill, back }: {
 }) {
   const chat = useSkillChat()
   const { status, choose } = useAiStatus()
-  const { state, error, busy } = chat
+  const { state, error, busy } = useAiChat(chat)
   const [text, setText] = useState('')
   const [quotes, setQuotes] = useState<AiQuote[]>([])
   const box = useComposerHeight('skill-chat', text)
