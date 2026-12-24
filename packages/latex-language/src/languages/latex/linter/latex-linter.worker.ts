@@ -2289,19 +2289,19 @@ const ErrorReporter: ErrorReporterConstructor = function (
 
 type ParseResult = {
   errors: TokenError[]
-  contexts: Context[]
 }
 const Parse = function (text: string): ParseResult {
   const TokeniseResult = Tokenise(text)
   if (!isValidTokeniseResult(TokeniseResult)) {
-    return { errors: [], contexts: [] }
+    return { errors: [] }
   }
   const Reporter = new ErrorReporter(TokeniseResult)
   const Environments = InterpretTokens(TokeniseResult, Reporter)
   Environments.close()
+  // The editor only consumes errors; the document contexts Overleaf returns
+  // for its tooltips are not used here and are not built or posted.
   return {
     errors: Reporter.getErrors().sort((a, b) => a.startPos - b.startPos),
-    contexts: Environments.getDocument().getContexts(),
   }
 }
 
@@ -2317,17 +2317,17 @@ let latestLintResult: { text: string; workerResult: ParseResult } | null = null
 if (typeof onmessage !== 'undefined') {
   onmessage = function (event) {
     if (event.data && event.type === 'message') {
-      let workerResult: Record<never, never> | ParseResult = {}
+      let workerResult: ParseResult
       const text = event.data.text
       if (latestLintResult && latestLintResult.text === text) {
         workerResult = latestLintResult.workerResult
       } else {
         try {
           workerResult = Parse(event.data.text)
-          latestLintResult = { text, workerResult: workerResult as ParseResult }
+          latestLintResult = { text, workerResult }
         } catch (err) {
           console.error('error in linting', err)
-          workerResult = { errors: [], contexts: [] }
+          workerResult = { errors: [] }
         }
       }
       postMessage(workerResult)

@@ -81,7 +81,7 @@ import {
 } from '../../utils/tree-operations/math'
 import { lineContainsOnlyNode } from './utils/line'
 import { previewByPathFacet } from '../file-preview'
-import { declaredMathOperators } from './utils/katex'
+import { cachedDeclaredMathOperators } from './utils/katex'
 import { plainTextMacro } from '../../utils/text-macros'
 import { TabularWidget } from './visual-widgets/tabular'
 import { EditableGraphicsWidget } from './visual-widgets/editable-graphics'
@@ -94,22 +94,7 @@ import {
 } from '../../components/table-generator/utils'
 import { tableRendererFacet } from './visual-options'
 
-function shouldDecorate(
-  state: EditorState,
-  extents: { from: number; to: number }
-) {
-  return state.readOnly || !selectionIntersects(state.selection, extents)
-}
-
-function shouldDecorateFromLineEdges(
-  state: EditorState,
-  extents: { from: number; to: number }
-) {
-  return shouldDecorate(state, {
-    from: state.doc.lineAt(extents.from).from,
-    to: state.doc.lineAt(extents.to).to,
-  })
-}
+type SelectionGate = { from: number; to: number; hit: boolean }
 
 function decorateArgumentBraces(
   startWidget: WidgetType,
@@ -190,9 +175,26 @@ const hasClosingBrace = (node: SyntaxNode) =>
 const createDecorations = (
   state: EditorState,
   tree: Tree
-): { decorations: DecorationSet; preamble: Preamble } => {
+): { decorations: DecorationSet; preamble: Preamble; gates: SelectionGate[] } => {
   const previewByPath = state.facet(previewByPathFacet)
   const decorations: Range<Decoration>[] = []
+  // Selection-only updates can reuse the decorations when none of the ranges
+  // whose visibility depends on the selection changed state (see update below).
+  const gates: SelectionGate[] = []
+  const intersectsSelection = (extents: { from: number; to: number }) => {
+    const hit = selectionIntersects(state.selection, extents)
+    gates.push({ from: extents.from, to: extents.to, hit })
+    return hit
+  }
+  const shouldDecorate = (extents: { from: number; to: number }) => {
+    if (state.readOnly) return true
+    return !intersectsSelection(extents)
+  }
+  const shouldDecorateFromLineEdges = (extents: { from: number; to: number }) =>
+    shouldDecorate({
+      from: state.doc.lineAt(extents.from).from,
+      to: state.doc.lineAt(extents.to).to,
+    })
 
   const listEnvironmentStack: ListEnvironmentName[] = []
   let currentListEnvironment: ListEnvironmentName | undefined
@@ -210,7 +212,7 @@ const createDecorations = (
   ])
 
   // ColTex: KaTeX needs \DeclareMathOperator as a definition (MathJax knew it).
-  let commandDefinitions = declaredMathOperators(state.sliceDoc(0, Math.min(state.doc.length, 100_000)))
+  let commandDefinitions = cachedDeclaredMathOperators(state.doc)
   if (commandDefinitions) commandDefinitions += '\n'
 
   const preamble: Preamble = { from: 0, to: 0, authors: [] }
@@ -240,7 +242,7 @@ const createDecorations = (
     const line = state.doc.lineAt(node.from)
     const alone = node.to <= line.to && line.text.trim() === state.sliceDoc(node.from, node.to).trim()
     const range = alone ? { from: line.from, to: line.to } : node
-    if (shouldDecorate(state, range)) hidden.push({ ...range, block: alone })
+    if (shouldDecorate(range)) hidden.push({ ...range, block: alone })
   }
   // ColTex: argument-less macros defined as plain text (\newcommand{\method}{…}) show their text.
   const textMacros = new Map<string, string>()
@@ -326,7 +328,7 @@ const createDecorations = (
               to: endLine.to,
             }
 
-            if (shouldDecorate(state, { from: begin.from, to: end.to })) {
+            if (shouldDecorate({ from: begin.from, to: end.to })) {
               decorations.push(
                 Decoration.replace({
                   widget: new EnvironmentLineWidget(envName, 'begin'),
@@ -376,8 +378,8 @@ const createDecorations = (
             }
 
             if (
-              !selectionIntersects(state.selection, begin) &&
-              !selectionIntersects(state.selection, end) &&
+              !intersectsSelection(begin) &&
+              !intersectsSelection(end) &&
               getListItems(nodeRef.node).length > 0 // not empty
             ) {
               if (lineContainsOnlyNode(beginLine, beginNode)) {
@@ -399,7 +401,7 @@ const createDecorations = (
         } else if (nodeRef.type.is('TabularEnvironment')) {
           // ColTex: tables stay as source when the web app gives no table renderer.
           const tableRenderer = state.facet(tableRendererFacet)
-          if (tableRenderer && shouldDecorate(state, nodeRef)) {
+          if (tableRenderer && shouldDecorate(nodeRef)) {
             const tabularNode = nodeRef.node
             const tableNode = ancestorOfNodeWithType(
               tabularNode,
@@ -481,7 +483,7 @@ const createDecorations = (
               break
 
             case 'abstract':
-              if (shouldDecorate(state, nodeRef)) {
+              if (shouldDecorate(nodeRef)) {
                 decorations.push(
                   Decoration.replace({
                     widget: new BeginWidget(envName),
@@ -491,7 +493,7 @@ const createDecorations = (
               }
               break
             case 'frame':
-              if (shouldDecorate(state, nodeRef)) {
+              if (shouldDecorate(nodeRef)) {
                 const parent = nodeRef.node.parent
                 if (parent?.type.is('Environment')) {
                   const args = getEnvironmentArguments(parent)
@@ -549,7 +551,7 @@ const createDecorations = (
               {
                 const theoremName = theoremEnvironments.get(envName)
 
-                if (theoremName && shouldDecorate(state, nodeRef)) {
+                if (theoremName && shouldDecorate(nodeRef)) {
                   const argumentNode = nodeRef.node
                     .getChild('OptionalArgument')
                     ?.getChild('ShortOptionalArg')
@@ -587,7 +589,7 @@ const createDecorations = (
               break
 
             case 'abstract':
-              if (shouldDecorate(state, nodeRef)) {
+              if (shouldDecorate(nodeRef)) {
                 decorations.push(
                   Decoration.replace({
                     widget: new EndWidget(),
@@ -597,7 +599,7 @@ const createDecorations = (
               }
               break
             case 'document':
-              if (shouldDecorate(state, nodeRef)) {
+              if (shouldDecorate(nodeRef)) {
                 decorations.push(
                   Decoration.replace({
                     widget: new EndDocumentWidget(),
@@ -607,7 +609,7 @@ const createDecorations = (
               }
               break
             case 'frame':
-              if (shouldDecorate(state, nodeRef)) {
+              if (shouldDecorate(nodeRef)) {
                 decorations.push(
                   Decoration.replace({
                     widget: new DividerWidget(),
@@ -618,7 +620,7 @@ const createDecorations = (
               break
             default:
               if (theoremEnvironments.has(envName)) {
-                if (shouldDecorate(state, nodeRef)) {
+                if (shouldDecorate(nodeRef)) {
                   decorations.push(
                     Decoration.replace({
                       widget: new EndWidget(),
@@ -660,9 +662,9 @@ const createDecorations = (
             }
 
             const showBraces =
-              selectionIntersects(state.selection, sectionCtrlSeqNode) ||
-              selectionIntersects(state.selection, openBrace) ||
-              selectionIntersects(state.selection, closeBrace)
+              intersectsSelection(sectionCtrlSeqNode) ||
+              intersectsSelection(openBrace) ||
+              intersectsSelection(closeBrace)
 
             decorations.push(
               Decoration.replace({
@@ -680,7 +682,7 @@ const createDecorations = (
           }
         }
       } else if (nodeRef.type.is('VerbCommand')) {
-        if (shouldDecorate(state, nodeRef)) {
+        if (shouldDecorate(nodeRef)) {
           // \verb content (text only)
           const contentNode = nodeRef.node.getChild('VerbContent')
 
@@ -752,7 +754,7 @@ const createDecorations = (
         }
       } else if (nodeRef.type.is('Cite')) {
         // \cite command with a bibkey argument
-        if (shouldDecorate(state, nodeRef)) {
+        if (shouldDecorate(nodeRef)) {
           const argumentNode = nodeRef.node
             .getChild('BibKeyArgument')
             ?.getChild('ShortTextArgument')
@@ -775,7 +777,7 @@ const createDecorations = (
           ?.getChild('ShortTextArgument')
 
         const shouldShowBraces =
-          !shouldDecorate(state, nodeRef) ||
+          !shouldDecorate(nodeRef) ||
           argumentNode?.from === argumentNode?.to
 
         decorations.push(
@@ -791,7 +793,7 @@ const createDecorations = (
         return false // no markup in ref content
       } else if (nodeRef.type.is('Label')) {
         // \label definition
-        if (shouldDecorate(state, nodeRef)) {
+        if (shouldDecorate(nodeRef)) {
           const argumentNode = nodeRef.node
             .getChild('LabelArgument')
             ?.getChild('ShortTextArgument')
@@ -808,7 +810,7 @@ const createDecorations = (
         return false // no markup in label content
       } else if (nodeRef.type.is('Include')) {
         // \include (a file path)
-        if (shouldDecorate(state, nodeRef)) {
+        if (shouldDecorate(nodeRef)) {
           const argumentNode = nodeRef.node
             .getChild('IncludeArgument')
             ?.getChild('FilePathArgument')
@@ -825,7 +827,7 @@ const createDecorations = (
       } else if (nodeRef.type.is('Input')) {
         // \input (a file path)
         // TODO: Ensure this works with BareFilePathArgument
-        if (shouldDecorate(state, nodeRef)) {
+        if (shouldDecorate(nodeRef)) {
           const contentNode = nodeRef.node.getChild('InputArgument')
 
           if (contentNode) {
@@ -853,8 +855,8 @@ const createDecorations = (
         if (
           ancestorNode &&
           (ancestorNode.type.is('$Environment')
-            ? shouldDecorateFromLineEdges(state, ancestorNode)
-            : shouldDecorate(state, ancestorNode))
+            ? shouldDecorateFromLineEdges(ancestorNode)
+            : shouldDecorate(ancestorNode))
         ) {
           const math = parseMathContainer(state, nodeRef, ancestorNode)
 
@@ -882,7 +884,7 @@ const createDecorations = (
 
         if (urlArgumentNode && urlNode && contentArgumentNode && contentNode) {
           const shouldShowBraces =
-            !shouldDecorate(state, nodeRef) ||
+            !shouldDecorate(nodeRef) ||
             contentNode.from === contentNode.to
 
           const url = state.sliceDoc(urlNode.from, urlNode.to)
@@ -908,7 +910,7 @@ const createDecorations = (
           const contentNode = argumentNode.getChild('LiteralArgContent')
 
           const shouldShowBraces =
-            !shouldDecorate(state, nodeRef) ||
+            !shouldDecorate(nodeRef) ||
             contentNode?.from === contentNode?.to
 
           decorations.push(
@@ -923,7 +925,7 @@ const createDecorations = (
         }
       } else if (nodeRef.type.is('Tilde')) {
         // a tilde (non-breaking space)
-        if (shouldDecorate(state, nodeRef)) {
+        if (shouldDecorate(nodeRef)) {
           decorations.push(
             Decoration.replace({
               widget: new TildeWidget(),
@@ -933,7 +935,7 @@ const createDecorations = (
       } else if (nodeRef.type.is('LineBreak')) {
         // line break
         const optionalArgument = nodeRef.node.getChild('OptionalArgument')
-        if (!optionalArgument || shouldDecorate(state, optionalArgument)) {
+        if (!optionalArgument || shouldDecorate(optionalArgument)) {
           decorations.push(
             Decoration.replace({
               widget: new IndicatorWidget('\u21A9'),
@@ -942,7 +944,7 @@ const createDecorations = (
         }
         return false
       } else if (nodeRef.type.is('Caption')) {
-        if (shouldDecorate(state, nodeRef)) {
+        if (shouldDecorate(nodeRef)) {
           // a caption
           const argumentNode = nodeRef.node.getChild('TextArgument')
           decorations.push(
@@ -959,7 +961,7 @@ const createDecorations = (
       ) {
         // \includegraphics or \includesvg with a file path argument
         const isIncludeSvg = nodeRef.type.is('IncludeSvg')
-        if (shouldDecorate(state, nodeRef)) {
+        if (shouldDecorate(nodeRef)) {
           const argumentNodeName = isIncludeSvg
             ? 'IncludeSvgArgument'
             : 'IncludeGraphicsArgument'
@@ -1024,12 +1026,12 @@ const createDecorations = (
           }
         }
       } else if (nodeRef.type.is('Maketitle')) {
-        if (shouldDecorate(state, nodeRef)) {
+        if (shouldDecorate(nodeRef)) {
           const line = state.doc.lineAt(nodeRef.from)
           const from = extendBackwardsOverEmptyLines(state.doc, line)
           const { to } = state.doc.lineAt(nodeRef.to)
 
-          if (shouldDecorate(state, { from, to })) {
+          if (shouldDecorate({ from, to })) {
             decorations.push(
               Decoration.replace({
                 widget: new MakeTitleWidget(preamble),
@@ -1068,7 +1070,7 @@ const createDecorations = (
 
             if (argumentNode) {
               // decorate the optional argument
-              const decorateBrackets = shouldDecorate(state, argumentNode)
+              const decorateBrackets = shouldDecorate(argumentNode)
 
               decorations.push(
                 ...decorateArgumentBraces(
@@ -1104,7 +1106,7 @@ const createDecorations = (
         nodeRef.type.is('TextColorCommand') ||
         nodeRef.type.is('ColorBoxCommand')
       ) {
-        if (shouldDecorate(state, nodeRef)) {
+        if (shouldDecorate(nodeRef)) {
           const colorArgumentNode = nodeRef.node.getChild(ShortTextArgument)
           const contentArgumentNode = nodeRef.node.getChild(TextArgument)
           if (colorArgumentNode && contentArgumentNode) {
@@ -1123,7 +1125,7 @@ const createDecorations = (
         const textArgumentNode = nodeRef.node.getChild('TextArgument')
         const argumentText = textArgumentNode?.getChild('LongArg')
         const shouldShowBraces =
-          !shouldDecorate(state, nodeRef) ||
+          !shouldDecorate(nodeRef) ||
           argumentText?.from === argumentText?.to
         decorations.push(
           ...decorateArgumentBraces(
@@ -1137,7 +1139,7 @@ const createDecorations = (
       } else if (nodeRef.type.is('$OtherTextFormattingCommand')) {
         // markup that can't be toggled using toolbar buttons/keyboard shortcuts
         const textArgumentNode = nodeRef.node.getChild('TextArgument')
-        if (shouldDecorate(state, nodeRef)) {
+        if (shouldDecorate(nodeRef)) {
           decorations.push(
             ...decorateArgumentBraces(
               new BraceWidget(),
@@ -1152,7 +1154,7 @@ const createDecorations = (
       ) {
         const textArgumentNode = nodeRef.node.getChild('TextArgument')
         if (textArgumentNode) {
-          if (state.readOnly && selectionIntersects(state.selection, nodeRef)) {
+          if (state.readOnly && intersectsSelection(nodeRef)) {
             // a special case for a read-only document:
             // always display the content, styled differently from the main content.
             decorations.push(
@@ -1166,7 +1168,7 @@ const createDecorations = (
               }).range(textArgumentNode.from, textArgumentNode.to)
             )
           } else {
-            if (shouldDecorate(state, nodeRef)) {
+            if (shouldDecorate(nodeRef)) {
               // collapse the footnote when the selection is outside it
               decorations.push(
                 Decoration.replace({
@@ -1198,14 +1200,14 @@ const createDecorations = (
               return false
             }
             const macro = textMacros.get(commandName)
-            if (macro !== undefined && !textArgumentNode && shouldDecorate(state, nodeRef)) {
+            if (macro !== undefined && !textArgumentNode && shouldDecorate(nodeRef)) {
               const end = state.sliceDoc(nodeRef.from, nodeRef.to).trimEnd().length + nodeRef.from
               decorations.push(Decoration.replace({ widget: new TextWidget(macro) }).range(nodeRef.from, end))
               return false
             }
 
             if (commandName === '\\keywords') {
-              if (shouldDecorate(state, nodeRef)) {
+              if (shouldDecorate(nodeRef)) {
                 // command name and opening brace
                 decorations.push(
                   ...decorateArgumentBraces(
@@ -1217,7 +1219,7 @@ const createDecorations = (
                 return false
               }
             } else if (commandName === '\\LaTeX') {
-              if (shouldDecorate(state, nodeRef)) {
+              if (shouldDecorate(nodeRef)) {
                 decorations.push(
                   Decoration.replace({
                     widget: new LaTeXWidget(),
@@ -1226,7 +1228,7 @@ const createDecorations = (
                 return false
               }
             } else if (commandName === '\\TeX') {
-              if (shouldDecorate(state, nodeRef)) {
+              if (shouldDecorate(nodeRef)) {
                 decorations.push(
                   Decoration.replace({
                     widget: new TeXWidget(),
@@ -1238,7 +1240,7 @@ const createDecorations = (
               // Chemical equation/formula, from the `mhchem` CTAN package.
               // Handled by the MathJaX mhchem extension:
               // https://docs.mathjax.org/en/latest/input/tex/extensions/mhchem.html
-              if (textArgumentNode && shouldDecorate(state, nodeRef)) {
+              if (textArgumentNode && shouldDecorate(nodeRef)) {
                 const innerContent = state.doc
                   .sliceString(
                     textArgumentNode.from + 1,
@@ -1262,7 +1264,7 @@ const createDecorations = (
                 return false
               }
             } else if (hasCharacterSubstitution(commandName)) {
-              if (shouldDecorate(state, nodeRef)) {
+              if (shouldDecorate(nodeRef)) {
                 const replacement = createCharacterCommand(commandName)
                 if (replacement) {
                   decorations.push(
@@ -1274,7 +1276,7 @@ const createDecorations = (
                 }
               }
             } else if (hasSpaceSubstitution(commandName)) {
-              if (shouldDecorate(state, nodeRef)) {
+              if (shouldDecorate(nodeRef)) {
                 const replacement = createSpaceCommand(commandName)
                 if (replacement) {
                   decorations.push(
@@ -1322,7 +1324,7 @@ const createDecorations = (
 
     // hide the preamble. We use selectionIntersects directly, so that it also
     // expands in readOnly mode.
-    const isExpanded = selectionIntersects(state.selection, preamble)
+    const isExpanded = intersectsSelection(preamble)
     if (!isExpanded) {
       decorations.push(
         Decoration.replace({
@@ -1343,6 +1345,7 @@ const createDecorations = (
   return {
     decorations: Decoration.set(decorations, true),
     preamble,
+    gates,
   }
 }
 
@@ -1357,16 +1360,19 @@ export const atomicDecorations: Extension = [
     decorations: DecorationSet
     preamble: Preamble
     previousTree: Tree
+    /** Ranges that controlled decoration visibility when the decorations were built. */
+    gates: SelectionGate[] | null
   }>({
     create(state) {
       const previousTree = syntaxTree(state)
-      const { decorations, preamble } = createDecorations(state, previousTree)
+      const { decorations, preamble, gates } = createDecorations(state, previousTree)
 
       return {
         mousedown: false,
         decorations,
         preamble,
         previousTree,
+        gates,
       }
     },
     update(value, tr) {
@@ -1381,32 +1387,48 @@ export const atomicDecorations: Extension = [
       }
 
       const tree = syntaxTree(tr.state)
+      const rebuild = (currentTree = tree) => {
+        const { decorations, preamble, gates } = createDecorations(tr.state, currentTree)
+        return {
+          ...value,
+          decorations,
+          preamble,
+          previousTree: currentTree,
+          gates,
+        }
+      }
+
       if (
         tree.type === value.previousTree.type &&
         tree.length < tr.state.doc.length
       ) {
-        // still parsing
+        // still parsing: gates no longer match the mapped decorations
         value = {
           ...value,
           decorations: value.decorations.map(tr.changes),
+          gates: null,
         }
       } else if (
         // only update the decorations when the mouse is not making a selection
         !value.mousedown &&
         (tree !== value.previousTree ||
-          tr.selection ||
-          hasMouseDownEffect(tr) ||
           // ColTex: the project's files changed (setFilePreview), so figures may resolve differently.
-          tr.startState.facet(previewByPathFacet) !== tr.state.facet(previewByPathFacet))
+          tr.startState.facet(previewByPathFacet) !== tr.state.facet(previewByPathFacet) ||
+          hasMouseDownEffect(tr))
       ) {
-        // tree changed, or selection changed, or mousedown ended
-        // TODO: update the existing decorations for the changed range(s)?
-        const { decorations, preamble } = createDecorations(tr.state, tree)
-        value = {
-          ...value,
-          decorations,
-          preamble,
-          previousTree: tree,
+        // tree changed, or mousedown ended, or figures resolve differently
+        value = rebuild()
+      } else if (!value.mousedown && tr.selection) {
+        // Selection changed: rebuild only when a range's selection state flipped.
+        // Moving the cursor inside plain text or inside an already-revealed node
+        // leaves every decoration as it was.
+        const gates = value.gates
+        if (
+          tr.docChanged ||
+          !gates ||
+          gates.some(gate => gate.hit !== selectionIntersects(tr.state.selection, gate))
+        ) {
+          value = rebuild()
         }
       }
 

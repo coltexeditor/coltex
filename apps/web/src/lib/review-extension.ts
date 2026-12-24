@@ -78,7 +78,10 @@ const reviewField = StateField.define<FieldValue>({
   create: () => ({ review: empty, active: null, draft: null }),
   update(value, tr) {
     let next = value
-    if (tr.docChanged) {
+    if (
+      tr.docChanged &&
+      (value.review.changes.length > 0 || value.review.comments.length > 0 || value.draft !== null)
+    ) {
       const changes = tr.changes
       next = {
         ...next,
@@ -379,6 +382,7 @@ export function reviewExtension(config: ReviewConfig): Extension {
     let scheduled = false
     let destroyed = false
     let lastFocus = ''
+    let lastReview: ResolvedReview | undefined
     const recompute = () => {
       if (scheduled) return
       scheduled = true
@@ -386,7 +390,12 @@ export function reviewExtension(config: ReviewConfig): Extension {
       queueMicrotask(() => {
         scheduled = false
         if (destroyed) return
+        // Documents without comments or tracked changes share one empty result
+        // (resolveReview avoids reading ytext); repeated empty updates (typing,
+        // remote edits, undo) do not dispatch or rebuild decorations.
         const review = resolveReview(ydoc)
+        if (review === lastReview) return
+        lastReview = review
         view.dispatch({ effects: setReview.of(review) })
         config.onResolved(review)
       })

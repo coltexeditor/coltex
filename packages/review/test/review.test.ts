@@ -10,6 +10,7 @@ import {
   applyTrackedEdits,
   baseText,
   checkSuggestionUpdate,
+  EMPTY_REVIEW,
   rejectChanges,
   relPos,
   resolveReview,
@@ -248,4 +249,68 @@ test('accepting and rejecting can be taken back', () => {
   assert.equal(changesMap(doc).size, 3)
   rejectChanges(doc, 'all')
   assert.equal(ytext.toString(), 'the cat sat on the mat', 'the restored records still reject cleanly')
+})
+
+
+
+test('documents without changes or comments share the empty review result', () => {
+  const { doc, ytext } = setup('hello world')
+  let last: ReturnType<typeof resolveReview> | undefined
+  let calls = 0
+  const read = () => {
+    const next = resolveReview(doc)
+    if (next === last) return false
+    last = next
+    calls++
+    return true
+  }
+  assert.equal(read(), true)
+  assert.equal(last, EMPTY_REVIEW)
+
+  // Remote text edits without review data keep the same empty result, so the
+  // extension can skip its dispatch and decorations.
+  const client = new Y.Doc()
+  Y.applyUpdate(client, Y.encodeStateAsUpdate(doc), 'sync')
+  client.getText(TEXT_KEY).insert(client.getText(TEXT_KEY).length, '!')
+  Y.applyUpdate(doc, Y.encodeStateAsUpdate(client, Y.encodeStateVector(doc)), 'remote')
+  assert.equal(read(), false)
+  assert.equal(calls, 1)
+
+  const undo = new Y.UndoManager([ytext, changesMap(doc)])
+  edit(doc, 0, 0, 'X')
+  assert.equal(read(), true)
+  assert.notEqual(last, EMPTY_REVIEW)
+  assert.equal(last!.changes.length, 1)
+  assert.equal(calls, 2)
+
+  // A remote text edit while review data exists updates positions.
+  const peer = new Y.Doc()
+  Y.applyUpdate(peer, Y.encodeStateAsUpdate(doc), 'sync')
+  peer.getText(TEXT_KEY).insert(0, '>')
+  Y.applyUpdate(doc, Y.encodeStateAsUpdate(peer, Y.encodeStateVector(doc)), 'remote')
+  assert.equal(read(), true)
+  assert.equal(last!.changes.length, 1)
+  assert.equal(calls, 3)
+
+  // Undo removes the first change; the result is the shared empty one again.
+  undo.undo()
+  assert.equal(read(), true)
+  assert.equal(last, EMPTY_REVIEW)
+  assert.equal(calls, 4)
+  // Redo adds it back.
+  undo.redo()
+  assert.equal(read(), true)
+  assert.notEqual(last, EMPTY_REVIEW)
+  assert.equal(calls, 5)
+
+  // Accepting the last change empties the review; undoing that decision restores it.
+  const accepted: DecisionUndo[] = []
+  acceptChanges(doc, 'all', undefined, accepted)
+  assert.equal(read(), true)
+  assert.equal(last, EMPTY_REVIEW)
+  assert.equal(calls, 6)
+  undoDecision(doc, accepted)
+  assert.equal(read(), true)
+  assert.equal(last!.changes.length, 1)
+  assert.equal(calls, 7)
 })

@@ -96,12 +96,17 @@ test('remote entry assets negotiate compressed content without caching the HTML 
   assert.doesNotMatch(String(page.headers['cache-control']), /immutable/)
   const assets = [...page.body.matchAll(/(?:src|href)="(\/assets\/[^"]+\.(?:js|css))"/g)].map(m => m[1]!)
   assert.ok(assets.length > 1)
+  const assetDir = path.join('apps/web/dist/assets')
+  const compiled = (await fs.readdir(assetDir)).filter(name => /\.(mjs|wasm)$/.test(name))
+  assert.ok(compiled.some(name => name.startsWith('pdf.worker.min-') && name.endsWith('.mjs')))
+  assert.ok(compiled.some(name => name.startsWith('hunspell-') && name.endsWith('.wasm')))
+  assets.push(...compiled.map(name => `/assets/${name}`))
   let uncompressed = 0
   let transferred = 0
   for (const asset of assets) {
     const raw = await request(asset, 'identity')
     assert.equal(raw.statusCode, 200)
-    assert.match(String(raw.headers['content-type']), asset.endsWith('.css') ? /text\/css/ : /javascript/)
+    assert.match(String(raw.headers['content-type']), asset.endsWith('.css') ? /text\/css/ : asset.endsWith('.wasm') ? /application\/wasm/ : /javascript/)
     assert.match(String(raw.headers['cache-control']), /immutable/)
     uncompressed += raw.rawPayload.length
     const br = await request(asset, 'br, gzip')
@@ -785,6 +790,309 @@ test('Files outline resizes, survives collapse and sidebar changes, and resets',
   assert.equal(await outline.evaluate(el => el.ownerDocument.defaultView!.getComputedStyle(el).scrollbarWidth), 'thin')
   await handle.dblclick()
   assert.equal(await page.evaluate(() => globalThis.localStorage.getItem('coltex:outline-height')), null)
+})
+
+
+test('Shared outline keeps breadcrumbs and highlight in sync across scroll, collapse and file switches', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  const base = new URL(url).origin
+  const project = await (await page.request.post(base + '/api/projects', { data: { name: 'Outline sync' } })).json()
+  const filler = (tag: string) => Array.from({ length: 180 }, (_, i) => `${tag} paragraph ${i} with enough text to give the editor a scrollable height.`).join('\n')
+  const main = [
+    '\\documentclass{article}',
+    '\\begin{document}',
+    '\\section{Alpha}',
+    '\\subsection{Alpha Detail}',
+    filler('Alpha'),
+    '\\section{Beta}',
+    '\\subsection{Beta Detail}',
+    filler('Beta'),
+    '\\section{Gamma}',
+    '\\subsection{Gamma Detail}',
+    filler('Gamma'),
+    '\\end{document}',
+  ].join('\n')
+  const chapter = '\\section{Chapter Section}\nChapter body\n'
+  for (const [name, data] of [['main.tex', main], ['chapter.tex', chapter]]) {
+    const res = await page.request.put(base + '/api/projects/' + project.id + '/files/' + name, {
+      data, headers: { 'content-type': 'text/plain' },
+    })
+    assert.ok(res.ok())
+  }
+  await page.goto(base + '/#/project/' + project.id)
+  const source = page.locator('.cm-content').first()
+  await source.waitFor()
+  const files = page.locator('[data-tool=files]')
+  const treeitem = (name: string) => files.getByRole('treeitem', { name, exact: true })
+  const breadcrumb = (name: string) => page.locator('#editor').getByRole('button', { name, exact: true })
+  await treeitem('Alpha Detail').waitFor()
+  await treeitem('Beta Detail').waitFor()
+  await treeitem('Gamma Detail').waitFor()
+
+  // Jumping from the outline selects the section and updates the breadcrumb.
+  await treeitem('Beta').getByRole('button', { name: 'Beta', exact: true }).click()
+  await treeitem('Alpha Detail').waitFor()
+  await files.locator('[role=treeitem][aria-label="Beta"][aria-current="true"]').waitFor()
+  assert.equal(await treeitem('Beta Detail').getAttribute('aria-current'), 'false')
+  await breadcrumb('Beta').waitFor()
+
+  // Scrolling to the next section updates both the outline highlight and breadcrumbs.
+  await page.locator('.cm-scroller').evaluate(el => { el.scrollTop = el.scrollHeight; el.dispatchEvent(new Event('scroll')) })
+  await files.locator('[role=treeitem][aria-label="Gamma Detail"][aria-current="true"]').waitFor()
+  await breadcrumb('Gamma Detail').waitFor()
+  assert.equal(await treeitem('Gamma').getAttribute('aria-current'), 'false')
+
+  // Collapsing the outline unmounts its scroll subscriber; breadcrumbs keep updating,
+  // and expanding again shows the current highlight.
+  await button(page, 'Hide file outline').click()
+  await files.getByRole('treeitem', { name: 'Gamma Detail', exact: true }).waitFor({ state: 'hidden' })
+  await page.locator('.cm-scroller').evaluate(el => { el.scrollTop = 0; el.dispatchEvent(new Event('scroll')) })
+  await breadcrumb('Alpha Detail').waitFor()
+  // Put the cursor in the same section so a focus-induced read agrees with the
+  // scrolled highlight before the outline is opened again.
+  await page.locator('.cm-content').getByText('Alpha paragraph 0', { exact: false }).first().click()
+  await breadcrumb('Alpha Detail').waitFor()
+  await button(page, 'Show file outline').click()
+  await treeitem('Alpha Detail').waitFor()
+  assert.equal(await treeitem('Alpha Detail').getAttribute('aria-current'), 'true')
+  assert.equal(await treeitem('Gamma Detail').getAttribute('aria-current'), 'false')
+
+  // Switching files refreshes the shared outline, breadcrumbs and highlight.
+  await files.getByRole('treeitem').filter({ hasText: 'chapter.tex' }).click()
+  await source.getByText('Chapter body', { exact: true }).waitFor()
+  await treeitem('Chapter Section').waitFor()
+  await breadcrumb('Chapter Section').waitFor()
+  assert.equal(await treeitem('Chapter Section').getAttribute('aria-current'), 'true')
+  assert.equal(await files.getByRole('treeitem', { name: 'Gamma Detail', exact: true }).count(), 0)
+  await files.getByRole('treeitem').filter({ hasText: 'main.tex' }).click()
+  await source.getByText('Alpha paragraph 0', { exact: false }).waitFor()
+  await treeitem('Gamma Detail').waitFor()
+  await breadcrumb('Alpha Detail').waitFor()
+})
+
+
+test('Inserting a newline at a section end keeps the outline scroll position', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  const base = new URL(url).origin
+  const project = await (await page.request.post(base + '/api/projects', { data: { name: 'Outline position' } })).json()
+  const sections = Array.from({ length: 30 }, (_, i) => `\\section{Section ${i}}\n${i === 0 ? 'end of zero' : `body ${i}`}`)
+  const doc = ['\\documentclass{article}', '\\begin{document}', ...sections, '\\end{document}'].join('\n')
+  const res = await page.request.put(base + '/api/projects/' + project.id + '/files/main.tex', {
+    data: doc, headers: { 'content-type': 'text/plain' },
+  })
+  assert.ok(res.ok())
+  await page.goto(base + '/#/project/' + project.id)
+  const source = page.locator('.cm-content').first()
+  await source.waitFor()
+  const files = page.locator('[data-tool=files]')
+  const treeitem = (name: string) => files.getByRole('treeitem', { name, exact: true })
+  await treeitem('Section 0').waitFor()
+  await treeitem('Section 29').waitFor()
+  await source.getByText('end of zero', { exact: false }).click()
+  await page.keyboard.press('End')
+  await files.locator('[role=treeitem][aria-label="Section 0"][aria-current="true"]').waitFor()
+
+  // Scroll the outline away from the current section, then press Enter at the
+  // end of Section 0. The old outline had Section 1 on the cursor's new line;
+  // publishing the cursor line before the shifted headings flashed Section 1
+  // and its scrollIntoView pulled the outline back up.
+  const outlineScroll = files.getByRole('tree').last().locator('..')
+  await outlineScroll.evaluate(el => { el.scrollTop = el.scrollHeight })
+  const before = await outlineScroll.evaluate(el => el.scrollTop)
+  assert.ok(before > 0)
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(600)
+  const after = await outlineScroll.evaluate(el => el.scrollTop)
+  assert.ok(Math.abs(after - before) <= 2, `outline scroll moved from ${before} to ${after}`)
+  assert.equal(await treeitem('Section 0').getAttribute('aria-current'), 'true')
+  assert.equal(await treeitem('Section 1').getAttribute('aria-current'), 'false')
+})
+
+
+test('Multi-line paste, undo and redo keep a manually scrolled outline in place', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  const base = new URL(url).origin
+  const project = await (await page.request.post(base + '/api/projects', { data: { name: 'Outline paste' } })).json()
+  const sections = Array.from({ length: 65 }, (_, i) => `\\section{Section ${i}}\n${i === 0 ? 'end of zero' : `body ${i}`}`)
+  const doc = ['\\documentclass{article}', '\\begin{document}', ...sections, '\\end{document}'].join('\n')
+  const res = await page.request.put(base + '/api/projects/' + project.id + '/files/main.tex', {
+    data: doc, headers: { 'content-type': 'text/plain' },
+  })
+  assert.ok(res.ok())
+  await page.goto(base + '/#/project/' + project.id)
+  const source = page.locator('.cm-content').first()
+  await source.waitFor()
+  const files = page.locator('[data-tool=files]')
+  const treeitem = (name: string) => files.getByRole('treeitem', { name, exact: true })
+  await treeitem('Section 0').waitFor()
+  await treeitem('Section 64').waitFor()
+  await source.getByText('end of zero', { exact: false }).click()
+  await page.keyboard.press('End')
+  await files.locator('[role=treeitem][aria-label="Section 0"][aria-current="true"]').waitFor()
+  const outlineScroll = files.getByRole('tree').last().locator('..')
+  const scrollBottom = () => outlineScroll.evaluate(el => { el.scrollTop = el.scrollHeight })
+  await scrollBottom()
+  let expected = await outlineScroll.evaluate(el => el.scrollTop)
+  assert.ok(expected > 0)
+
+  const paste = async (lines: number) => {
+    const text = Array.from({ length: lines }, (_, i) => `pasted ${i}`).join('\n') + '\n'
+    await source.evaluate((el, value) => {
+      const view = el.ownerDocument.defaultView as {
+        DataTransfer: new () => { setData(type: string, data: string): void }
+        ClipboardEvent: new (type: string, init: { clipboardData: unknown; bubbles: boolean; cancelable: boolean }) => Event
+      }
+      const data = new view.DataTransfer()
+      data.setData('text/plain', value)
+      el.dispatchEvent(new view.ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+    }, text)
+    await page.waitForTimeout(500)
+  }
+  const held = async () => {
+    const now = await outlineScroll.evaluate(el => el.scrollTop)
+    assert.ok(Math.abs(now - expected) <= 2, `outline scroll moved from ${expected} to ${now}`)
+    assert.equal(await treeitem('Section 0').getAttribute('aria-current'), 'true')
+    assert.equal(await treeitem('Section 13').getAttribute('aria-current'), 'false')
+  }
+
+  await paste(40)
+  assert.ok(await page.locator('.cm-scroller').evaluate(el => el.scrollTop) > 0, 'paste should auto-scroll the editor')
+  await held()
+  await page.keyboard.press('ControlOrMeta+z')
+  await page.waitForTimeout(500)
+  await held()
+  assert.doesNotMatch(await source.innerText(), /pasted 39/)
+  await page.keyboard.press('ControlOrMeta+Shift+z')
+  await page.waitForTimeout(500)
+  await held()
+  assert.match(await source.innerText(), /pasted 39/)
+
+  // Restore Section 0's end for the longer paste.
+  await page.keyboard.press('ControlOrMeta+z')
+  await page.waitForTimeout(400)
+  await source.getByText('end of zero', { exact: false }).click()
+  await page.keyboard.press('End')
+  await scrollBottom()
+  expected = await outlineScroll.evaluate(el => el.scrollTop)
+  await paste(80)
+  assert.ok(await page.locator('.cm-scroller').evaluate(el => el.scrollTop) > 0, 'paste should auto-scroll the editor')
+  await held()
+})
+
+
+test('Partial outline parsing keeps the last valid highlight and scrolling until complete', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  const base = new URL(url).origin
+  const project = await (await page.request.post(base + '/api/projects', { data: { name: 'Outline partial' } })).json()
+  const sections = Array.from({ length: 65 }, (_, i) => `\\section{Section ${i}}\n${i === 0 ? 'end of zero' : `body ${i}`}`)
+  const doc = ['\\documentclass{article}', '\\begin{document}', ...sections, '\\end{document}'].join('\n')
+  const res = await page.request.put(base + '/api/projects/' + project.id + '/files/main.tex', {
+    data: doc, headers: { 'content-type': 'text/plain' },
+  })
+  assert.ok(res.ok())
+  await page.goto(base + '/#/project/' + project.id)
+  const source = page.locator('.cm-content').first()
+  await source.waitFor()
+  const files = page.locator('[data-tool=files]')
+  const treeitem = (name: string) => files.getByRole('treeitem', { name, exact: true })
+  await treeitem('Section 0').waitFor()
+  await treeitem('Section 64').waitFor()
+  const outlineScroll = files.getByRole('tree').last().locator('..')
+  const section5 = treeitem('Section 5').getByRole('button', { name: 'Section 5', exact: true })
+  const crumb = page.locator('#editor').getByRole('button', { name: 'Section 0', exact: true })
+  const paste = async (text: string) => {
+    await source.evaluate((el, { value, heading, breadcrumb }) => {
+      const view = el.ownerDocument.defaultView as {
+        DataTransfer: new () => { setData(type: string, data: string): void }
+        ClipboardEvent: new (type: string, init: { clipboardData: unknown; bubbles: boolean; cancelable: boolean }) => Event
+      }
+      const data = new view.DataTransfer()
+      data.setData('text/plain', value)
+      el.dispatchEvent(new view.ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+      // The DOM still has the old buttons until the first outline read.
+      heading.click()
+      breadcrumb.click()
+    }, { value: text, heading: await section5.elementHandle(), breadcrumb: await crumb.elementHandle() })
+  }
+  const putCursorAtZero = async () => {
+    await source.focus()
+    await page.keyboard.press('ControlOrMeta+Home')
+    for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowDown')
+    await page.keyboard.press('End')
+    await files.locator('[role=treeitem][aria-label="Section 0"][aria-current="true"]').waitFor()
+  }
+  const scrollBottom = () => outlineScroll.evaluate(el => { el.scrollTop = el.scrollHeight })
+  const held = async (expected: number) => {
+    const now = await outlineScroll.evaluate(el => el.scrollTop)
+    assert.ok(Math.abs(now - expected) <= 2, `outline scroll moved from ${expected} to ${now}`)
+    assert.equal(await treeitem('Section 0').getAttribute('aria-current'), 'true')
+    assert.equal(await treeitem('Section 64').getAttribute('aria-current'), 'false')
+  }
+  const waitComplete = async () => {
+    // Give the debounced outline read a chance to publish Partial first; then
+    // wait for its active retry to reach Complete.
+    await page.waitForTimeout(150)
+    await files.getByText('Partial', { exact: true }).waitFor({ state: 'hidden', timeout: 15_000 })
+  }
+
+  await putCursorAtZero()
+  await scrollBottom()
+  const expected = await outlineScroll.evaluate(el => el.scrollTop)
+  assert.ok(expected > 0)
+
+  // A large, complex paste exceeds the incremental parse budget, so the
+  // outline projection returns Partial with the previous headings first.
+  const complex = Array.from({ length: 1500 }, (_, i) => [
+    '\\begin{itemize}',
+    `\\item \\textbf{Bold ${i}} with \\emph{italic ${i}} and $a_${i}^2 + b_${i} = \\frac{1}{2}$ and \\cite{ref${i}}.`,
+    '\\end{itemize}',
+  ].join('\n')).join('\n') + '\n'
+  // Observe both controls in the same frame, even if Partial is short-lived.
+  const blocked = page.waitForFunction(([heading, breadcrumb]) =>
+    heading.disabled && breadcrumb.disabled && heading.ownerDocument.querySelector('[data-tool=files] [title*="outline may be incomplete"]'),
+    [await section5.elementHandle(), await crumb.elementHandle()], { timeout: 5000 })
+  await Promise.all([blocked, paste(complex)])
+  await held(expected)
+  await waitComplete()
+  await held(expected)
+  assert.ok(await section5.isEnabled())
+  assert.ok(await crumb.isEnabled())
+  assert.equal((await page.locator('.cm-lineNumbers .cm-activeLineGutter').innerText()).trim(), '4504')
+  assert.ok(await page.locator('.cm-scroller').evaluate(el => el.scrollTop) > 0, 'paste should auto-scroll the editor')
+
+  const section5Line = async () => {
+    await section5.click()
+    await page.locator('.cm-activeLine').filter({ hasText: '\\section{Section 5}' }).waitFor()
+    return Number((await page.locator('.cm-lineNumbers .cm-activeLineGutter').innerText()).trim())
+  }
+  // Complete projection positions are now active: jumping to Section 5 lands
+  // on its shifted heading after the pasted lines.
+  const pastedLine = await section5Line()
+  assert.equal(pastedLine, 4513)
+
+  // Undo and redo the paste from Section 0's end; the outline stays scrolled
+  // to the bottom through Partial → Complete each time, and the heading lines
+  // follow the document back and forth.
+  await putCursorAtZero()
+  await scrollBottom()
+  const afterPasteScroll = await outlineScroll.evaluate(el => el.scrollTop)
+  await page.keyboard.press('ControlOrMeta+z')
+  await waitComplete()
+  await held(afterPasteScroll)
+  const undoneLine = await section5Line()
+  assert.equal(undoneLine, 13)
+  await putCursorAtZero()
+  await scrollBottom()
+  const afterUndoScroll = await outlineScroll.evaluate(el => el.scrollTop)
+  await page.keyboard.press('ControlOrMeta+Shift+z')
+  await waitComplete()
+  await held(afterUndoScroll)
+  const redoneLine = await section5Line()
+  assert.equal(redoneLine, pastedLine)
 })
 
 test('left tools keep the editor and PDF in place after resizing and all three history headers line up', async t => {
@@ -2191,6 +2499,139 @@ test('Auto labels stay on completed replies and wait for the next turn to finish
   assert.equal(await panel.locator('[data-agent-reply=a2]').locator('..').getByRole('button', { name: 'Copy' }).count(), 0)
   assert.equal(await current.count(), 1)
   assert.ok(await previous.isVisible())
+})
+
+
+test('Agent copy actions appear when manual and Auto streamed replies end', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  await page.route('**/api/ai/status', r => r.fulfill({ json: {
+    available: true, model: null, models: [], thinkingLevel: 'off', auto: { on: true }, web: false,
+  } }))
+  await page.route('**/api/ai/allowance', r => r.fulfill({ json: null }))
+  await page.route('**/api/ai/permission', r => r.fulfill({ json: { permission: 'manual' } }))
+  await page.addInitScript(() => {
+    globalThis.EventSource = class extends EventSource {
+      constructor(url: string | URL, options?: EventSourceInit) {
+        super(url, options)
+        if (String(url).endsWith('/ai/session/events')) Object.assign(globalThis, { agentCopyStream: this })
+      }
+    }
+  })
+  const emit = (event: object) => page.evaluate(data => {
+    const stream = (globalThis as typeof globalThis & { agentCopyStream: EventSource }).agentCopyStream
+    stream.dispatchEvent(new MessageEvent('message', { data }))
+  }, JSON.stringify(event))
+  const manual = 'Manual reply:\n\n```latex\nx = 1\n```\n'
+  const auto = 'Auto reply:\n\n```latex\ny = 2\n```\n'
+  const initial = {
+    id: 's', running: true, changes: { files: [] },
+    items: [
+      { kind: 'user', id: 'u1', text: 'Manual question', attachments: [] },
+      { kind: 'assistant', id: 'a1', text: '' },
+    ],
+  }
+  await page.route('**/ai/session/events', r => r.fulfill({
+    contentType: 'text/event-stream',
+    body: 'retry: 60000\ndata: ' + JSON.stringify({ type: 'snapshot', state: initial }) + '\n\n',
+  }))
+  await page.goto(url)
+  await button(page, 'Agent').click()
+  const panel = page.locator('[data-tool="ai"]')
+  await panel.getByText('Manual question', { exact: true }).waitFor()
+  await emit({ type: 'delta', id: 'a1', text: manual })
+  const first = panel.locator('[data-agent-reply=a1]')
+  await first.getByText('Manual reply:', { exact: false }).waitFor()
+  // Manual model, stream end without a model label: the footer appears on the same item object.
+  await emit({ type: 'running', running: false })
+  await first.locator('..').getByRole('button', { name: 'Copy', exact: true }).waitFor()
+  await first.getByRole('button', { name: 'Copy block' }).waitFor()
+
+  // Auto model, ending with a final snapshot carrying the full item list.
+  await emit({ type: 'running', running: true })
+  await emit({ type: 'item', item: { kind: 'user', id: 'u2', text: 'Auto question', attachments: [] } })
+  await emit({ type: 'item', item: { kind: 'notice', id: 'n2', level: 'info', text: 'Auto: Quick for a quick answer' } })
+  await emit({ type: 'item', item: { kind: 'assistant', id: 'a2', text: '' } })
+  await emit({ type: 'delta', id: 'a2', text: auto })
+  const second = panel.locator('[data-agent-reply=a2]')
+  await second.getByText('Auto reply:', { exact: false }).waitFor()
+  await emit({ type: 'snapshot', state: {
+    id: 's', running: false, changes: { files: [] },
+    items: [
+      { kind: 'user', id: 'u1', text: 'Manual question', attachments: [] },
+      { kind: 'assistant', id: 'a1', text: manual },
+      { kind: 'user', id: 'u2', text: 'Auto question', attachments: [] },
+      { kind: 'notice', id: 'n2', level: 'info', text: 'Auto: Quick for a quick answer' },
+      { kind: 'assistant', id: 'a2', text: auto },
+    ],
+  } })
+  await panel.getByText('Auto · Quick', { exact: true }).waitFor()
+  await second.locator('..').getByRole('button', { name: 'Copy', exact: true }).waitFor()
+  await second.getByRole('button', { name: 'Copy block' }).waitFor()
+})
+
+test('Skill chat copy actions appear when manual and Auto streamed replies end', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  await page.route('**/api/ai/status', r => r.fulfill({ json: {
+    available: true, model: null, models: [], thinkingLevel: 'off', auto: { on: true }, web: false,
+  } }))
+  await page.route('**/api/me/ai/skills', r => r.fulfill({ json: [] }))
+  await page.route('**/api/ai/allowance', r => r.fulfill({ json: null }))
+  await page.addInitScript(() => {
+    globalThis.EventSource = class extends EventSource {
+      constructor(url: string | URL, options?: EventSourceInit) {
+        super(url, options)
+        if (String(url).endsWith('/skill-chat/events')) Object.assign(globalThis, { skillCopyStream: this })
+      }
+    }
+  })
+  const emit = (event: object) => page.evaluate(data => {
+    const stream = (globalThis as typeof globalThis & { skillCopyStream: EventSource }).skillCopyStream
+    stream.dispatchEvent(new MessageEvent('message', { data }))
+  }, JSON.stringify(event))
+  const manual = 'Skill manual reply:\n\n```markdown\nname: manual\n```\n'
+  const auto = 'Skill auto reply:\n\n```markdown\nname: auto\n```\n'
+  const initial = {
+    id: 's1', running: true, changes: { files: [] },
+    items: [
+      { kind: 'user', id: 'u1', text: 'Write a manual skill', attachments: [] },
+      { kind: 'assistant', id: 'a1', text: '' },
+    ],
+  }
+  await page.route('**/api/me/ai/skill-chat/events', r => r.fulfill({
+    contentType: 'text/event-stream',
+    body: 'retry: 60000\ndata: ' + JSON.stringify({ type: 'snapshot', state: initial }) + '\n\n',
+  }))
+  await page.goto(new URL(url).origin + '/#/settings/skills')
+  await page.getByText('Write a manual skill', { exact: true }).last().waitFor()
+  await emit({ type: 'delta', id: 'a1', text: manual })
+  const first = page.locator('[data-agent-reply=a1]')
+  await first.getByText('Skill manual reply:', { exact: false }).waitFor()
+  // Manual model ending with a final snapshot: the item object changes while
+  // the footer appears without a model name, so AssistantReply must re-render.
+  await emit({ type: 'snapshot', state: {
+    id: 's1', running: false, changes: { files: [] },
+    items: [
+      { kind: 'user', id: 'u1', text: 'Write a manual skill', attachments: [] },
+      { kind: 'assistant', id: 'a1', text: manual },
+    ],
+  } })
+  await first.locator('..').getByRole('button', { name: 'Copy', exact: true }).waitFor()
+  await first.getByRole('button', { name: 'Copy block' }).waitFor()
+
+  // Auto model ending with running:false on the same item object.
+  await emit({ type: 'running', running: true })
+  await emit({ type: 'item', item: { kind: 'user', id: 'u2', text: 'Write an auto skill', attachments: [] } })
+  await emit({ type: 'item', item: { kind: 'notice', id: 'n2', level: 'info', text: 'Auto: Quick for this task' } })
+  await emit({ type: 'item', item: { kind: 'assistant', id: 'a2', text: '' } })
+  await emit({ type: 'delta', id: 'a2', text: auto })
+  const second = page.locator('[data-agent-reply=a2]')
+  await second.getByText('Skill auto reply:', { exact: false }).waitFor()
+  await emit({ type: 'running', running: false })
+  await page.getByText('Auto · Quick', { exact: true }).waitFor()
+  await second.locator('..').getByRole('button', { name: 'Copy', exact: true }).waitFor()
+  await second.getByRole('button', { name: 'Copy block' }).waitFor()
 })
 
 test('Agent collects exact excerpts, removes individual quotes and follows up below the answer', async t => {

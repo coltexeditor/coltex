@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'vitest'
-import { EditorState } from '@codemirror/state'
+import { EditorSelection, EditorState } from '@codemirror/state'
 import { ensureSyntaxTree } from '@codemirror/language'
 import LintWorker from '../src/languages/latex/linter/latex-linter.worker'
 import { errorsToDiagnostics, type LintError } from '../src/languages/latex/linter/errors-to-diagnostics'
+import { createLatexLinter } from '../src/languages/latex/linter/latex-linter'
 import { annotations, compileDiagnosticsState, setAnnotations } from '../src/extensions/annotations'
 import { latex } from '../src/index'
 
@@ -75,5 +76,75 @@ describe('compile log annotations', () => {
     ])
     state = state.update({ changes: { from: 0, insert: 'new line\n' } }).state
     expect(ranges().map(r => r[0])).toEqual([11, 28])
+  })
+})
+
+
+describe('linter worker client (ColTex)', () => {
+  const error: LintError = { startPos: 0, endPos: 5, pos: 5, type: 'error', text: 'x', suppressIfEditing: true }
+
+  function fakeWorker() {
+    const posts: string[] = []
+    let listener: ((event: { data?: { errors?: LintError[] } }) => void) | undefined
+    return {
+      posts,
+      worker: {
+        addEventListener(_type: 'message', next: typeof listener) { listener = next },
+        postMessage(message: { text: string }) { posts.push(message.text) },
+      },
+      reply(errors: LintError[]) { listener?.({ data: { errors } }) },
+    }
+  }
+
+  test('selection-only refreshes reuse cached errors and keep cursor diagnostics', async () => {
+    const fake = fakeWorker()
+    const client = createLatexLinter({ createWorker: () => fake.worker })
+    const doc = 'abc def'
+    const state = EditorState.create({ doc, selection: EditorSelection.cursor(0) })
+    const pending = client.lint({ state } as never) as Promise<unknown[]>
+    expect(fake.posts).toEqual([doc])
+    fake.reply([error])
+    expect((await pending).length).toBe(1)
+
+    // Same Text object, cursor moved: no Worker call, diagnostics still adjust
+    // to the cursor (suppressed while typing at the error's end).
+    const atEnd = { state: state.update({ selection: EditorSelection.cursor(5) }).state }
+    const suppressed = client.lint(atEnd as never)
+    expect(Array.isArray(suppressed)).toBe(true)
+    expect(suppressed).toEqual([])
+    const elsewhere = { state: state.update({ selection: EditorSelection.cursor(7) }).state }
+    expect(client.lint(elsewhere as never)).toMatchObject([{ from: 0, to: 5, severity: 'error', message: 'x' }])
+    expect(fake.posts.length).toBe(1)
+
+    // A different text reaches the Worker once; the same text in a new Text
+    // object (e.g. undo/redo) reuses the parsed errors too.
+    const changed = { state: state.update({ changes: { from: 0, insert: 'z' } }).state }
+    const changedPending = client.lint(changed as never) as Promise<unknown[]>
+    expect(fake.posts.length).toBe(2)
+    fake.reply([])
+    await changedPending
+    const sameText = EditorState.create({ doc: changed.state.doc.toString(), selection: EditorSelection.cursor(0) })
+    const reused = client.lint({ state: sameText } as never)
+    await Promise.resolve(reused)
+    expect(fake.posts.length).toBe(2)
+  })
+
+  test('a selection change during an in-flight request resolves from cache without a second post', async () => {
+    const fake = fakeWorker()
+    const client = createLatexLinter({ createWorker: () => fake.worker })
+    const state = EditorState.create({ doc: 'abc', selection: EditorSelection.cursor(0) })
+    const first = client.lint({ state } as never) as Promise<unknown[]>
+    const moved = { state: state.update({ selection: EditorSelection.cursor(2) }).state }
+    const queued = client.lint(moved as never) as Promise<unknown[]>
+    fake.reply([{ ...error, startPos: 0, endPos: 3, pos: 3 }])
+    await first
+    await queued
+    expect(fake.posts.length).toBe(1)
+  })
+
+  test('worker results contain only errors, not unused document contexts', () => {
+    const parsed = new LintWorker().Parse('a \\alpha b') as { errors: LintError[]; contexts?: unknown }
+    expect(parsed.contexts).toBeUndefined()
+    expect(parsed.errors.length).toBeGreaterThan(0)
   })
 })

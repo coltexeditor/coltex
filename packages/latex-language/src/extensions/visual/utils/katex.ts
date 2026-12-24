@@ -76,6 +76,22 @@ export function declaredMathOperators(text: string): string {
   return (head.match(/^[^%\n]*\\DeclareMathOperator\*?.*$/gm) ?? []).map(l => l.replace(/^[^\\]*/, '')).join('\n')
 }
 
+
+/**
+ * Same as `declaredMathOperators`, cached per CodeMirror Text object: the
+ * preview and the visual editor ask on every selection change, while the
+ * document text is unchanged.
+ */
+const declaredMathOperatorsCache = new WeakMap<object, string>()
+export function cachedDeclaredMathOperators(doc: { sliceString(from: number, to: number): string; length: number }): string {
+  let definitions = declaredMathOperatorsCache.get(doc)
+  if (definitions === undefined) {
+    definitions = declaredMathOperators(doc.sliceString(0, Math.min(doc.length, 100_000)))
+    declaredMathOperatorsCache.set(doc, definitions)
+  }
+  return definitions
+}
+
 /**
  * Macros defined by the document's \newcommand, \renewcommand, \def, \let and
  * \DeclareMathOperator lines (the "preamble" the visual editor collects).

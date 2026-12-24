@@ -80,7 +80,7 @@ function compressedAssets(): Plugin {
     writeBundle({ dir }, bundle) {
       if (!dir) return
       for (const name of Object.keys(bundle)) {
-        if (!/^assets\/.*\.(js|css)$/.test(name)) continue
+        if (!/^assets\/.*\.(js|css|mjs|wasm)$/.test(name)) continue
         const file = path.join(dir, name)
         const data = fs.readFileSync(file)
         if (data.length < 1024) continue

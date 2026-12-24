@@ -4,6 +4,7 @@ import { ensureSyntaxTree } from '@codemirror/language'
 import { EditorView, type DecorationSet } from '@codemirror/view'
 import katex from 'katex'
 import { convertPreamble, declaredMathOperators, isVisual, latex, setVisual, visual, visualMode, visualOptions } from '../src/index'
+import { cachedDeclaredMathOperators } from '../src/extensions/visual/utils/katex'
 import { macrosFor } from '../src/extensions/visual/utils/katex'
 
 const DOC = String.raw`\documentclass{article}
@@ -70,6 +71,14 @@ describe('visual editor (ColTex port)', () => {
     expect(declaredMathOperators(DOC)).toBe('\\DeclareMathOperator*{\\argmax}{arg\\,max}')
     expect(declaredMathOperators('\\begin{document}\\DeclareMathOperator{\\x}{x}')).toBe('')
     expect(declaredMathOperators('% \\DeclareMathOperator{\\x}{x}\n')).toBe('')
+
+    // The cached form follows document edits (a new Text object misses the cache).
+    const state = EditorState.create({ doc: DOC })
+    expect(cachedDeclaredMathOperators(state.doc)).toBe('\\DeclareMathOperator*{\\argmax}{arg\\,max}')
+    expect(cachedDeclaredMathOperators(state.doc)).toBe(cachedDeclaredMathOperators(state.doc))
+    const edited = state.update({ changes: { from: 0, insert: '\\newcommand{\\x}{y}\n' } }).state
+    expect(cachedDeclaredMathOperators(edited.doc)).toBe('\\DeclareMathOperator*{\\argmax}{arg\\,max}')
+    expect(cachedDeclaredMathOperators(EditorState.create({ doc: '% \\DeclareMathOperator{\\x}{x}' }).doc)).toBe('')
   })
 
   test('converts \\DeclareMathOperator for KaTeX, leaving other definitions alone', () => {
@@ -184,5 +193,115 @@ See \ref{fig:a} and \href{https://example.com}{a link}.
     expect(at('chapters')).toBe('Input')
     expect(at('See')).toBeUndefined()
     expect(at('fig:a', false)).toBeUndefined()
+  })
+})
+
+describe('visual selection updates (ColTex)', () => {
+  const TARGET = String.raw`\documentclass{article}
+\usepackage{booktabs}
+\newcommand{\method}{Method}
+\title{Title}
+\begin{document}
+\maketitle
+Body text with \textbf{bold} and $x^2$.
+\begin{table}
+\centering
+\caption{Caption}
+\begin{tabular}{ll}
+a & b \\
+c & d \\
+\end{tabular}
+\end{table}
+\end{document}
+`
+  const renderer = { render() {}, destroy() {} }
+  const stateFor = (doc: string, cursor: number) => {
+    const state = EditorState.create({
+      doc,
+      selection: EditorSelection.cursor(cursor),
+      extensions: [
+        latex(),
+        visual('main.tex', true),
+        visualOptions({ previewByPath: () => null, renderTable: renderer }),
+      ],
+    })
+    ensureSyntaxTree(state, state.doc.length, 5000)
+    return state.update({}).state
+  }
+  const widgetObjects = (state: EditorState): { constructor: { name: string }; [key: string]: unknown }[] => {
+    const out: { constructor: { name: string }; [key: string]: unknown }[] = []
+    for (const source of state.facet(EditorView.decorations)) {
+      if (typeof source === 'function') continue
+      ;(source as DecorationSet).between(0, state.doc.length, (_from, _to, deco) => {
+        const widget = (deco.spec as { widget?: { constructor: { name: string } } }).widget
+        if (widget) out.push(widget as { constructor: { name: string }; [key: string]: unknown })
+      })
+    }
+    return out
+  }
+  const names = (state: EditorState) => widgetObjects(state).map(w => w.constructor.name)
+  const move = (state: EditorState, pos: number) =>
+    state.update({ selection: EditorSelection.cursor(pos) }).state
+
+  test('preamble, title, math and table reveal and collapse with cursor moves', () => {
+    const body = TARGET.indexOf('Body text') + 2
+    const preamble = TARGET.indexOf('\\title')
+    const maketitle = TARGET.indexOf('\\maketitle') + 2
+    const math = TARGET.indexOf('$x^2$') + 2
+    const table = TARGET.indexOf('a & b')
+    let state = stateFor(TARGET, body)
+    expect(names(state)).toEqual(expect.arrayContaining(['PreambleWidget', 'MakeTitleWidget', 'MathWidget', 'TabularWidget']))
+    expect(widgetObjects(state).find(w => w.constructor.name === 'PreambleWidget')!.expanded).toBe(false)
+
+    // A cursor inside the preamble expands it; moving back collapses it again.
+    state = move(state, preamble)
+    expect(widgetObjects(state).find(w => w.constructor.name === 'PreambleWidget')!.expanded).toBe(true)
+    state = move(state, body)
+    expect(widgetObjects(state).find(w => w.constructor.name === 'PreambleWidget')!.expanded).toBe(false)
+    expect(names(state)).toContain('TabularWidget')
+
+    // Math: its source is shown while the selection is inside, and the
+    // rendered widget returns when it leaves (including range selections).
+    state = move(state, math)
+    expect(names(state)).not.toContain('MathWidget')
+    state = state.update({ selection: EditorSelection.range(body, math) }).state
+    expect(names(state)).not.toContain('MathWidget')
+    state = move(state, body)
+    expect(names(state)).toContain('MathWidget')
+
+    // Title block.
+    state = move(state, maketitle)
+    expect(names(state)).not.toContain('MakeTitleWidget')
+    state = move(state, body)
+    expect(names(state)).toContain('MakeTitleWidget')
+
+    // Table: entering shows editable source and inner markup; leaving restores
+    // the rendered table.
+    state = move(state, table)
+    expect(names(state)).not.toContain('TabularWidget')
+    const bold = TARGET.indexOf('\\textbf') + 3
+    state = move(state, bold)
+    expect(names(state).some(name => name === 'BraceWidget')).toBe(true)
+    state = move(state, body)
+    expect(names(state)).toContain('TabularWidget')
+  })
+
+  test('editing inside a revealed table updates the rendered table on leave', () => {
+    const table = TARGET.indexOf('a & b')
+    let state = stateFor(TARGET, table)
+    expect(names(state)).not.toContain('TabularWidget')
+    state = state.update({
+      changes: { from: table, to: table, insert: 'Z' },
+      selection: EditorSelection.cursor(table + 1),
+    }).state
+    expect(state.sliceDoc(table, table + 6)).toBe('Za & b')
+    state = move(state, TARGET.indexOf('Body text'))
+    const widget = widgetObjects(state).find(w => w.constructor.name === 'TabularWidget')
+    expect(widget).toBeDefined()
+    const data = (widget as { parsedTableData: { table: { rows: { cells: { content: string }[] }[] } } }).parsedTableData
+    expect(data.table.rows.map(row => row.cells.map(cell => cell.content.trim()))).toEqual([
+      ['Za', 'b'],
+      ['c', 'd'],
+    ])
   })
 })

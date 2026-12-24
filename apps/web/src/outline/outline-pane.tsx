@@ -9,7 +9,7 @@
 // the cursor's or the middle of the view after scrolling, and the drawing is
 // ColTex's (Tailwind, lucide chevrons).
 
-import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import { documentOutline, expandTextMacros, nestOutline, ProjectionStatus, textMacrosIn, type Outline } from '@coltex/latex-language'
 import type { CodeEditorHandle } from '../components/CodeEditor.tsx'
@@ -18,8 +18,16 @@ import { cn } from '../lib/utils.ts'
 
 type FlatItem = { level: number; title: string; line: number }
 
-const OPEN_KEY = 'coltex:outline-open'
+export const OUTLINE_OPEN_KEY = 'coltex:outline-open'
 const HEIGHT_KEY = 'coltex:outline-height'
+
+export function readOutlineOpen() {
+  try {
+    return localStorage.getItem(OUTLINE_OPEN_KEY) !== 'false'
+  } catch {
+    return true
+  }
+}
 
 function savedHeight() {
   try {
@@ -52,13 +60,83 @@ const closestSectionLineNumber = (outline: { line: number }[] | undefined, lineN
 const sameOutline = (a: FlatItem[], b: FlatItem[]) =>
   a.length === b.length && a.every((x, i) => x.level === b[i]!.level && x.line === b[i]!.line && x.title === b[i]!.title)
 
-/** The open file's sections and the line the person is at, kept up to date from the editor. */
-export function useEditorOutline(editor: CodeEditorHandle | null) {
+/**
+ * High-frequency scroll/cursor line state shared by the breadcrumbs and the
+ * outline pane. It notifies subscribers only when the highlighted section
+ * changes, so scrolling inside one section does not re-render EditorPage (or
+ * either consumer) at all.
+ */
+type OutlineHighlightStore = {
+  subscribe(listener: () => void): () => void
+  getSnapshot(): number
+  /** Update section positions and cursor line together; notify at most once. */
+  update(items: FlatItem[], line: number): void
+  /** Update only the scroll/cursor line against the current section positions. */
+  setLine(line: number): void
+  getLine(): number
+}
+
+function createOutlineHighlightStore(): OutlineHighlightStore {
+  let items: FlatItem[] = []
+  let line = -1
+  let highlighted = -1
+  const listeners = new Set<() => void>()
+  const publish = () => {
+    const next = closestSectionLineNumber(items, line)
+    if (next === highlighted) return
+    highlighted = next
+    for (const listener of listeners) listener()
+  }
+  return {
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+    getSnapshot: () => highlighted,
+    update(nextItems, nextLine) {
+      items = nextItems
+      line = nextLine
+      publish()
+    },
+    setLine(next) {
+      line = next
+      publish()
+    },
+    getLine: () => line,
+  }
+}
+
+/** The open file's sections and a shared subscription for the current line. */
+export function useEditorOutline(editor: CodeEditorHandle | null, enabled = true) {
   const [flat, setFlat] = useState<{ items: FlatItem[]; partial: boolean }>({ items: [], partial: false })
-  const [line, setLine] = useState(-1)
+  const highlightRef = useRef<OutlineHighlightStore>(undefined)
+  highlightRef.current ??= createOutlineHighlightStore()
+  const highlight = highlightRef.current
+  /** The document whose section positions are in `highlight`. */
+  const syncedDoc = useRef<object | null>(null)
+  const pendingScroll = useRef<{ doc: object; line: number } | null>(null)
+
+  const jumpToLine = useCallback((line: number) => {
+    // A click can arrive between an edit and the next outline read, before
+    // the buttons have been disabled or the new heading positions rendered.
+    const state = editor?.getView()?.state
+    if (state && state.doc === syncedDoc.current && state.field(documentOutline, false)?.status === ProjectionStatus.Complete) {
+      editor?.goToLine(line)
+    }
+  }, [editor])
 
   useEffect(() => {
-    if (!editor) return
+    if (!editor || !enabled) {
+      // Nothing is showing this outline (for example a collapsed outline
+      // without breadcrumbs); drop the result and stop listening.
+      syncedDoc.current = null
+      pendingScroll.current = null
+      highlight.update([], -1)
+      setFlat(prev => (prev.items.length || prev.partial ? { items: [], partial: false } : prev))
+      return
+    }
     let timer: number | undefined
     let lastSelection: unknown
     const read = () => {
@@ -70,22 +148,49 @@ export function useEditorOutline(editor: CodeEditorHandle | null) {
         return
       }
       const result = view?.state.field(documentOutline, false)
-      if (!view || !result || result.status === ProjectionStatus.Pending) return
+      if (!view || !result) return
+      if (result.status !== ProjectionStatus.Complete) {
+        // Pending/Partial items may still be the previous document's headings
+        // (getUpdatedProjection returns previousResult.items on timeout). Keep
+        // the last valid sections, highlight and pending scroll until parsing
+        // finishes, then retry actively instead of waiting for another edit.
+        setFlat(prev => prev.partial || (!prev.items.length && result.status === ProjectionStatus.Pending)
+          ? prev
+          : { ...prev, partial: true })
+        schedule()
+        return
+      }
       // ColTex: \newcommand{\method}{…} shows its text in titles, as in the visual editor.
       let macros = macroCache.get(view.state.doc)
       if (!macros) macroCache.set(view.state.doc, (macros = textMacrosIn(view.state.doc.toString())))
       const items = result.items.map(item => ({ level: item.level, title: expandTextMacros(item.title, macros), line: item.line }))
       setFlat(prev =>
-        sameOutline(prev.items, items) && prev.partial === (result.status === ProjectionStatus.Partial)
+        sameOutline(prev.items, items) && !prev.partial
           ? prev
-          : { items, partial: result.status === ProjectionStatus.Partial },
+          : { items, partial: false },
       )
-      // The cursor's line when the selection moved.
-      if (view.state.selection !== lastSelection) {
-        lastSelection = view.state.selection
-        setLine(view.state.doc.lineAt(view.state.selection.main.head).number)
-      }
+      // Sections and the cursor/scroll line must update in one store update.
+      // A scroll event that arrived while the document was ahead of the
+      // outline (for example the editor auto-scrolling after a multi-line
+      // paste) is held by the next span check; apply it only if it still
+      // belongs to this document. Otherwise a stale line over old heading
+      // positions flashed the wrong section and its scrollIntoView pulled a
+      // manually scrolled outline back to the current section.
+      const nextDoc = view.state.doc
+      const docChanged = nextDoc !== syncedDoc.current
+      const pending = pendingScroll.current
+      pendingScroll.current = null
+      const scrollLine = pending?.doc === nextDoc ? pending.line : null
+      const selectionChanged = view.state.selection !== lastSelection
+      if (selectionChanged) lastSelection = view.state.selection
+      const line = selectionChanged || (docChanged && scrollLine === null)
+        ? nextDoc.lineAt(view.state.selection.main.head).number
+        : scrollLine ?? highlight.getLine()
+      syncedDoc.current = nextDoc
+      highlight.update(items, line)
     }
+    // The initial read, editor notifications and parse retries share one
+    // cancellable timer. Incomplete projections schedule their own next read.
     const schedule = () => {
       if (timer === undefined) timer = window.setTimeout(read, 100)
     }
@@ -96,41 +201,43 @@ export function useEditorOutline(editor: CodeEditorHandle | null) {
       const v = editor.getView()
       if (!v || v.contentDOM.matches(':active')) return
       const middle = v.lineBlockAtHeight(v.scrollDOM.scrollTop + v.scrollDOM.clientHeight / 2)
-      setLine(v.state.doc.lineAt(middle.from).number)
+      const line = v.state.doc.lineAt(middle.from).number
+      if (syncedDoc.current !== v.state.doc) {
+        // The headings still belong to the previous document; publishing this
+        // line now would compare new positions against old section lines.
+        pendingScroll.current = { doc: v.state.doc, line }
+        schedule()
+        return
+      }
+      highlight.setLine(line)
     }
     view?.scrollDOM.addEventListener('scroll', onScroll, { passive: true })
     schedule()
-    // The outline is computed as the file is parsed; read it again shortly after opening.
-    const again = window.setTimeout(read, 600)
     return () => {
       unsubscribe()
       view?.scrollDOM.removeEventListener('scroll', onScroll)
       window.clearTimeout(timer)
-      window.clearTimeout(again)
     }
-  }, [editor])
+  }, [editor, enabled, highlight])
 
   const nested = useMemo(() => nestOutline(flat.items), [flat.items])
-  const highlightedLine = useMemo(() => closestSectionLineNumber(flat.items, line), [flat.items, line])
-  return { outline: nested, partial: flat.partial, highlightedLine }
+  return { outline: nested, partial: flat.partial, highlight, jumpToLine: enabled && editor && !flat.partial ? jumpToLine : undefined }
 }
 
-export function OutlinePane({ editor, isTexFile }: { editor: CodeEditorHandle | null; isTexFile: boolean }) {
-  const [expanded, setExpanded] = useState(() => {
-    try {
-      return localStorage.getItem(OPEN_KEY) !== 'false'
-    } catch {
-      return true
-    }
-  })
-  const toggle = () =>
-    setExpanded(value => {
-      try {
-        localStorage.setItem(OPEN_KEY, String(!value))
-      } catch {}
-      return !value
-    })
-  const { outline, partial, highlightedLine } = useEditorOutline(isTexFile ? editor : null)
+export type EditorOutlineState = ReturnType<typeof useEditorOutline>
+
+/** Subscribe a small component (breadcrumbs/outline content) to the highlighted section. */
+export function useOutlineHighlight(state: EditorOutlineState) {
+  return useSyncExternalStore(state.highlight.subscribe, state.highlight.getSnapshot)
+}
+
+export function OutlinePane({ isTexFile, outlineState, expanded, onToggle }: {
+  isTexFile: boolean
+  outlineState: EditorOutlineState
+  expanded: boolean
+  onToggle: () => void
+}) {
+  const { partial } = outlineState
   const isOpen = isTexFile && expanded
   const [height, setHeight] = useState(savedHeight)
   const drag = useRef<{ y: number; start: number } | null>(null)
@@ -180,7 +287,7 @@ export function OutlinePane({ editor, isTexFile }: { editor: CodeEditorHandle | 
         type="button"
         className="flex h-10 shrink-0 items-center gap-1.5 px-3 text-sm font-semibold whitespace-nowrap text-sidebar-foreground disabled:opacity-50"
         disabled={!isTexFile}
-        onClick={toggle}
+        onClick={onToggle}
         aria-label={expanded ? t('Hide file outline') : t('Show file outline')}
       >
         {isOpen ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
@@ -191,20 +298,27 @@ export function OutlinePane({ editor, isTexFile }: { editor: CodeEditorHandle | 
           </span>
         )}
       </button>
-      {isOpen && (
-        <div className="quiet-scrollbar min-h-0 overflow-y-auto overscroll-contain px-1.5 pb-1">
-          {outline.length ? (
-            <OutlineList
-              outline={outline}
-              jumpToLine={line => editor?.goToLine(line)}
-              isRoot
-              highlightedLine={highlightedLine}
-              containsHighlightedLine
-            />
-          ) : (
-            <p className="px-3 py-1 text-xs text-muted-foreground">{t('No sections or subsections in this file')}</p>
-          )}
-        </div>
+      {isOpen && <OutlineContent outlineState={outlineState} />}
+    </div>
+  )
+}
+
+/** Only mounted while the outline is open, so collapsed scrolling adds no subscriber. */
+function OutlineContent({ outlineState }: { outlineState: EditorOutlineState }) {
+  const { outline, jumpToLine } = outlineState
+  const highlightedLine = useOutlineHighlight(outlineState)
+  return (
+    <div className="quiet-scrollbar min-h-0 overflow-y-auto overscroll-contain px-1.5 pb-1">
+      {outline.length ? (
+        <OutlineList
+          outline={outline}
+          jumpToLine={jumpToLine}
+          isRoot
+          highlightedLine={highlightedLine}
+          containsHighlightedLine
+        />
+      ) : (
+        <p className="px-3 py-1 text-xs text-muted-foreground">{t('No sections or subsections in this file')}</p>
       )}
     </div>
   )
@@ -218,7 +332,7 @@ const OutlineList = memo(function OutlineList({
   containsHighlightedLine,
 }: {
   outline: Outline[]
-  jumpToLine: (line: number) => void
+  jumpToLine: EditorOutlineState['jumpToLine']
   isRoot?: boolean
   highlightedLine?: number | null
   containsHighlightedLine?: boolean
@@ -258,7 +372,7 @@ const OutlineItem = memo(function OutlineItem({
   containsHighlightedLine,
 }: {
   outlineItem: Outline
-  jumpToLine: (line: number) => void
+  jumpToLine: EditorOutlineState['jumpToLine']
   highlightedLine?: number | null
   matchesHighlightedLine?: boolean
   containsHighlightedLine?: boolean
@@ -305,12 +419,13 @@ const OutlineItem = memo(function OutlineItem({
         <button
           type="button"
           ref={titleElementRef}
+          disabled={!jumpToLine}
           className={cn(
-            'min-w-0 flex-1 truncate rounded-md px-2 py-1 text-left text-sm hover:bg-sidebar-accent',
+            'min-w-0 flex-1 truncate rounded-md px-2 py-1 text-left text-sm enabled:hover:bg-sidebar-accent disabled:cursor-wait',
             isHighlighted && 'bg-sidebar-accent font-medium text-sidebar-accent-foreground',
           )}
           title={outlineItem.title}
-          onClick={() => jumpToLine(outlineItem.line)}
+          onClick={() => jumpToLine?.(outlineItem.line)}
         >
           {outlineItem.title}
         </button>

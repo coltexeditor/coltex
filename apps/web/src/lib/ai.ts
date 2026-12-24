@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { MAX_AI_QUOTES, MAX_AI_QUOTE_CHARS, type AiQuote } from '@coltex/shared'
-import type { AiApplyBody, AiItem, AiMessageBody, AiPreference, AiSaveProposedSkill, AiSessionState, AiStatus, AiStreamEvent, CompileResult, ThinkingLevel } from '@coltex/shared'
+import type { AiApplyBody, AiMessageBody, AiPreference, AiSaveProposedSkill, AiStatus, AiStreamEvent, CompileResult, ThinkingLevel } from '@coltex/shared'
 import { toast } from 'sonner'
 import { api } from './api.ts'
 import { openEventStream } from './event-stream.ts'
+import { applyAiEvents, createEventBatcher, type ChatState } from './ai-stream.ts'
 import { getLocale, t, tk } from './i18n.ts'
 
 // cmdk defaults to subsequence matching. A model search should match a contiguous substring.
@@ -103,42 +104,6 @@ export function quotesFit(items: AiQuote[]) {
   return false
 }
 
-function upsert(items: AiItem[], item: AiItem): AiItem[] {
-  const i = items.findIndex(x => x.id === item.id)
-  if (i === -1) return [...items, item]
-  const next = items.slice()
-  next[i] = item
-  return next
-}
-
-// The server reports running before routing adds a user item. Keep the
-// previous reply's model visible during that interval.
-type ChatState = AiSessionState & { pendingPrompt?: boolean }
-
-function reduce(prev: ChatState | undefined, e: AiStreamEvent): ChatState | undefined {
-  if (e.type === 'snapshot') return e.state
-  if (!prev) return prev
-  switch (e.type) {
-    case 'item':
-      return { ...prev, pendingPrompt: prev.pendingPrompt && e.item.kind !== 'user', items: upsert(prev.items, e.item) }
-    case 'delta':
-      return {
-        ...prev,
-        items: prev.items.map(i => (i.id === e.id && i.kind === 'assistant' ? { ...i, text: i.text + e.text } : i)),
-      }
-    case 'changes':
-      return { ...prev, changes: e.changes }
-    case 'running':
-      return { ...prev, running: e.running, pendingPrompt: e.running, phase: 'working', activePermission: undefined, reviewingWeb: undefined }
-    case 'phase':
-      return { ...prev, phase: e.phase }
-    case 'turn':
-      return { ...prev, title: e.title, activePermission: e.activePermission, reviewingWeb: e.reviewingWeb }
-    case 'built':
-      return prev
-  }
-}
-
 /**
  * The user's conversation with the assistant about this project. Updates
  * arrive over server-sent events; the first event is always a full snapshot,
@@ -157,11 +122,19 @@ export function useAiSession(projectId: string, enabled: boolean, onBuilt?: (com
 
   useEffect(() => {
     if (!enabled) return
-    return openEventStream(api.aiEventsUrl(projectId), data => {
+    const batcher = createEventBatcher(events => setState(prev => applyAiEvents(prev, events)))
+    const stop = openEventStream(api.aiEventsUrl(projectId), data => {
       const event = JSON.parse(data) as AiStreamEvent
-      if (event.type === 'built') built.current?.(event.compile)
-      else setState(prev => reduce(prev, event))
+      if (event.type === 'built') {
+        // Keep earlier streamed output before the build notification runs.
+        batcher.flush()
+        built.current?.(event.compile)
+      } else batcher.push(event)
     })
+    return () => {
+      stop()
+      batcher.dispose()
+    }
   }, [projectId, enabled, epoch])
 
   const guard = useCallback(async <T,>(action: () => Promise<T>): Promise<T | undefined> => {
@@ -235,7 +208,12 @@ export function useSkillChat() {
   const [epoch, setEpoch] = useState(0)
 
   useEffect(() => {
-    return openEventStream(api.skillChatEventsUrl, data => setState(prev => reduce(prev, JSON.parse(data) as AiStreamEvent)))
+    const batcher = createEventBatcher(events => setState(prev => applyAiEvents(prev, events)))
+    const stop = openEventStream(api.skillChatEventsUrl, data => batcher.push(JSON.parse(data) as AiStreamEvent))
+    return () => {
+      stop()
+      batcher.dispose()
+    }
   }, [epoch])
 
   const guard = useCallback(async <T,>(action: () => Promise<T>): Promise<T | undefined> => {

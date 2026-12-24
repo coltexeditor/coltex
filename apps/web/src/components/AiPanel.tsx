@@ -1,7 +1,7 @@
 import { createPortal } from 'react-dom'
 import { COMPACT_QUERY, useMediaQuery } from '../lib/use-media-query.ts'
 import { PanelHeader } from './panel-header.tsx'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEventHandler, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEventHandler, type ReactNode } from 'react'
 import {
   AlertTriangle,
   ArrowLeft,
@@ -85,11 +85,13 @@ type Props = {
 
 export function AiPanel(props: Props) {
   const { session, status, errors, quotes, onSend, reviewing, setReviewing } = props
+  const openFile = useRef(props.onOpenFile)
+  openFile.current = props.onOpenFile
   const reference = useCallback<InlineReference>(code => {
     const target = aiReference(code, props.paths)
     if (!target) return null
-    return <button className="text-left text-primary hover:underline" onClick={() => props.onOpenFile(target.path, target.line)}>{code}</button>
-  }, [props.paths, props.onOpenFile])
+    return <button className="text-left text-primary hover:underline" onClick={() => openFile.current(target.path, target.line)}>{code}</button>
+  }, [props.paths])
   const review = () => {
     props.draft.setScope('all')
     setReviewing(true)
@@ -254,6 +256,8 @@ export function AiPanel(props: Props) {
     </>
   )
 
+  const entries = useMemo(() => groupItems(state?.items ?? [], running && !state?.pendingPrompt), [state?.items, running, state?.pendingPrompt])
+
   if (reviewing && state && changed) {
     const reviewPane = (
       <AiReview
@@ -278,7 +282,6 @@ export function AiPanel(props: Props) {
     ) : reviewPane
   }
 
-  const entries = groupItems(state?.items ?? [], running && !state?.pendingPrompt)
   const applied = state?.lastApplied
   const undo = applied && !changed && (
     <Button variant="ghost" size="xs" disabled={busy || running} onClick={async () => props.onUndone(await session.undo())}>
@@ -852,16 +855,7 @@ function SkillCard({ item, onSave }: { item: Extract<AiItem, { kind: 'skill' }>;
   )
 }
 
-/** One entry of a conversation with the agent (also used by the skills chat). */
-export function Item({
-  item,
-  footer,
-  onSaveSkill,
-  onOpenFile,
-  reference,
-  result,
-  muted,
-}: {
+type ItemProps = {
   muted?: boolean
   result?: ReactNode
   item: AiItem
@@ -869,7 +863,17 @@ export function Item({
   onSaveSkill: SaveDraftedSkill
   onOpenFile?: (path: string) => void
   reference?: InlineReference
-}) {
+}
+
+function ItemImpl({
+  item,
+  footer,
+  onSaveSkill,
+  onOpenFile,
+  reference,
+  result,
+  muted,
+}: ItemProps) {
   switch (item.kind) {
     case 'skill':
       return <SkillCard item={item} onSave={onSaveSkill} />
@@ -925,6 +929,26 @@ export function Item({
     }
   }
 }
+
+/** Footer presence and model label both decide whether reply actions render. */
+function sameFooter(prev: ReplyFooter | undefined, next: ReplyFooter | undefined) {
+  return (prev === undefined) === (next === undefined) && prev?.autoModel === next?.autoModel
+}
+
+/** One entry of a conversation with the agent (also used by the skills chat). */
+function sameItem(prev: ItemProps, next: ItemProps) {
+  return (
+    prev.item === next.item &&
+    sameFooter(prev.footer, next.footer) &&
+    prev.reference === next.reference &&
+    prev.onOpenFile === next.onOpenFile &&
+    prev.muted === next.muted &&
+    prev.result === next.result &&
+    (prev.item.kind !== 'skill' || prev.onSaveSkill === next.onSaveSkill)
+  )
+}
+
+export const Item = memo(ItemImpl, sameItem)
 
 const EDIT_TOOLS = new Set(['edit_file', 'create_file', 'delete_file', 'move_file', 'revert_file'])
 
@@ -1080,7 +1104,7 @@ export function ToolGroup({ items, onOpenFile }: { items: ToolItem[]; onOpenFile
 const pickerButton =
   'flex h-8 min-w-0 max-w-full items-center gap-1.5 rounded-md px-2 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none data-[state=open]:bg-muted'
 
-function AssistantReply({ id, text, reference, footer }: { id: string; text: string; reference?: InlineReference; footer?: ReplyFooter }) {
+const AssistantReply = memo(function AssistantReply({ id, text, reference, footer }: { id: string; text: string; reference?: InlineReference; footer?: ReplyFooter }) {
   return (
     <div className={footer ? 'group relative' : 'mb-3'}>
       <div data-agent-reply={id}><Markdown copyBlocks={!!footer} className="min-w-0 text-[15px] [&_pre]:whitespace-pre-wrap [&_pre]:wrap-anywhere [&_pre]:text-[13px]" text={text} reference={reference} /></div>
@@ -1107,7 +1131,7 @@ function AssistantReply({ id, text, reference, footer }: { id: string; text: str
       )}
     </div>
   )
-}
+}, (a, b) => a.id === b.id && a.text === b.text && a.reference === b.reference && sameFooter(a.footer, b.footer))
 
 /**
  * The model messages go to and how hard it thinks, in one control (one

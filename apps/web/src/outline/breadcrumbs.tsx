@@ -10,8 +10,7 @@
 import { Fragment, useMemo } from 'react'
 import { ChevronRight, FileText } from 'lucide-react'
 import type { Outline } from '@coltex/latex-language'
-import type { CodeEditorHandle } from '../components/CodeEditor.tsx'
-import { getChildrenLines, useEditorOutline } from './outline-pane.tsx'
+import { getChildrenLines, useOutlineHighlight, type EditorOutlineState } from './outline-pane.tsx'
 
 const constructOutlineHierarchy = (items: Outline[], highlightedLine: number, outlineHierarchy: Outline[] = []) => {
   for (const item of items) {
@@ -29,8 +28,13 @@ const constructOutlineHierarchy = (items: Outline[], highlightedLine: number, ou
   return outlineHierarchy
 }
 
-export function Breadcrumbs({ editor, path, isTexFile }: { editor: CodeEditorHandle | null; path: string; isTexFile: boolean }) {
-  const { outline, highlightedLine } = useEditorOutline(isTexFile ? editor : null)
+export function Breadcrumbs({ path, isTexFile, outlineState }: {
+  path: string
+  isTexFile: boolean
+  outlineState: EditorOutlineState
+}) {
+  const { outline, jumpToLine } = outlineState
+  const highlightedLine = useOutlineHighlight(outlineState)
   const parts = path.split('/')
   const fileName = parts.pop()
 
@@ -58,7 +62,8 @@ export function Breadcrumbs({ editor, path, isTexFile }: { editor: CodeEditorHan
       {numOutlineItems > 0 && <Chevron />}
       {outlineHierarchy.map((section, idx) => (
         <Fragment key={section.line}>
-          <button type="button" className="rounded px-0.5 hover:text-foreground" onClick={() => editor?.goToLine(section.line)}>
+          <button type="button" disabled={!jumpToLine} className="rounded px-0.5 enabled:hover:text-foreground disabled:cursor-wait"
+            onClick={() => jumpToLine?.(section.line)}>
             {section.title}
           </button>
           {idx < numOutlineItems - 1 && <Chevron />}

@@ -11,7 +11,7 @@ import {
   StateField,
   TransactionSpec,
 } from '@codemirror/state'
-import { declaredMathOperators, renderMath as typesetMath } from './visual/utils/katex'
+import { cachedDeclaredMathOperators, renderMath as typesetMath } from './visual/utils/katex'
 import { descendantsOfNodeWithType } from '../utils/tree-query'
 import {
   MathContainer,
@@ -197,9 +197,7 @@ const buildTooltipContent = (
   element.textContent = math.content
 
   // ColTex: KaTeX needs \DeclareMathOperator lines too (MathJax didn't).
-  let definitions = declaredMathOperators(
-    state.sliceDoc(0, Math.min(state.doc.length, 100_000))
-  )
+  let definitions = cachedDeclaredMathOperators(state.doc)
   if (definitions) definitions += '\n'
 
   const environmentState = state.field(documentEnvironments, false)

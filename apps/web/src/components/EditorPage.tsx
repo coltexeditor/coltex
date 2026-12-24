@@ -65,7 +65,7 @@ import { SymbolPalette } from './SymbolPalette.tsx'
 import { CodeEditor, languageFor, type CodeEditorHandle, type EditorReview } from './CodeEditor.tsx'
 import { FileTree } from './FileTree.tsx'
 import { FigureModal } from '../figure-modal/figure-modal.tsx'
-import { OutlinePane } from '../outline/outline-pane.tsx'
+import { OutlinePane, OUTLINE_OPEN_KEY, readOutlineOpen, useEditorOutline } from '../outline/outline-pane.tsx'
 import { Breadcrumbs } from '../outline/breadcrumbs.tsx'
 import { EditorContextMenu } from './EditorContextMenu.tsx'
 import { LinkedFileDialog } from './LinkedFileDialog.tsx'
@@ -156,6 +156,8 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
   const [sharing, setSharing] = useState(false)
   const [wordCountOpen, setWordCountOpen] = useState(false)
   const [files, setFiles] = useState<FileEntry[]>([])
+  const filesRef = useRef(files)
+  filesRef.current = files
   const [folders, setFolders] = useState<string[]>([])
   const [buildPanel, setBuildPanel] = useState<BuildPanel>(null)
   const [error, setError] = useState<string>()
@@ -224,11 +226,27 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
     } catch {}
   }, [])
   const pdf = useRef<PdfViewerHandle>(null)
+  const editorPrefs = useEditorSettings()
+  const [outlineOpen, setOutlineOpen] = useState(readOutlineOpen)
+  const toggleOutline = useCallback(() => {
+    setOutlineOpen(open => {
+      const next = !open
+      try {
+        localStorage.setItem(OUTLINE_OPEN_KEY, String(next))
+      } catch {}
+      return next
+    })
+  }, [])
 
   const me = useMemo(() => collabUser(user), [user])
   const socket = useCollabSocket()
   const tabs = useFileTabs(projectId, socket, me, editor)
   const { doc, binaryPath, shared, unsynced, failed, open, openRange, syncTree, move } = tabs
+  const latexDoc = !!doc && languageFor(doc.path) === 'latex'
+  // One outline listener serves both the breadcrumbs and the outline pane, and
+  // stays off while neither shows it (collapsed outline, no breadcrumbs).
+  const outlineEnabled = latexDoc && (editorPrefs.breadcrumbs || (navigation === 'files' && outlineOpen))
+  const outlineState = useEditorOutline(outlineEnabled ? editorHandle : null)
   const texFiles = useMemo(() => files.filter(f => !f.binary && /\.(tex|ltx)$/i.test(f.path)).map(f => f.path), [files])
   const mainDocuments = useMemo(() => targets.candidates(texFiles), [targets, texFiles, targetRevision])
   const detect = useCallback((meta = project) => meta && targets.resolve(doc?.path, meta.rootFile, texFiles, meta.autoRoot),
@@ -564,6 +582,14 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
     if (layout === 'pdf') changeLayout(narrow ? 'editor' : 'split')
     void run(() => open(path, undefined, binary))
   }, [compact, layout, changeLayout, narrow, run, open, openPanel])
+  // Stable reference for Markdown links: a new callback on every streamed delta
+  // would recreate the Markdown components and re-parse the whole history.
+  const openAiFile = useCallback((path: string, line?: number) => {
+    setFocused(false)
+    if (compact) openPanel(null)
+    if (layout === 'pdf') changeLayout(narrow ? 'editor' : 'split')
+    void run(() => open(path, line, filesRef.current.find(f => f.path === path)?.binary))
+  }, [compact, openPanel, layout, changeLayout, narrow, run, open])
 
   const createEntry = useCallback((type: 'file' | 'folder', path: string) =>
     run(async () => {
@@ -892,7 +918,6 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
   }
   const aiPaths = useMemo(() => new Set(files.filter(f => !f.binary).map(f => f.path)), [files])
 
-  const editorPrefs = useEditorSettings()
   const shortcut = (command: 'compile' | 'search' | 'locate') => formatKeys(bindingsFor(command, editorPrefs.shortcuts)[0]!)
   const editorBody = (
     <>
@@ -949,7 +974,6 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
     </>
   )
 
-  const latexDoc = !!doc && languageFor(doc.path) === 'latex'
   const recompileButton = (inEditor = false) => (
     <Button
       size={compact ? 'icon-sm' : 'sm'}
@@ -1061,7 +1085,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
           if (layout === 'pdf') changeLayout(narrow ? 'editor' : 'split')
           void run(() => open(path, line, binary))
         }} onClose={tabs.close} onMove={tabs.reorder} />
-      {doc && shared && editorPrefs.breadcrumbs && <Breadcrumbs editor={editorHandle} path={doc.path} isTexFile={latexDoc} />}
+      {doc && shared && editorPrefs.breadcrumbs && <Breadcrumbs path={doc.path} isTexFile={latexDoc} outlineState={outlineState} />}
       <div className="min-h-0 flex-1">{editorBody}</div>
       {latexDoc && canType && (
         <FigureModal
@@ -1207,7 +1231,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
           onRefreshLinked={refreshLinked}
         />
       </div>
-      <OutlinePane editor={editorHandle} isTexFile={!!doc && doc.path.endsWith('.tex')} />
+      <OutlinePane isTexFile={!!doc && doc.path.endsWith('.tex')} outlineState={outlineState} expanded={outlineOpen} onToggle={toggleOutline} />
     </div>
   ) : navigation === 'references' ? (
     <ReferencesPanel
@@ -1270,12 +1294,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
         }
       }}
       onUndone={res => res && showBuild(res.compile)}
-      onOpenFile={(path, line) => {
-        setFocused(false)
-        if (compact) openPanel(null)
-        if (layout === 'pdf') changeLayout(narrow ? 'editor' : 'split')
-        void run(() => open(path, line, files.find(f => f.path === path)?.binary))
-      }}
+      onOpenFile={openAiFile}
       canEdit={canEdit}
       draft={aiDraft}
       reviewing={aiReviewing}

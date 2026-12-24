@@ -77,12 +77,22 @@ export function isValidRelPos(ytext: Y.Text, rel: unknown): rel is RelPos {
   return typeof rel === 'object' && rel !== null && resolvePos(ytext, rel as RelPos) !== null
 }
 
+/**
+ * Shared result for documents without tracked changes or comment anchors.
+ * `resolveReview` returns this same object each time so callers can skip
+ * dispatch/decoration work when nothing changed.
+ */
+export const EMPTY_REVIEW: ResolvedReview = { changes: [], comments: [] }
+
 /** Every change and comment with absolute positions, in document order. Empty insertions are skipped. */
 export function resolveReview(doc: Y.Doc): ResolvedReview {
+  const allChanges = changesMap(doc)
+  const allComments = commentsMap(doc)
+  if (allChanges.size === 0 && allComments.size === 0) return EMPTY_REVIEW
   const ytext = doc.getText(TEXT_KEY)
   const text = ytext.toString()
   const changes: ResolvedChange[] = []
-  changesMap(doc).forEach((rec, id) => {
+  allChanges.forEach((rec, id) => {
     if (rec.type === 'insert') {
       const from = resolvePos(ytext, rec.start)
       const to = resolvePos(ytext, rec.end)
@@ -95,7 +105,7 @@ export function resolveReview(doc: Y.Doc): ResolvedReview {
     }
   })
   const comments: ResolvedComment[] = []
-  commentsMap(doc).forEach((rec, id) => {
+  allComments.forEach((rec, id) => {
     const from = resolvePos(ytext, rec.start)
     const to = resolvePos(ytext, rec.end)
     if (from === null || to === null) return
