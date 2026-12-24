@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import type { IncomingMessage } from 'node:http'
 import type { Duplex } from 'node:stream'
 import { Hocuspocus, type Document, type WebSocketLike } from '@hocuspocus/server'
@@ -12,6 +13,7 @@ import { isTextPath } from '../storage/paths.ts'
 import type { ProjectStore } from '../storage/types.ts'
 import type { DocService } from './docs.ts'
 import { applyTextDiff } from './text-diff.ts'
+import { ReviewPresenceCache } from './review-presence.ts'
 
 export const COLLAB_PATH = '/api/collab'
 /** The Y.Text holding a file's content inside its Yjs document. */
@@ -30,6 +32,18 @@ export const SUGGESTION_REFUSED = 'coltex/suggestion-refused'
 
 /** Origin for changes the server makes (disk sync, uploads), as opposed to clients. */
 const SERVER_ORIGIN = Symbol('coltex-server')
+
+const contentHash = (content: string | Uint8Array) => createHash('sha256').update(content).digest('hex')
+
+type PersistState = {
+  /** Y.Text changed since the last persisted snapshot. */
+  textDirty: boolean
+  /** Bumped on every text change, so an edit during an await keeps persist dirty. */
+  textVersion: number
+  /** Hash and verified storage version of the last known disk content. */
+  diskHash?: string
+  diskVersion?: string
+}
 
 function parseName(documentName: string): { projectId: string; docId: string } | undefined {
   const [projectId, docId, ...rest] = documentName.split('/')
@@ -103,6 +117,8 @@ export class CollabServer implements CollabHooks {
   private readonly opts: CollabOptions
   /** Cleared synchronously by any Yjs update, including review-only edits. */
   private readonly saved = new WeakSet<Y.Doc>()
+  private readonly persistState = new WeakMap<Y.Doc, PersistState>()
+  private readonly reviewPresence = new ReviewPresenceCache()
   private readonly locks = new Map<string, Promise<unknown>>()
 
   /** Serialise persistence and tree mutations per project. */
@@ -171,7 +187,23 @@ export class CollabServer implements CollabHooks {
         const ytext = document.getText(TEXT_KEY)
         if (ytext.toString() !== disk) document.transact(() => applyTextDiff(ytext, disk), SERVER_ORIGIN)
         else if (row.state) this.saved.add(document)
-        document.on('update', () => this.saved.delete(document))
+        const state: PersistState = { textDirty: false, textVersion: 0 }
+        this.persistState.set(document, state)
+        document.on('update', (_update, origin, _doc, transaction) => {
+          this.saved.delete(document)
+          if (origin === SERVER_ORIGIN) {
+            // A server write/reconciliation already matched disk to the new Y.Text.
+            state.textDirty = false
+            state.textVersion++
+            state.diskHash = undefined
+            state.diskVersion = undefined
+            return
+          }
+          if ((transaction.changed as Map<unknown, unknown> | undefined)?.has(ytext)) {
+            state.textDirty = true
+            state.textVersion++
+          }
+        })
         return document
       },
 
@@ -227,18 +259,49 @@ export class CollabServer implements CollabHooks {
     if (this.saved.has(document)) return
     const row = await docs.location(docId)
     if (!row || row.projectId !== projectId) return // deleted while open
-    // Take both snapshots together. While the project lock serialises writes,
-    // another edit can arrive at any await and invalidate this marker.
+    const info = this.persistState.get(document)
+    const textDirty = info?.textDirty ?? true
+    const textVersion = info?.textVersion ?? 0
+    // Capture both parts of the same revision before awaiting storage, even
+    // on metadata saves. An edit during I/O belongs to the next flush.
     const text = document.getText(TEXT_KEY).toString()
-    const state = Y.encodeStateAsUpdate(document)
+    const stateBytes = Y.encodeStateAsUpdate(document)
     this.saved.add(document)
-    try {
-      const disk = (await store.readFile(projectId, row.path)).toString('utf8')
-      if (disk !== text) {
-        await store.writeFile(projectId, row.path, text)
-        await projects.touch(projectId)
+    const versionOf = async (): Promise<string | undefined> => {
+      if (!store.fileVersion) return undefined
+      try {
+        return (await store.fileVersion(projectId, row.path)) ?? undefined
+      } catch {
+        // Preserve readFile's error semantics by falling through when a version
+        // cannot be read (misspelled/deleted/unreadable files included).
+        return undefined
       }
-      await docs.saveState(docId, state)
+    }
+    try {
+      const version = !textDirty || info?.diskVersion ? await versionOf() : undefined
+      const verified = info && version && version === info.diskVersion
+      let write = textDirty
+      if (verified && (!textDirty || contentHash(text) === info.diskHash)) {
+        write = false
+      } else if (!textDirty) {
+        const disk = await store.readFile(projectId, row.path)
+        write = disk.toString('utf8') !== text
+        if (!write && info) {
+          info.diskHash = contentHash(text)
+          info.diskVersion = version && version === await versionOf() ? version : undefined
+        }
+      }
+      if (write) {
+        // An open document may outlive its source in external storage.
+        await store.writeFile(projectId, row.path, text, { updateOnly: true })
+        await projects.touch(projectId)
+        if (info) {
+          info.diskHash = undefined
+          info.diskVersion = undefined
+        }
+      }
+      await docs.saveState(docId, stateBytes)
+      if (info && info.textVersion === textVersion) info.textDirty = false
     } catch (err) {
       this.saved.delete(document)
       throw err
@@ -355,41 +418,118 @@ export class CollabServer implements CollabHooks {
       }
       return out
     }
-    // Bounded batches keep a large project's state bytes from peaking all at once.
-    const BATCH = 50
+    // 1) Ask Postgres for each state's exact digest and size. No state bytes
+    // travel yet, and unchanged no-review states can be skipped without decoding.
+    const offlineIds = offline.map(d => d.id)
+    const summary = new Map<string, { hash: string; size: number }>()
+    for (let i = 0; i < offlineIds.length; i += 500) {
+      const part = await this.opts.docs.stateSummary(offlineIds.slice(i, i + 500))
+      for (const [id, info] of part) summary.set(id, info)
+    }
     const skipped: string[] = []
-    for (let i = 0; i < offline.length; i += BATCH) {
-      const batch = offline.slice(i, i + BATCH)
-      const states = await this.opts.docs.states(batch.map(d => d.id))
-      for (const d of batch) {
-        // A collaborator may have opened this file while we awaited the query
-        // or another document. Even a null stored state can now have live edits.
-        if (readLive(d.id)) continue
-        const state = states.get(d.id)
-        if (!state) {
-          skipped.push(d.id)
-          continue
+    const toLoad: string[] = []
+    const waitingLoads: { id: string; promise: Promise<boolean> }[] = []
+    const pending: { id: string; size: number; owner: Extract<ReturnType<ReviewPresenceCache['lookup']>, { kind: 'owner' }> }[] = []
+    for (const d of offline) {
+      if (readLive(d.id)) continue
+      const info = summary.get(d.id)
+      if (!info) {
+        skipped.push(d.id)
+        continue
+      }
+      const key = `${projectId}/${d.id}:${info.hash}`
+      const lookup = this.reviewPresence.lookup(key)
+      if (lookup.kind === 'value') {
+        if (lookup.value) toLoad.push(d.id)
+        else skipped.push(d.id)
+      } else if (lookup.kind === 'wait') {
+        waitingLoads.push({ id: d.id, promise: lookup.promise })
+      } else {
+        pending.push({ id: d.id, size: info.size, owner: lookup })
+      }
+    }
+
+    // 2) Fetch/decode states only for misses, bounded by bytes per query so a
+    // batch of very large documents cannot spike memory. Concurrent requests
+    // with the same state hash share the owner's in-flight promise.
+    const MAX_BATCH_BYTES = 4 * 1024 * 1024
+    const MAX_BATCH_DOCS = 50
+    let index = 0
+    try {
+      while (index < pending.length) {
+        const chunk: typeof pending = []
+        let bytes = 0
+        while (index < pending.length && chunk.length < MAX_BATCH_DOCS) {
+          const next = pending[index]!
+          if (chunk.length > 0 && bytes + next.size > MAX_BATCH_BYTES) break
+          chunk.push(next)
+          bytes += next.size
+          index++
         }
-        const stored = new Y.Doc()
-        let wanted: boolean
-        try {
-          Y.applyUpdate(stored, state)
-          wanted = filter(stored)
-        } finally {
-          stored.destroy()
+        const states = await this.opts.docs.statesWithHashes(chunk.map(p => p.id))
+        for (const item of chunk) {
+          // A collaborator may have opened this file while we awaited queries.
+          if (readLive(item.id)) {
+            // Waiters must read the document too, even if it goes offline
+            // before they resume. We learned nothing about the stored bytes.
+            item.owner.settle(true)
+            continue
+          }
+          const row = states.get(item.id)
+          states.delete(item.id)
+          if (!row) {
+            item.owner.settle(false)
+            skipped.push(item.id)
+            continue
+          }
+          const stored = new Y.Doc()
+          let wanted: boolean
+          try {
+            Y.applyUpdate(stored, row.state)
+            wanted = filter(stored)
+          } finally {
+            stored.destroy()
+          }
+          // A write may have occurred since the summary query.
+          this.reviewPresence.remember(`${projectId}/${item.id}:${row.hash}`, wanted)
+          item.owner.settle(wanted)
+          if (wanted) toLoad.push(item.id)
+          else skipped.push(item.id)
         }
-        if (!wanted) {
-          skipped.push(d.id)
-          continue
-        }
-        // Load properly so the text is reconciled with the file on disk.
-        const connection = await this.hocuspocus.openDirectConnection(`${projectId}/${d.id}`)
+      }
+    } catch (err) {
+      for (const item of pending) item.owner.fail(err)
+      throw err
+    }
+
+    // Requests that joined another request's in-flight hash wait for its result.
+    if (waitingLoads.length) {
+      const results = await Promise.all(waitingLoads.map(async item => {
+        const wanted = await item.promise
+        return wanted ? item.id : undefined
+      }))
+      for (let i = 0; i < results.length; i++) {
+        const id = results[i]
+        if (id) toLoad.push(id)
+        else skipped.push(waitingLoads[i]!.id)
+      }
+    }
+
+    // 3) Only documents with review data load through Hocuspocus (disk
+    // reconciliation and live-document precedence stay unchanged).
+    for (const id of toLoad) {
+      const live = this.hocuspocus.documents.get(`${projectId}/${id}`)
+      if (!live) {
+        const connection = await this.hocuspocus.openDirectConnection(`${projectId}/${id}`)
         try {
           const result = fn(connection.document!)
-          if (result !== undefined) out.set(d.id, result)
+          if (result !== undefined) out.set(id, result)
         } finally {
           await connection.disconnect()
         }
+      } else {
+        const result = fn(live)
+        if (result !== undefined) out.set(id, result)
       }
     }
     // Earlier batches may have come online while later batches loaded.

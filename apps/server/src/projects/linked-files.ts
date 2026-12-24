@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { and, eq, inArray } from 'drizzle-orm'
-import { OUTPUT, type CompileResult, type LinkedFile, type LinkedFileSource, type LinkStatus } from '@coltex/shared'
+import { OUTPUT, type CompileResult, type LinkedFile, type LinkedFileSource, type LinkStatus, type ProjectMeta } from '@coltex/shared'
 import type { CollabHooks } from '../collab/server.ts'
 import type { Db } from '../db/client.ts'
 import { linkedFiles, user } from '../db/schema.ts'
@@ -132,10 +132,21 @@ export class LinkedFileService {
   async sync(projectId: string, userId: string, paths: string[]): Promise<LinkedFile[]> {
     const rows = await this.db.select().from(linkedFiles)
       .where(and(eq(linkedFiles.projectId, projectId), inArray(linkedFiles.path, paths)))
+    // Access is checked as this user for each distinct source project, once
+    // per batch; manual link/refresh calls keep their own fresh check.
+    const sources = new Map<string, Promise<ProjectMeta>>()
+    const access = (sourceProjectId: string) => {
+      let pending = sources.get(sourceProjectId)
+      if (!pending) {
+        pending = this.projects.requireAccess(sourceProjectId, userId, 'viewer').then(r => r.project)
+        sources.set(sourceProjectId, pending)
+      }
+      return pending
+    }
     const results: LinkedFile[] = []
     for (const row of rows) {
       try {
-        results.push(await this.update(row, userId, true))
+        results.push(await this.update(row, userId, true, undefined, access))
       } catch {
         results.push({ ...toLinkedFile(row, null), sync: 'unavailable' })
       }
@@ -143,7 +154,13 @@ export class LinkedFileService {
     return results
   }
 
-  private async update(row: Row, userId: string, automatic: boolean, revision?: string): Promise<LinkedFile> {
+  private async update(
+    row: Row,
+    userId: string,
+    automatic: boolean,
+    revision?: string,
+    access?: (sourceProjectId: string) => Promise<ProjectMeta>,
+  ): Promise<LinkedFile> {
     const { projectId, path: target } = row
     const link = toLinkedFile(row, automatic || !row.userId ? null : await this.userName(row.userId))
     let source: LinkedFileSource
@@ -158,19 +175,20 @@ export class LinkedFileService {
       if (Date.now() - Number(row.sourceVersion) < urlInterval) return { ...link, sync: 'current' }
     }
     let buildId: string | undefined
+    let sourceProject: ProjectMeta | undefined
     if (automatic && source.kind !== 'url') {
-      const { project } = await this.projects.requireAccess(source.projectId, userId, 'viewer')
+      sourceProject = access ? await access(source.projectId) : (await this.projects.requireAccess(source.projectId, userId, 'viewer')).project
       if (source.kind === 'project_output') {
-        const pdf = this.pdfs.get(project.id)
-        if (!pdf || pdf.root !== project.rootFile) return { ...link, sync: 'pending' }
+        const pdf = this.pdfs.get(sourceProject.id)
+        if (!pdf || pdf.root !== sourceProject.rootFile) return { ...link, sync: 'pending' }
         buildId = pdf.build
         if (row.sourceVersion === buildId) return { ...link, sync: 'current' }
       } else if (row.syncedHash && row.sourceVersion && this.store.fileVersion &&
-        await this.store.fileVersion(project.id, source.path) === row.sourceVersion) {
+        await this.store.fileVersion(sourceProject.id, source.path) === row.sourceVersion) {
         return { ...link, sync: 'current' }
       }
     }
-    const { data, sourceProjectName, version } = await this.fetchSource(userId, source, buildId)
+    const { data, sourceProjectName, version } = await this.fetchSource(userId, source, buildId, sourceProject)
     const hash = digest(data)
     const where = and(eq(linkedFiles.projectId, projectId), eq(linkedFiles.path, target))
     const result = await this.collab.mutate(projectId, async (): Promise<LinkedFile> => {
@@ -231,10 +249,10 @@ export class LinkedFileService {
     }
   }
 
-  private async fetchSource(userId: string, source: LinkedFileSource, buildId?: string): Promise<{ data: Buffer; sourceProjectName: string | null; version: string | null }> {
+  private async fetchSource(userId: string, source: LinkedFileSource, buildId?: string, knownProject?: ProjectMeta): Promise<{ data: Buffer; sourceProjectName: string | null; version: string | null }> {
     if (source.kind === 'url') return { data: (await this.fetchUrl(source.url)).data, sourceProjectName: null, version: String(Date.now()) }
     // The person needs to be able to read the source project (non-members get 404).
-    const { project } = await this.projects.requireAccess(source.projectId, userId, 'viewer')
+    const project = knownProject ?? (await this.projects.requireAccess(source.projectId, userId, 'viewer')).project
     if (source.kind === 'project_file') {
       const from = cleanPath(source.path)
       await this.collab.flushProject(project.id)

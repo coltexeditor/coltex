@@ -64,8 +64,8 @@ const itemClass =
 
 function Setting({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="flex items-center justify-between gap-3 px-2 py-1.5">
-      <span className="text-sm">{label}</span>
+    <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 px-2 py-1.5 max-[380px]:[&>:is(button:not([role=switch]),div)]:w-full">
+      <span className="text-sm wrap-anywhere">{label}</span>
       {children}
     </div>
   )
@@ -130,6 +130,7 @@ function FontSizePicker() {
     <div className="flex h-9 w-48 items-center overflow-hidden rounded-lg border bg-background focus-within:ring-2 focus-within:ring-ring">
       <input
         type="text" inputMode="numeric" role="spinbutton" aria-label={t('Font size')} title={range}
+        data-local-escape={value !== String(fontSize) ? '' : undefined}
         aria-valuemin={MIN_FONT_SIZE} aria-valuemax={MAX_FONT_SIZE} aria-valuenow={size} aria-invalid={!valid}
         className="h-full w-0 flex-1 bg-transparent px-3 text-sm tabular-nums outline-none"
         value={value}
@@ -285,10 +286,10 @@ function ShortcutSettings() {
   return (
     <div className="grid gap-1">
       {SHORTCUT_COMMANDS.map(c => (
-        <div key={c.id} className="grid gap-1 px-2 py-1.5">
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-sm">{t(c.label)}</span>
-            <div className="flex items-center gap-2">
+        <div key={c.id} className="grid grid-cols-1 gap-1 px-2 py-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+            <span className="text-sm wrap-anywhere">{t(c.label)}</span>
+            <div className="flex flex-wrap items-center gap-2">
               {recording === c.id ? (
                 <span className="animate-pulse text-xs text-primary">{t('Press the new keys…')}</span>
               ) : (
@@ -417,7 +418,7 @@ export function ProjectSettingsDialog(props: Props) {
           <DialogTitle>{t('Project settings')}</DialogTitle>
         </DialogHeader>
         <div className="flex min-h-0 flex-1 max-sm:flex-col">
-          <nav className="grid shrink-0 content-start gap-0.5 border-r bg-muted/30 p-2 sm:w-52 max-sm:flex max-sm:overflow-x-auto max-sm:border-r-0 max-sm:border-b">
+          <nav className="grid shrink-0 content-start gap-0.5 overflow-auto border-r bg-muted/30 p-2 sm:w-52 max-sm:flex max-sm:border-r-0 max-sm:border-b">
             {SECTIONS.map(s => (
               <button
                 key={s.id}

@@ -175,10 +175,10 @@ function ProfileCard({ user }: { user: SessionUser }) {
         <CardContent>
           <div className="mb-5 flex items-center gap-3">
             <PhotoPicker id={user.id} name={name || user.name} />
-            <div className="grid min-w-0 gap-1 text-sm wrap-anywhere">
+            <div className="grid min-w-0 grid-cols-1 gap-1 text-sm wrap-anywhere">
               <div className="flex flex-wrap items-center gap-2 font-medium">
                 {user.name}
-                <Badge variant="secondary">
+                <Badge variant="secondary" className="h-auto max-w-full rounded-lg whitespace-normal">
                   {user.role === 'admin' && <ShieldCheck />}
                   {t(ROLE_NAME[user.role ?? 'user'] ?? 'Member')}
                 </Badge>

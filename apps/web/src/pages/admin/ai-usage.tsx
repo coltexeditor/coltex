@@ -670,9 +670,9 @@ export function AdminAiUsagePage() {
 
       <div className="mt-6 grid gap-6 grid-cols-1 xl:grid-cols-3">
         <Card className="xl:col-span-2">
-          <CardHeader>
+          <CardHeader className="flex flex-wrap items-center justify-between gap-2">
             <CardTitle>{t('People')}</CardTitle>
-            <CardAction>
+            <CardAction className="max-w-full">
               <InputGroup className="h-8 w-48">
                 <InputGroupInput placeholder={t('Search people')} value={query} onChange={e => setQuery(e.target.value)} />
                 <InputGroupAddon>

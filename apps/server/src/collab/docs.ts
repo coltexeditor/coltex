@@ -1,4 +1,4 @@
-import { and, eq, inArray, like, or, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull, like, or, sql } from 'drizzle-orm'
 import { customAlphabet } from 'nanoid'
 import type { Db } from '../db/client.ts'
 import { projectDocs } from '../db/schema.ts'
@@ -56,6 +56,40 @@ export class DocService {
       .from(projectDocs)
       .where(inArray(projectDocs.id, [...ids]))
     for (const row of rows) out.set(row.id, row.state)
+    return out
+  }
+
+  /** Lightweight digest and byte size of persisted states, computed by Postgres without sending their bytes. */
+  async stateSummary(ids: readonly string[]): Promise<Map<string, { hash: string; size: number }>> {
+    const out = new Map<string, { hash: string; size: number }>()
+    if (!ids.length) return out
+    const rows = await this.db
+      .select({
+        id: projectDocs.id,
+        hash: sql<string>`encode(sha256(${projectDocs.state}), 'hex')`,
+        size: sql<number>`octet_length(${projectDocs.state})`,
+      })
+      .from(projectDocs)
+      .where(and(inArray(projectDocs.id, [...ids]), isNotNull(projectDocs.state)))
+    for (const row of rows) out.set(row.id, { hash: row.hash, size: Number(row.size) })
+    return out
+  }
+
+  /** Fetch persisted states together with the digest of the exact bytes returned. */
+  async statesWithHashes(ids: readonly string[]): Promise<Map<string, { state: Uint8Array; hash: string }>> {
+    const out = new Map<string, { state: Uint8Array; hash: string }>()
+    if (!ids.length) return out
+    const rows = await this.db
+      .select({
+        id: projectDocs.id,
+        state: projectDocs.state,
+        hash: sql<string>`encode(sha256(${projectDocs.state}), 'hex')`,
+      })
+      .from(projectDocs)
+      .where(and(inArray(projectDocs.id, [...ids]), isNotNull(projectDocs.state)))
+    for (const row of rows) {
+      if (row.state) out.set(row.id, { state: row.state, hash: row.hash })
+    }
     return out
   }
 

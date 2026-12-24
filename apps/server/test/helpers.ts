@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -82,7 +83,49 @@ async function s3TestStore(dataDir: string) {
 
 /** `builtinSkills`: a folder of built-in skills (none by default, so tests see only what they create). */
 export async function createTestApp(options: { builtinSkills?: string } = {}) {
-  const db = createDb(await resetTestDatabase())
+  return startTestApp(await resetTestDatabase(), options)
+}
+
+/** Benchmarks own a fresh database. Never reset an existing test or user database. */
+export async function createBenchmarkApp() {
+  const name = process.env.TEST_DB ?? 'coltex_bench_' + randomBytes(10).toString('hex')
+  if (!/^coltex_bench_[a-z0-9_]{1,48}$/.test(name)) throw new Error('Use an unused coltex_bench_* name or unset TEST_DB')
+  const url = new URL(BASE_URL)
+  url.pathname = '/' + name
+  const admin = new pg.Client({ connectionString: BASE_URL })
+  await admin.connect()
+  try {
+    await admin.query(`create database ${name}`)
+  } catch (error) {
+    await admin.end()
+    throw error
+  }
+  const cleanup = async () => {
+    try {
+      await admin.query(`drop database ${name} with (force)`)
+    } finally {
+      await admin.end()
+    }
+  }
+  try {
+    const app = await startTestApp(url.toString(), {})
+    return Object.assign(app, {
+      async [Symbol.asyncDispose]() {
+        try {
+          await app.close()
+        } finally {
+          await cleanup()
+        }
+      },
+    })
+  } catch (error) {
+    await cleanup()
+    throw error
+  }
+}
+
+async function startTestApp(url: string, options: { builtinSkills?: string }) {
+  const db = createDb(url)
   await runMigrations(db)
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'coltex-test-'))
   const projectsDir = path.join(dataDir, 'projects')

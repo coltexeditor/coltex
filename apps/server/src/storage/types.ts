@@ -1,5 +1,7 @@
 import type { ProjectTree } from '@coltex/shared'
 
+export type WriteFileOptions = { createOnly?: boolean; updateOnly?: boolean }
+
 /**
  * Where project source files live. Project metadata and permissions are in
  * the database; this interface only deals with files. Drivers: local disk
@@ -17,8 +19,8 @@ export interface ProjectStore {
   /** Verify a file exists and is readable without loading its contents; throws like `readFile` for missing files, folders and other errors. */
   checkFile(id: string, filePath: string): Promise<void>
   readFile(id: string, filePath: string): Promise<Buffer>
-  /** With `createOnly`, fails with ConflictError if the path already exists. */
-  writeFile(id: string, filePath: string, content: Buffer | string, opts?: { createOnly?: boolean }): Promise<void>
+  /** Check for conflicts on creation or a missing source on update before writing. */
+  writeFile(id: string, filePath: string, content: Buffer | string, opts?: WriteFileOptions): Promise<void>
   deleteFile(id: string, filePath: string): Promise<void>
   createFolder(id: string, folderPath: string): Promise<void>
   /** Recursive. */

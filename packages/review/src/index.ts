@@ -185,7 +185,7 @@ function tombstoneAt(transaction: Y.Transaction, ytext: Y.Text, at: RelPos): Y.I
 }
 
 /** Insert `text` right before the tombstone `at` points to; returns where it now starts. */
-function restoreAt(transaction: Y.Transaction, ytext: Y.Text, at: RelPos, text: string): number | null {
+function restoreAt(transaction: Y.Transaction, ytext: Y.Text, at: RelPos, text: string, returnStart = true): number | null {
   const doc = ytext.doc!
   const struct = tombstoneAt(transaction, ytext, at)
   if (struct) {
@@ -203,12 +203,12 @@ function restoreAt(transaction: Y.Transaction, ytext: Y.Text, at: RelPos, text: 
     item.integrate(transaction, 0)
     // Index lookups cache positions in search markers; ours bypassed them, so drop the cache.
     if (ytext._searchMarker) ytext._searchMarker.length = 0
-    return resolvePos(ytext, { item: { client: item.id.client, clock: item.id.clock }, assoc: 0 })
+    return returnStart ? resolvePos(ytext, { item: { client: item.id.client, clock: item.id.clock }, assoc: 0 }) : 0
   }
   // Not anchored to a tombstone (shouldn't happen): fall back to the position.
   const index = resolvePos(ytext, at)
   if (index !== null) ytext.insert(index, text)
-  return index
+  return returnStart ? index : null
 }
 
 function restoreDeletion(transaction: Y.Transaction, ytext: Y.Text, rec: DeleteRecord): number | null {
@@ -300,15 +300,49 @@ export function undoDecision(doc: Y.Doc, undo: readonly DecisionUndo[], origin?:
   return count
 }
 
+/**
+ * Reject every tracked change on a throwaway copy solely to read its base
+ * text: same text operations and order as rejectChanges, without recording an
+ * undo, deleting records one by one, or resolving the start of restored text.
+ */
+function baseTextOfCopy(copy: Y.Doc): string {
+  const map = changesMap(copy)
+  const ytext = copy.getText(TEXT_KEY)
+  copy.transact(transaction => {
+    for (const id of [...map.keys()]) {
+      const rec = map.get(id)
+      if (!rec) continue
+      if (rec.type === 'insert') {
+        const from = resolvePos(ytext, rec.start)
+        const to = resolvePos(ytext, rec.end)
+        if (from !== null && to !== null && to > from) ytext.delete(from, to - from)
+      } else {
+        restoreAt(transaction, ytext, rec.at, rec.text, false)
+      }
+    }
+  })
+  return ytext.toString()
+}
+
+function copyFromState(state: Uint8Array): Y.Doc {
+  const copy = new Y.Doc({ gc: false })
+  Y.applyUpdate(copy, state)
+  return copy
+}
+
 /** The text with every tracked change rejected (the base the suggestions apply to). Leaves `doc` untouched. */
 export function baseText(doc: Y.Doc): string {
-  const copy = new Y.Doc({ gc: false })
-  Y.applyUpdate(copy, Y.encodeStateAsUpdate(doc))
-  rejectChanges(copy, 'all')
-  const text = copy.getText(TEXT_KEY).toString()
-  copy.destroy()
-  return text
+  const copy = copyFromState(Y.encodeStateAsUpdate(doc))
+  try {
+    return baseTextOfCopy(copy)
+  } finally {
+    copy.destroy()
+  }
 }
+
+// Pure deletions (including accepting a suggestion) leave client clocks
+// unchanged. A snapshot also captures the delete set.
+const baseTextCache = new WeakMap<Y.Doc, { snapshot: Y.Snapshot; text: string }>()
 
 /** Drop insertion records whose text is gone entirely. */
 export function pruneEmptyInsertions(doc: Y.Doc): void {
@@ -444,17 +478,40 @@ export function applyTrackedEdits(doc: Y.Doc, edits: readonly TextEdit[], userId
  * `doc` itself is not modified.
  */
 export function checkSuggestionUpdate(doc: Y.Doc, update: Uint8Array, userId: string): string | null {
+  // Encode the server document once; the same bytes seed both the copy that
+  // receives the update and, on a cache miss, the copy used to reject changes.
+  const docState = Y.encodeStateAsUpdate(doc)
   const after = new Y.Doc({ gc: false })
   try {
-    Y.applyUpdate(after, Y.encodeStateAsUpdate(doc))
+    Y.applyUpdate(after, docState)
     const commentsBefore = JSON.stringify(commentsMap(after).toJSON())
-    const recordsBefore = new Map([...changesMap(after).entries()].map(([id, rec]) => [id, JSON.stringify(rec)]))
+    const recordsBefore = new Map<string, string>()
+    changesMap(after).forEach((rec, id) => {
+      if (rec.userId !== userId) recordsBefore.set(id, JSON.stringify(rec))
+    })
     Y.applyUpdate(after, update)
     if (JSON.stringify(commentsMap(after).toJSON()) !== commentsBefore) return 'Reviewers cannot change comment anchors'
     for (const [id, rec] of changesMap(after).entries()) {
       if (rec.userId !== userId && recordsBefore.get(id) !== JSON.stringify(rec)) return 'Reviewers can only suggest changes in their own name'
     }
-    if (baseText(after) !== baseText(doc)) return 'Reviewers can only suggest changes; this edit was not tracked'
+    // The checks above are done with `after` as applied. Rejecting its changes
+    // in place yields the same base text as cloning it once more for baseText().
+    const snapshot = Y.snapshot(after)
+    const afterBase = baseTextOfCopy(after)
+    const cached = baseTextCache.get(doc)
+    let docBase: string
+    if (cached && Y.equalSnapshots(cached.snapshot, Y.snapshot(doc))) {
+      docBase = cached.text
+    } else {
+      const before = copyFromState(docState)
+      try {
+        docBase = baseTextOfCopy(before)
+      } finally {
+        before.destroy()
+      }
+    }
+    if (afterBase !== docBase) return 'Reviewers can only suggest changes; this edit was not tracked'
+    baseTextCache.set(doc, { snapshot, text: afterBase })
     return null
   } finally {
     after.destroy()

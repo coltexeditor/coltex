@@ -145,10 +145,10 @@ function ServiceCard({ service, index, extra }: { service: ServiceHealth; index:
           <span className="rounded-lg bg-muted p-2 text-muted-foreground">
             <meta.icon className="size-4" />
           </span>
-          <div className="grid min-w-0 flex-1 gap-0.5">
-            <div className="flex items-center gap-2">
-              <span className="font-medium">{t(meta.label)}</span>
-              <span className="ml-auto flex items-center gap-1.5 text-xs text-muted-foreground">
+          <div className="grid min-w-0 flex-1 grid-cols-1 gap-0.5">
+            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+              <span className="font-medium wrap-anywhere">{t(meta.label)}</span>
+              <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
                 <StatusDot tone={tone} /> {t(STATUS_LABEL[service.status])}
               </span>
             </div>
@@ -374,12 +374,12 @@ export function AdminOverviewPage() {
     <>
       <PageHeader
         actions={
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex min-w-0 flex-wrap items-center gap-3">
             <LiveClock updated={updated} failed={!!error} />
-            <Tabs value={range} onValueChange={v => setRange(v as MonitorRange)}>
-              <TabsList>
+            <Tabs className="min-w-0" value={range} onValueChange={v => setRange(v as MonitorRange)}>
+              <TabsList className="max-w-full flex-wrap group-data-horizontal/tabs:h-auto">
                 {RANGES.map(r => (
-                  <TabsTrigger key={r.value} value={r.value}>
+                  <TabsTrigger key={r.value} value={r.value} className="h-7 flex-auto max-sm:text-xs max-[380px]:basis-[30%]">
                     {t(r.label)}
                   </TabsTrigger>
                 ))}

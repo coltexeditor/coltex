@@ -5,7 +5,7 @@ import { BadRequestError, ConflictError, NotFoundError } from '../errors.ts'
 import { projectEntries, writeProjectEntries } from './create.ts'
 import { cleanPath, isTextPath } from './paths.ts'
 import type { S3Client, S3Object } from './s3-client.ts'
-import type { ProjectStore } from './types.ts'
+import type { ProjectStore, WriteFileOptions } from './types.ts'
 
 const TMP_SUFFIX = '.coltex-tmp'
 /** Marks a folder. A `path/` object would be the usual way, but S3 servers built on a filesystem (SeaweedFS, rclone…) don't list those. */
@@ -160,9 +160,11 @@ export class S3ProjectStore implements ProjectStore {
     throw new NotFoundError(`File ${p} not found`)
   }
 
-  async writeFile(id: string, p: string, content: Buffer | string, opts: { createOnly?: boolean } = {}): Promise<void> {
+  async writeFile(id: string, p: string, content: Buffer | string, opts: WriteFileOptions = {}): Promise<void> {
     const clean = cleanPath(p)
-    if (await this.isFile(id, clean)) {
+    if (opts.updateOnly) {
+      await this.checkFile(id, clean)
+    } else if (await this.isFile(id, clean)) {
       if (opts.createOnly) throw new ConflictError(`${p} already exists`)
     } else {
       if (await this.isFolder(id, clean)) throw new ConflictError(`${p} is a folder`)

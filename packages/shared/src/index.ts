@@ -1,5 +1,9 @@
 import { z } from 'zod'
 
+// The page CSP blocks dynamic code generation. Skip Zod's eval probe before
+// constructing any schemas, without changing how Node validates requests.
+if ('document' in globalThis) z.config({ jitless: true })
+
 export const COMPILE_QUEUE = 'compile'
 /** Valkey hash where each compiler worker reports its container's memory (field: hostname). */
 export const COMPILER_RESOURCES_KEY = 'coltex:compiler:resources'

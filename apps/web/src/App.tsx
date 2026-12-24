@@ -44,7 +44,7 @@ const SkillsSettingsPage = lazy(() => import('@/pages/settings/skills').then(m =
 
 function Loading() {
   return (
-    <div className="flex h-full items-center justify-center text-muted-foreground">
+    <div data-page-loading="" className="flex h-full flex-1 items-center justify-center text-muted-foreground">
       <Spinner className="size-6" />
     </div>
   )

@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState, type DragEvent, type FormEvent } from 'react'
-import { AnimatePresence, motion } from 'motion/react'
 import { Ellipsis, FileArchive, FolderOpen, Pencil, Search, Trash2, TriangleAlert, Upload } from 'lucide-react'
 import { toast } from 'sonner'
 import type { TemplateField, TemplateInfo } from '@coltex/shared'
@@ -10,6 +9,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
@@ -19,6 +19,7 @@ import { formatBytes } from '@/lib/format'
 import { t, translateServerMessage } from '@/lib/i18n'
 import { navigate } from '@/lib/router'
 import { TEMPLATE_FIELDS } from '@/lib/template-fields'
+import { useMediaQuery } from '@/lib/use-media-query'
 import { cn } from '@/lib/utils'
 import { confirmDialog } from '../confirm'
 import { AudienceEditor, audienceBody, FieldSelect, hasAudience, NO_AUDIENCE, useCanShareTemplates, type AudienceDraft } from '../template-audience'
@@ -53,6 +54,7 @@ function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
   const [templates, setTemplates] = useState<TemplateInfo[]>()
   const [template, setTemplate] = useState('article')
   const [field, setField] = useState<TemplateField | 'all'>('all')
+  const compact = useMediaQuery('(max-width: 767px), (max-height: 740px)')
   const [query, setQuery] = useState('')
   const [importing, setImporting] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -200,19 +202,29 @@ function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-3xl" aria-describedby={undefined}>
-        <form onSubmit={submit}>
-          <DialogHeader>
+      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden p-0 sm:max-w-3xl" aria-describedby={undefined}>
+        <form onSubmit={submit} className="flex min-h-0 flex-col">
+          <DialogHeader className="shrink-0 px-4 pt-4 pr-10">
             <DialogTitle>{t('New project')}</DialogTitle>
           </DialogHeader>
-          <FieldGroup className="py-5">
+          <FieldGroup className="min-h-0 overflow-y-auto px-4 py-5 *:shrink-0">
             <Field>
               <FieldLabel htmlFor="project-name">{t('Project name')}</FieldLabel>
               <Input id="project-name" autoFocus value={name} onChange={e => setName(e.target.value)} placeholder={t('e.g. Thesis, NeurIPS submission')} />
             </Field>
             <Field>
               <FieldLabel htmlFor="template-search">{t('Template')}</FieldLabel>
-              {fields.length > 1 && (
+              {fields.length > 1 && (compact ? (
+                <Select value={field} onValueChange={v => setField(v as TemplateField | 'all')}>
+                  <SelectTrigger aria-label={t('Field')} className="min-w-0">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent position="popper" align="start" collisionPadding={8} className="max-w-[calc(100vw-2rem)]">
+                    <SelectItem value="all">{t('All')}</SelectItem>
+                    {fields.map(f => <SelectItem key={f.id} value={f.id}>{t(f.label)}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              ) : (
                 <ToggleGroup
                   type="single"
                   variant="outline"
@@ -228,12 +240,12 @@ function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
                     </ToggleGroupItem>
                   ))}
                 </ToggleGroup>
-              )}
+              ))}
               <div className="relative">
                 <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
                 <Input id="template-search" value={query} onChange={e => setQuery(e.target.value)} placeholder={t('Search templates…')} className="pl-8" />
               </div>
-              <div className="grid h-[min(46vh,420px)] content-start gap-2 overflow-y-auto pr-1">
+              <div className="grid h-[min(46dvh,420px)] max-h-[max(9rem,calc(100dvh-22rem))] grid-cols-1 content-start gap-2 overflow-y-auto pr-1 [@media(max-height:500px)]:h-auto [@media(max-height:500px)]:max-h-none">
                 {!templates ? (
                   <Spinner className="m-6 justify-self-center" />
                 ) : (
@@ -261,7 +273,7 @@ function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
               </div>
             </Field>
           </FieldGroup>
-          <DialogFooter>
+          <DialogFooter className="m-0 shrink-0 flex-row flex-wrap justify-end">
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
               {t('Cancel')}
             </Button>
@@ -415,27 +427,25 @@ function ZipDrop({ file, onFile }: { file: File | undefined; onFile: (file: File
         dragging ? 'border-primary bg-accent/60' : 'border-border hover:border-primary/50 hover:bg-muted/50',
       )}
     >
-      <AnimatePresence mode="wait" initial={false}>
-        {file ? (
-          <motion.div key="file" initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} className="flex items-center gap-3">
-            <span className="rounded-lg bg-primary/10 p-2 text-primary">
-              <FileArchive className="size-6" />
-            </span>
-            <span className="grid text-left">
-              <span className="text-sm font-medium">{file.name}</span>
-              <span className="text-xs text-muted-foreground">{formatBytes(file.size)} · {t('click to choose another')}</span>
-            </span>
-          </motion.div>
-        ) : (
-          <motion.div key="empty" initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="grid justify-items-center gap-2">
-            <span className="rounded-full bg-primary/10 p-3 text-primary">
-              <Upload className="size-5" />
-            </span>
-            <span className="text-sm font-medium">{t('Drop a .zip here, or click to browse')}</span>
-            <span className="text-xs text-muted-foreground">{t('Up to {size}', { size: '200 MB' })}</span>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {file ? (
+        <div className="flex max-w-full items-center gap-3 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:zoom-in-95">
+          <span className="shrink-0 rounded-lg bg-primary/10 p-2 text-primary">
+            <FileArchive className="size-6" />
+          </span>
+          <span className="grid min-w-0 text-left wrap-anywhere">
+            <span className="text-sm font-medium">{file.name}</span>
+            <span className="text-xs text-muted-foreground">{formatBytes(file.size)} · {t('click to choose another')}</span>
+          </span>
+        </div>
+      ) : (
+        <div className="grid justify-items-center gap-2">
+          <span className="rounded-full bg-primary/10 p-3 text-primary">
+            <Upload className="size-5" />
+          </span>
+          <span className="text-sm font-medium">{t('Drop a .zip here, or click to browse')}</span>
+          <span className="text-xs text-muted-foreground">{t('Up to {size}', { size: '200 MB' })}</span>
+        </div>
+      )}
       <input
         ref={input}
         type="file"
@@ -487,7 +497,7 @@ function ImportDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (op
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg" aria-describedby={undefined}>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg" aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>{t('Import a project')}</DialogTitle>
         </DialogHeader>

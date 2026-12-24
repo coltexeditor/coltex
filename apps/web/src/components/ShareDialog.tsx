@@ -137,14 +137,15 @@ export function ShareDialog({
     if (ok) await run(() => api.removeMember(projectId, m.userId), t('Removed {name}', { name: m.name }))
   }
 
+  const row = 'flex items-center gap-x-3 gap-y-1.5 rounded-lg px-1 py-1.5 max-sm:flex-wrap max-sm:justify-end'
   const groupList = shares.length > 0 && (
-    <div className="grid gap-1">
+    <div className="grid grid-cols-1 gap-1">
       {shares.map(s => (
-        <div key={s.groupId} className="flex items-center gap-3 rounded-lg px-1 py-1.5">
+        <div key={s.groupId} className={row}>
           <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground">
             <Users className="size-4" />
           </span>
-          <div className="min-w-0 flex-1">
+          <div className="min-w-0 flex-1 max-sm:basis-32">
             <div className="truncate text-sm font-medium">{s.name}</div>
             <div className="truncate text-xs text-muted-foreground">{plural(s.members, '{n} member', '{n} members')}</div>
           </div>
@@ -177,7 +178,7 @@ export function ShareDialog({
   )
 
   const memberList = (
-    <div className="grid gap-1">
+    <div className="grid grid-cols-1 gap-1">
       <AnimatePresence initial={false}>
         {members?.map(m => (
           <motion.div
@@ -186,10 +187,10 @@ export function ShareDialog({
             initial={{ opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, x: -12 }}
-            className="flex items-center gap-3 rounded-lg px-1 py-1.5"
+            className={row}
           >
             <UserAvatar id={m.userId} name={m.name} />
-            <div className="min-w-0 flex-1">
+            <div className="min-w-0 flex-1 max-sm:basis-32">
               <div className="truncate text-sm font-medium">
                 {m.name}
                 {m.userId === userId && <span className="font-normal text-muted-foreground"> {t('(you)')}</span>}
@@ -233,17 +234,17 @@ export function ShareDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-xl">
+      <DialogContent className="max-h-[calc(100dvh-2rem)] grid-cols-1 overflow-y-auto sm:max-w-xl">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <UserPlus className="size-5 text-primary" /> {projectName ? t('Share “{name}”', { name: projectName }) : t('Share project')}
+          <DialogTitle className="flex items-start gap-2 pr-7 leading-snug wrap-anywhere">
+            <UserPlus className="size-5 shrink-0 text-primary" /> {projectName ? t('Share “{name}”', { name: projectName }) : t('Share project')}
           </DialogTitle>
           {!canManage && <DialogDescription>{t('Only the owner can invite people or change access.')}</DialogDescription>}
         </DialogHeader>
 
-        <div className="grid gap-3">
+        <div className="grid grid-cols-1 gap-3">
           {canManage && (
-            <form onSubmit={add} className="flex gap-2">
+            <form onSubmit={add} className="flex gap-2 max-sm:flex-wrap max-sm:justify-end max-sm:[&>div:first-child]:basis-full">
               <PersonPicker
                 value={text}
                 onChange={v => {

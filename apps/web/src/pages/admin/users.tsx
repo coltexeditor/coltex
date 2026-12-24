@@ -111,8 +111,8 @@ export function AdminUsersPage({ user: me }: { user: SessionUser }) {
             <Search />
           </InputGroupAddon>
         </InputGroup>
-        <Tabs value={filter} onValueChange={v => setFilter(v as Filter)}>
-          <TabsList>
+        <Tabs value={filter} onValueChange={v => setFilter(v as Filter)} className="min-w-0">
+          <TabsList className="max-w-full flex-wrap group-data-horizontal/tabs:h-auto [&>button]:h-7 [&>button]:flex-auto">
             <TabsTrigger value="all">
               {t('All')}
               {users ? ` (${users.length})` : ''}
@@ -130,7 +130,7 @@ export function AdminUsersPage({ user: me }: { user: SessionUser }) {
           <TableHeader>
             <TableRow className="bg-muted/40 hover:bg-muted/40">
               <TableHead className={cn('pl-4', COLUMN.first)}>{t('User')}</TableHead>
-              <TableHead className={COLUMN.gap}>{t('Role')}</TableHead>
+              <TableHead className={cn(COLUMN.gap, '@max-sm:hidden')}>{t('Role')}</TableHead>
               {system && <TableHead className={cn(COLUMN.gap, COLUMN.person, '@max-3xl:hidden')}>{t('Team')}</TableHead>}
               <TableHead className={cn(COLUMN.gap, '@max-md:hidden')}>{t('Status')}</TableHead>
               <TableHead className={cn(COLUMN.gap, '@max-2xl:hidden')}>{t('Joined')}</TableHead>
@@ -171,6 +171,7 @@ export function AdminUsersPage({ user: me }: { user: SessionUser }) {
                             {self && <span className="ml-1.5 text-xs font-normal text-muted-foreground">{t('(you)')}</span>}
                           </div>
                           <div className="truncate text-xs text-muted-foreground">{u.email}</div>
+                          <div className="mt-1 text-xs whitespace-normal @sm:hidden">{u.role === 'admin' ? t('System admin') : t(ROLE_NAME[u.role] ?? 'Member')}</div>
                           {u.banned && (
                             <Badge variant="destructive" className="mt-1 @md:hidden">
                               {t('Suspended')}
@@ -179,7 +180,7 @@ export function AdminUsersPage({ user: me }: { user: SessionUser }) {
                         </div>
                       </div>
                     </TableCell>
-                    <TableCell className={COLUMN.gap}>
+                    <TableCell className={cn(COLUMN.gap, '@max-sm:hidden')}>
                       {u.role === 'admin' ? (
                         <Badge className="gap-1">
                           <ShieldCheck /> {t('System admin')}

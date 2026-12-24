@@ -489,17 +489,17 @@ function ConnectDialog(props: {
 
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
-      <DialogContent className="gap-0 p-0 sm:max-w-lg">
-        <DialogHeader className="p-5 pb-3">
-          <DialogTitle>{picked ? t('Connect {name}', { name: picked.name }) : t('Connect a provider')}</DialogTitle>
+      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-lg">
+        <DialogHeader className="shrink-0 p-5 pr-11 pb-3">
+          <DialogTitle className="leading-snug wrap-anywhere">{picked ? t('Connect {name}', { name: picked.name }) : t('Connect a provider')}</DialogTitle>
           {picked && <DialogDescription>{t('Choose how to sign in')}</DialogDescription>}
         </DialogHeader>
-        <AnimatePresence mode="wait" initial={false}>
+        <div className="min-h-0 overflow-y-auto">
           {!picked ? (
-            <motion.div key="list" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+            <div className="motion-safe:animate-in motion-safe:fade-in-0">
               <Command className="rounded-none border-t">
                 <CommandInput placeholder={t('Search providers…')} />
-                <CommandList className="max-h-96">
+                <CommandList className="max-h-[min(24rem,calc(100dvh-9rem))]">
                   <CommandEmpty>{t('No provider found')}</CommandEmpty>
                   <CommandGroup>
                     {props.providers.map(p => (
@@ -517,9 +517,9 @@ function ConnectDialog(props: {
                   </CommandGroup>
                 </CommandList>
               </Command>
-            </motion.div>
+            </div>
           ) : (
-            <motion.div key="method" initial={{ opacity: 0, x: 12 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0 }} className="grid gap-3 border-t p-5">
+            <div key="method" className="grid grid-cols-1 gap-3 border-t p-5 wrap-anywhere motion-safe:animate-in motion-safe:fade-in-0">
               <div className="flex items-center gap-3 rounded-xl bg-muted/60 p-3">
                 <ProviderIcon provider={picked.id} hint={picked.name} className="size-8" />
                 <div className="text-sm">
@@ -558,9 +558,9 @@ function ConnectDialog(props: {
               <Button variant="ghost" className="justify-self-start" onClick={() => setPicked(undefined)}>
                 ← {t('All providers')}
               </Button>
-            </motion.div>
+            </div>
           )}
-        </AnimatePresence>
+        </div>
       </DialogContent>
     </Dialog>
   )
@@ -607,8 +607,8 @@ function LoginDialog({ initial, providerName, onClose }: { initial: AiLoginState
   const prompt = login.prompt
   return (
     <Dialog open onOpenChange={open => !open && void close()}>
-      <DialogContent className="sm:max-w-lg">
-        <DialogHeader>
+      <DialogContent className="max-h-[calc(100dvh-2rem)] grid-cols-1 overflow-y-auto wrap-anywhere sm:max-w-lg">
+        <DialogHeader className="pr-7">
           <DialogTitle className="flex items-center gap-2">
             <ProviderIcon provider={login.providerId} className="size-5" />
             {login.type === 'oauth' ? t('Sign in to {name}', { name: providerName }) : t('{name} API key', { name: providerName })}
@@ -769,7 +769,7 @@ function AutoRoutingCard({
       <CardHeader>
         <CardTitle className="flex flex-wrap items-center gap-2">
           <Wand2 className="size-4 text-muted-foreground" /> {t('Auto model choice')}
-          <Badge variant="secondary" className="font-normal">
+          <Badge variant="secondary" className="h-auto max-w-full rounded-lg font-normal whitespace-normal">
             {ready ? t('On') : t('Off until all three are set')}
           </Badge>
         </CardTitle>
@@ -1041,9 +1041,9 @@ function SearchConnectDialog(props: {
             {picked ? t('Connect {name}', { name: SERVICE_NAMES[picked] }) : t('Connect a search service')}
           </DialogTitle>
         </DialogHeader>
-        <AnimatePresence mode="wait" initial={false}>
+        <div key={picked ?? 'services'} className="motion-safe:animate-in motion-safe:fade-in-0">
           {!picked ? (
-            <motion.div key="list" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+            <div>
               <Command className="rounded-none border-t">
                 <CommandList className="max-h-96">
                   <CommandGroup>
@@ -1061,9 +1061,9 @@ function SearchConnectDialog(props: {
                   </CommandGroup>
                 </CommandList>
               </Command>
-            </motion.div>
+            </div>
           ) : (
-            <motion.div key="key" initial={{ opacity: 0, x: 12 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0 }} className="grid gap-4 px-5 pb-4">
+            <div className="grid gap-4 px-5 pb-4">
               {picked === 'deepseek' && props.state.web.deepseekConnected && (
                 <button
                   disabled={busy}
@@ -1099,9 +1099,9 @@ function SearchConnectDialog(props: {
                   </Button>
                 </DialogFooter>
               </form>
-            </motion.div>
+            </div>
           )}
-        </AnimatePresence>
+        </div>
       </DialogContent>
     </Dialog>
   )

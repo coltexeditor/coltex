@@ -81,6 +81,7 @@ export function PersonPicker({
           autoComplete="off"
           role="combobox"
           aria-expanded={shown}
+          data-local-escape={shown ? '' : undefined}
           aria-autocomplete="list"
           placeholder={placeholder}
           value={value}

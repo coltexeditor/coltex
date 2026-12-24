@@ -6,6 +6,7 @@ import path from 'node:path'
 import { brotliDecompressSync, gunzipSync } from 'node:zlib'
 import { after, before, test } from 'node:test'
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright'
+import { TEXT_KEY, changesMap, relPos } from '../packages/review/src/index.ts'
 
 process.env.WEB_DIST = 'apps/web/dist'
 process.env.TEST_DB ??= 'coltex_browser_test'
@@ -123,6 +124,23 @@ test('remote entry assets negotiate compressed content without caching the HTML 
   const health = await request('/api/health', 'br, gzip')
   assert.equal(health.headers['content-encoding'], undefined)
   assert.deepEqual(health.json(), { ok: true })
+})
+
+test('the editor starts without probing for eval under the page CSP', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  await page.addInitScript(`
+    window.blockedEval = []
+    document.addEventListener('securitypolicyviolation', event => {
+      if (event.blockedURI === 'eval') window.blockedEval.push(event.sourceFile)
+    })
+  `)
+  const response = await page.goto(url)
+  const policy = response?.headers()['content-security-policy'] ?? ''
+  assert.match(policy, /script-src 'self'/)
+  assert.doesNotMatch(policy, /'unsafe-eval'/)
+  await page.locator('.cm-content').first().waitFor()
+  assert.deepEqual(await page.evaluate('window.blockedEval'), [])
 })
 
 test('a phone can retry only after a module or startup request fails', async t => {
@@ -1569,8 +1587,12 @@ test('Review keeps resolved comments at the bottom with separate scrolling and i
   const reply = review.getByPlaceholder('Reply…')
   await reply.waitFor()
   const send = review.getByRole('button', { name: 'Send reply' })
-  const initial = (await reply.boundingBox())!
-  const icon = (await send.boundingBox())!
+  // The thread moves as the draft collapses. Measure both controls in the same frame.
+  const [initial, icon] = await reply.or(send).evaluateAll(controls => controls.map(el => {
+    const { y, height } = el.getBoundingClientRect()
+    return { y, height }
+  }))
+  assert.ok(initial && icon)
   assert.ok(Math.abs(initial.y + initial.height / 2 - icon.y - icon.height / 2) < 1)
   assert.equal(await reply.evaluate(el => el.ownerDocument.defaultView!.getComputedStyle(el).resize), 'none')
   await reply.fill('Looks good.')
@@ -1637,6 +1659,116 @@ test('Review keeps resolved comments at the bottom with separate scrolling and i
   await page.getByRole('alertdialog').waitFor({ state: 'hidden' })
   await open.locator('[data-focused]').nth(3).waitFor({ state: 'detached' })
   assert.equal(await open.locator('[data-focused]').count(), 3)
+})
+
+test('settings center the page spinner below the header and any tabs while a page downloads', async t => {
+  for (const [route, asset] of [['settings', 'account'], ['admin/users', 'users']] as const) {
+    const page = await context.newPage()
+    t.after(() => page.close())
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    let resume!: () => void
+    const pending = new Promise<void>(resolve => { resume = resolve })
+    await page.route(`**/assets/${asset}-*.js`, async request => {
+      await pending
+      await request.continue()
+    })
+    const spinner = page.locator('main [data-page-loading] [data-slot=spinner]')
+    try {
+      await page.goto(new URL(url).origin + '/#/' + route, { waitUntil: 'domcontentloaded' })
+      await spinner.waitFor()
+      for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
+        await page.setViewportSize(viewport)
+        const [dx, dy] = await spinner.evaluate(el => {
+          const area = el.closest('main')!.querySelector('header + div')!.getBoundingClientRect()
+          const tabs = el.closest('[data-page-loading]')!.parentElement!.querySelector(':scope > nav')
+          const top = tabs?.getBoundingClientRect().bottom ?? area.top
+          const box = el.getBoundingClientRect()
+          return [box.x + box.width / 2 - (area.left + area.right) / 2, box.y + box.height / 2 - (top + area.bottom) / 2] as const
+        })
+        assert.ok(Math.abs(dx) < 1 && Math.abs(dy) <= 3, JSON.stringify({ route, viewport, dx, dy }))
+      }
+    } finally {
+      resume()
+    }
+    await spinner.waitFor({ state: 'hidden' })
+  }
+})
+
+test('closed menus, dialogs and mobile navigation release the page without an animation event', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  await page.goto(new URL(url).origin + '/#/')
+  await page.addStyleTag({ content: '[data-state="closed"] { animation-play-state: paused !important }' })
+  await page.getByRole('button', { name: /author@example\.test/ }).click()
+  await page.getByRole('menu').waitFor()
+  await page.keyboard.press('Escape')
+  await page.getByRole('menu').waitFor({ state: 'detached' })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await button(page, 'Toggle Sidebar').click()
+  await page.getByRole('dialog').waitFor()
+  await page.keyboard.press('Escape')
+  await button(page, 'New project').click()
+  await page.getByRole('combobox', { name: 'Field' }).click()
+  await page.getByRole('listbox').waitFor()
+  await page.keyboard.press('Escape')
+  await page.locator('#project-name').click()
+  await page.keyboard.press('Escape')
+  await button(page, 'New project').click({ trial: true })
+})
+
+test('project and template imports keep the latest ZIP and the submit button in view', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  await page.setViewportSize({ width: 320, height: 568 })
+  await page.goto(new URL(url).origin + '/#/')
+  for (const template of [false, true]) {
+    await button(page, template ? 'New project' : 'Import').click()
+    if (template) await page.getByRole('button', { name: /Import template/ }).click()
+    const dialog = page.getByRole('dialog', { name: template ? 'Import template' : 'Import a project' })
+    for (const name of ['first', 'manuscript'.repeat(9), 'last']) {
+      await dialog.locator('input[type=file]').setInputFiles({ name: name + '.zip', mimeType: 'application/zip', buffer: Buffer.from('PK') })
+      await dialog.getByText(name + '.zip', { exact: true }).waitFor()
+      assert.equal(await dialog.locator(template ? '#import-template-name' : '#import-name').inputValue(), name)
+      assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth))
+      await dialog.getByRole('button', { name: 'Import', exact: true }).click({ trial: true })
+    }
+    await dialog.getByRole('button', { name: 'Cancel' }).click()
+  }
+})
+
+test('phone layouts keep project creation actions and every overview range reachable', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  await page.setViewportSize({ width: 320, height: 568 })
+  const origin = new URL(url).origin
+  await page.goto(origin + '/#/')
+  await button(page, 'New project').click()
+  const dialog = page.getByRole('dialog')
+  const field = dialog.getByRole('combobox', { name: 'Field' })
+  await field.click()
+  await page.getByRole('option', { name: 'General', exact: true }).click()
+  await page.locator('#project-name').fill('Responsive layout')
+  for (const viewport of [{ width: 320, height: 568 }, { width: 844, height: 390 }]) {
+    await page.setViewportSize(viewport)
+    await dialog.getByRole('button', { name: 'Create project' }).click({ trial: true })
+    for (const control of [dialog, dialog.getByRole('heading'), button(page, 'Create project')]) {
+      const rect = (await control.boundingBox())!
+      assert.ok(rect.x >= 0 && rect.y >= 0 && rect.x + rect.width <= viewport.width && rect.y + rect.height <= viewport.height)
+    }
+    assert.equal(await field.innerText(), 'General')
+  }
+  await page.keyboard.press('Escape')
+  await page.setViewportSize({ width: 320, height: 568 })
+  await page.goto(origin + '/#/admin')
+  const ranges = page.getByRole('tablist').getByRole('tab')
+  await ranges.first().waitFor()
+  assert.equal(await ranges.count(), 5)
+  for (const tab of await ranges.all()) {
+    const box = (await tab.boundingBox())!
+    assert.ok(box.x >= 0 && box.x + box.width <= 320)
+    await tab.click()
+    assert.equal(await tab.getAttribute('aria-selected'), 'true')
+  }
 })
 
 test('settings separate sync services from account and retain activity links', async t => {
@@ -2088,6 +2220,12 @@ test('Agent keeps saved permissions separate from web review and navigates long 
   assert.equal(await dialog.getByText(title).count(), 0)
   assert.ok(await dialog.getByRole('button', { name: 'Rename' }).isVisible())
   assert.ok(await dialog.getByRole('button', { name: 'Delete' }).isVisible())
+  await dialog.getByRole('button', { name: 'Rename' }).click()
+  const rename = dialog.getByRole('textbox')
+  await rename.fill('Temporary name')
+  await rename.press('Escape')
+  await dialog.getByText('Methods', { exact: true }).waitFor()
+  assert.equal(await dialog.getByRole('searchbox').inputValue(), 'METHODS')
   assert.equal(writes, 0)
 })
 
@@ -3643,6 +3781,24 @@ test('fold markers align with the first line and keep their distance from the li
   await page.locator('.cm-foldGutter span[title="Unfold line"]:visible').first().click()
 })
 
+test('Escape dismisses people suggestions before closing the share dialog', async t => {
+  const page = await editor()
+  t.after(() => page.close())
+  await page.route('**/api/users/search?*', route => route.fulfill({
+    json: [{ id: 'another-user', name: 'Another author', email: 'another@example.test' }],
+  }))
+  await button(page, 'Share').click()
+  const dialog = page.getByRole('dialog')
+  const search = dialog.locator('input[role=combobox]')
+  await search.fill('another')
+  await dialog.getByRole('listbox').waitFor()
+  await search.press('Escape')
+  await dialog.getByRole('listbox').waitFor({ state: 'detached' })
+  assert.equal(await search.inputValue(), 'another')
+  await search.press('Escape')
+  await dialog.waitFor({ state: 'detached' })
+})
+
 test('Font size accepts typed integers and steps within the safe range without a menu', async t => {
   const page = await editor()
   t.after(() => page.close())
@@ -3686,7 +3842,10 @@ test('Font size accepts typed integers and steps within the safe range without a
   assert.equal(await input.inputValue(), '10')
   await enter('21', 'Escape')
   assert.equal(await input.inputValue(), '10')
+  assert.equal(await dialog.getAttribute('data-state'), 'open')
   assert.equal(await page.getByRole('listbox').count(), 0)
+  await input.press('Escape')
+  await dialog.waitFor({ state: 'detached' })
   await page.reload()
   await button(page, 'Find in PDF').waitFor()
   await open()
@@ -3922,4 +4081,68 @@ test('repeated navigation, visual paragraphs and reference retries', async t => 
   assert.equal(lookups, 1)
   await page.getByText(/Journal missing/).waitFor()
   assert.equal(imports, 2)
+})
+
+
+test('a large review list stays current after edits and keeps decisions on the latest ids', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  const base = new URL(url).origin
+  const project = await (await page.request.post(base + '/api/projects', { data: { name: 'Large review' } })).json()
+  const text = Array.from({ length: 200 }, (_, i) => `Line ${i + 1} lorem ipsum dolor sit amet ${i}`).join('\n') + '\n'
+  const write = await page.request.put(base + '/api/projects/' + project.id + '/files/main.tex', {
+    data: text, headers: { 'content-type': 'text/plain' },
+  })
+  assert.ok(write.ok())
+  const resolved = await (await page.request.get(base + '/api/projects/' + project.id + '/docs/resolve?path=main.tex')).json() as { docId: string }
+  const docId = resolved.docId
+  const conn = await host.collab.hocuspocus.openDirectConnection(`${project.id}/${docId}`)
+  const doc = conn.document!
+  const ytext = doc.getText(TEXT_KEY)
+  doc.transact(() => {
+    for (let i = 0; i < 120; i++) {
+      const at = text.indexOf(`Line ${i + 10} `)
+      if (i % 2 === 0) {
+        changesMap(doc).set(`large-${i}`, { type: 'insert', start: relPos(ytext, at, 0), end: relPos(ytext, at + 4, -1), userId: 'owner', ts: 1000 + i })
+      } else {
+        changesMap(doc).set(`large-${i}`, { type: 'delete', at: relPos(ytext, at, 0), text: 'Line', userId: 'owner', ts: 1000 + i })
+      }
+    }
+  })
+  await host.collab.flushProject(project.id)
+  await conn.disconnect()
+
+  await page.goto(`${base}/#/project/${project.id}`)
+  const source = page.locator('.cm-content').first()
+  await source.waitFor()
+  await source.locator('.cm-line').nth(5).click()
+  await button(page, 'Review').click()
+  const list = page.locator('[data-review-list]')
+  await list.waitFor()
+  const accept = list.locator('button[aria-label="Accept"]')
+  await accept.first().waitFor()
+  const countBefore = await accept.count()
+  assert.ok(countBefore >= 100, `expected a large review list, got ${countBefore}`)
+  await list.getByText(/line 50\b/).first().waitFor()
+
+  // Insert a line before the tracked changes: the memoized cards must pick up their new line numbers.
+  await source.locator('.cm-line').nth(5).click()
+  await page.keyboard.press('Home')
+  await page.keyboard.press('Enter')
+  await list.getByText(/line 51\b/).first().waitFor()
+
+  // Accept a card after an edit: the click must resolve the latest entry/ids, not a stale closure.
+  const beforeReview = await (await page.request.get(base + '/api/projects/' + project.id + '/review')).json() as { changes: unknown[] }
+  const beforeChanges = beforeReview.changes.length
+  await accept.first().click()
+  await page.waitForFunction(
+    async ({ url, count }) => {
+      const r = await fetch(url)
+      return r.ok && ((await r.json()) as { changes: unknown[] }).changes.length < count
+    },
+    { url: `${base}/api/projects/${project.id}/review`, count: beforeChanges },
+  )
+  assert.ok((await accept.count()) < countBefore)
+  const afterReview = await (await page.request.get(base + '/api/projects/' + project.id + '/review')).json() as { changes: unknown[] }
+  assert.equal(afterReview.changes.length, beforeChanges - 1)
 })

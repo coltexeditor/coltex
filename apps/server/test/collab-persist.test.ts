@@ -1,0 +1,238 @@
+import { after, before, describe, test } from 'node:test'
+import assert from 'node:assert/strict'
+import * as Y from 'yjs'
+import { DocService } from '../src/collab/docs.ts'
+import { TEXT_KEY, commentsMap, relPos } from '@coltex/review'
+import { cookieFrom, createTestApp } from './helpers.ts'
+
+type TestApp = Awaited<ReturnType<typeof createTestApp>>
+
+describe('collaboration persistence', () => {
+  let t: TestApp
+  let cookie = ''
+  let ownerId = ''
+
+  before(async () => {
+    t = await createTestApp()
+    const setup = await t.app.inject({ method: 'POST', url: '/api/setup', payload: { name: 'Owner', email: 'owner@lab.test', password: 'Correct-horse-1' } })
+    cookie = cookieFrom(setup)
+    ownerId = (await t.app.inject({ method: 'GET', url: '/api/auth/get-session', headers: { cookie } })).json().user.id
+  })
+  after(async () => {
+    await t?.close()
+  })
+
+  async function openProject(name: string, initial: string) {
+    const id = (await t.app.inject({ method: 'POST', url: '/api/projects', headers: { cookie }, payload: { name } })).json().id as string
+    await t.store.writeFile(id, 'main.tex', initial)
+    const docId = await t.collab.resolveDoc(id, 'main.tex')
+    const connection = await (t.collab as unknown as { hocuspocus: { openDirectConnection(name: string): Promise<{ document: import('yjs').Doc; disconnect(): Promise<void> }> } }).hocuspocus.openDirectConnection(`${id}/${docId}`)
+    await t.collab.flushProject(id)
+    return { id, docId, connection, doc: connection.document }
+  }
+
+  function instrument() {
+    const docs = (t.collab as unknown as { opts: { docs: { get(id: string): Promise<unknown>; saveState(id: string, state: Uint8Array): Promise<void> } } }).opts.docs
+    const origRead = t.store.readFile.bind(t.store)
+    const origWrite = t.store.writeFile.bind(t.store)
+    const origVersion = t.store.fileVersion?.bind(t.store)
+    const origGet = docs.get.bind(docs)
+    const origSave = docs.saveState.bind(docs)
+    const counts = { reads: 0, readBytes: 0, writes: 0, writeBytes: 0, versions: 0, stateGets: 0, stateSaves: 0 }
+    ;(t.store as { readFile: typeof t.store.readFile }).readFile = async (...args) => {
+      const data = await origRead(...args)
+      counts.reads++
+      counts.readBytes += data.length
+      return data
+    }
+    ;(t.store as { writeFile: typeof t.store.writeFile }).writeFile = async (...args) => {
+      counts.writes++
+      counts.writeBytes += Buffer.byteLength(args[2])
+      return origWrite(...args)
+    }
+    if (origVersion) {
+      ;(t.store as { fileVersion: NonNullable<typeof t.store.fileVersion> }).fileVersion = async (...args) => {
+        counts.versions++
+        return origVersion(...args)
+      }
+    }
+    ;(docs as { get: typeof docs.get }).get = async id => {
+      counts.stateGets++
+      return origGet(id)
+    }
+    ;(docs as { saveState: typeof docs.saveState }).saveState = async (id, state) => {
+      counts.stateSaves++
+      return origSave(id, state)
+    }
+    const reset = () => { for (const k of Object.keys(counts)) (counts as Record<string, number>)[k] = 0 }
+    const restore = () => {
+      ;(t.store as { readFile: typeof t.store.readFile }).readFile = origRead
+      ;(t.store as { writeFile: typeof t.store.writeFile }).writeFile = origWrite
+      if (origVersion) (t.store as { fileVersion: NonNullable<typeof t.store.fileVersion> }).fileVersion = origVersion
+      ;(docs as { get: typeof docs.get }).get = origGet
+      ;(docs as { saveState: typeof docs.saveState }).saveState = origSave
+    }
+    return { counts, reset, restore }
+  }
+
+  test('text saves skip full disk reads and metadata-only saves use verified storage versions', async () => {
+    const { id, docId, connection, doc } = await openProject('Persist metadata', 'Line one\n' + 'content '.repeat(20000))
+    const probe = instrument()
+    try {
+      const ytext = doc.getText(TEXT_KEY)
+      // Text change: live content is authoritative, so no full-file read is needed.
+      doc.transact(() => ytext.insert(0, 'B'))
+      await t.collab.flushProject(id)
+      assert.equal(probe.counts.reads, 0)
+      assert.equal(probe.counts.writes, 1)
+      assert.equal(probe.counts.stateSaves, 1)
+      assert.equal((await t.store.readFile(id, 'main.tex')).toString(), 'B' + 'Line one\n' + 'content '.repeat(20000))
+
+      // A metadata-only change establishes the disk snapshot after the text write.
+      probe.reset()
+      commentsMap(doc).set('c1', { start: relPos(ytext, 0, 0), end: relPos(ytext, 1, -1) })
+      await t.collab.flushProject(id)
+      assert.equal(probe.counts.reads, 1)
+      assert.equal(probe.counts.writes, 0)
+      assert.equal(probe.counts.stateSaves, 1)
+
+      // The next metadata-only save verifies the version and skips file reads/writes entirely.
+      probe.reset()
+      commentsMap(doc).set('c2', { start: relPos(ytext, 0, 0), end: relPos(ytext, 1, -1) })
+      await t.collab.flushProject(id)
+      assert.equal(probe.counts.reads, 0)
+      assert.equal(probe.counts.writes, 0)
+      assert.equal(probe.counts.versions, 1)
+      assert.equal(probe.counts.stateSaves, 1)
+
+      // An external same-size overwrite invalidates the snapshot and live text wins again.
+      const external = 'X' + 'Line one\n' + 'content '.repeat(20000)
+      await t.store.writeFile(id, 'main.tex', external)
+      probe.reset()
+      commentsMap(doc).set('c3', { start: relPos(ytext, 0, 0), end: relPos(ytext, 1, -1) })
+      await t.collab.flushProject(id)
+      assert.equal(probe.counts.reads, 1)
+      assert.equal(probe.counts.writes, 1)
+      assert.equal((await t.store.readFile(id, 'main.tex')).toString(), ytext.toString())
+      assert.equal((await (t.collab as unknown as { opts: { docs: { get(id: string): Promise<{ state: Uint8Array | null }> } } }).opts.docs.get(docId)).state != null, true)
+
+      // Empty flush does no work at all.
+      probe.reset()
+      await t.collab.flushProject(id)
+      assert.deepEqual(probe.counts, { reads: 0, readBytes: 0, writes: 0, writeBytes: 0, versions: 0, stateGets: 0, stateSaves: 0 })
+    } finally {
+      probe.restore()
+      await connection.disconnect()
+    }
+  })
+
+  test('external disk changes are overwritten on the next text save and server writes reconcile without duplicate writes', async () => {
+    const { id, docId, connection, doc } = await openProject('Persist external', 'base text')
+    const probe = instrument()
+    try {
+      const ytext = doc.getText(TEXT_KEY)
+      await t.store.writeFile(id, 'main.tex', 'external change')
+      probe.reset()
+      doc.transact(() => ytext.insert(ytext.length, '!'))
+      await t.collab.flushProject(id)
+      assert.equal(probe.counts.reads, 0)
+      assert.equal(probe.counts.writes, 1)
+      assert.equal((await t.store.readFile(id, 'main.tex')).toString(), 'base text!')
+
+      // Server afterWrite writes disk first, then syncs the live document; the
+      // following flush must only persist state, not rewrite the disk.
+      await t.store.writeFile(id, 'main.tex', 'from server')
+      probe.reset()
+      await t.collab.afterWrite(id, 'main.tex', 'from server')
+      await t.collab.flushProject(id)
+      assert.equal(probe.counts.writes, 0)
+      assert.equal((await t.store.readFile(id, 'main.tex')).toString(), 'from server')
+      assert.equal((await (t.collab as unknown as { opts: { docs: { get(id: string): Promise<{ state: Uint8Array | null }> } } }).opts.docs.get(docId)).state != null, true)
+
+      // Failed saves remain dirty and retry cleanly on the next flush.
+      const originalWrite = t.store.writeFile.bind(t.store)
+      let fail = true
+      ;(t.store as { writeFile: typeof t.store.writeFile }).writeFile = async (...args) => {
+        if (fail) {
+          fail = false
+          throw new Error('disk unavailable')
+        }
+        return originalWrite(...args)
+      }
+      try {
+        doc.transact(() => ytext.insert(0, 'RETRY '))
+        await assert.rejects(t.collab.flushProject(id), /disk unavailable/)
+        await t.collab.flushProject(id)
+      } finally {
+        ;(t.store as { writeFile: typeof t.store.writeFile }).writeFile = originalWrite
+      }
+      assert.match((await t.store.readFile(id, 'main.tex')).toString(), /^RETRY /)
+    } finally {
+      probe.restore()
+      await connection.disconnect()
+      void ownerId
+    }
+  })
+
+  test('edits during metadata reads stay pending until the next consistent snapshot', async ctx => {
+    const { id, docId, connection, doc } = await openProject('Concurrent save', 'base')
+    const docs = new DocService(t.db)
+    const text = doc.getText(TEXT_KEY)
+    const read = t.store.readFile.bind(t.store)
+    const check = async (expected: string) => {
+      assert.equal((await read(id, 'main.tex')).toString(), expected)
+      const stored = new Y.Doc()
+      Y.applyUpdate(stored, (await docs.get(docId))!.state!)
+      assert.equal(stored.getText(TEXT_KEY).toString(), expected)
+      assert.ok(commentsMap(stored).has('thread'))
+      stored.destroy()
+    }
+    try {
+      text.insert(0, 'A')
+      await t.collab.flushProject(id)
+      commentsMap(doc).set('thread', { start: relPos(text, 0, 0), end: relPos(text, 1, -1) })
+      ctx.mock.method(t.store, 'readFile', async (projectId: string, path: string) => {
+        const data = await read(projectId, path)
+        text.insert(0, 'B')
+        return data
+      }, { times: 1 })
+      await t.collab.flushProject(id)
+      assert.equal(text.toString(), 'BAbase')
+      await check('Abase')
+      await t.collab.flushProject(id)
+      await check('BAbase')
+    } finally {
+      await connection.disconnect()
+    }
+  })
+
+  test('a text flush cannot recreate an externally deleted file and can retry after restoration', async () => {
+    const { id, connection, doc } = await openProject('Missing source', 'base')
+    try {
+      await t.store.deleteFile(id, 'main.tex')
+      doc.getText(TEXT_KEY).insert(0, 'A')
+      await assert.rejects(t.collab.flushProject(id), /not found/i)
+      await assert.rejects(t.store.readFile(id, 'main.tex'), /not found/i)
+    } finally {
+      await t.store.writeFile(id, 'main.tex', 'base')
+      await t.collab.flushProject(id)
+      await connection.disconnect()
+    }
+    assert.equal((await t.store.readFile(id, 'main.tex')).toString(), 'Abase')
+  })
+
+  test('renaming an open document keeps saving to its new path', async () => {
+    const { id, connection, doc } = await openProject('Persist rename', 'before rename')
+    try {
+      const moved = await t.app.inject({ method: 'POST', url: `/api/projects/${id}/move`, headers: { cookie }, payload: { from: 'main.tex', to: 'renamed.tex' } })
+      assert.equal(moved.statusCode, 204)
+      const ytext = doc.getText(TEXT_KEY)
+      doc.transact(() => ytext.insert(ytext.length, ' after'))
+      await t.collab.flushProject(id)
+      assert.equal((await t.store.readFile(id, 'renamed.tex')).toString(), 'before rename after')
+      await assert.rejects(t.store.readFile(id, 'main.tex'))
+    } finally {
+      await connection.disconnect()
+    }
+  })
+})

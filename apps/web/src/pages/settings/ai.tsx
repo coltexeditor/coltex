@@ -121,7 +121,7 @@ function AllowanceCard({ allowance: a }: { allowance: AiAllowance | null | undef
   const byCost = !!a && a.cost !== null && (a.tokens === null || a.usedCost / a.cost >= a.usedTokens / a.tokens)
   return (
     <Card className="h-full gap-0 py-0">
-      <CardContent className="grid gap-1 p-4 sm:p-5">
+      <CardContent className="grid grid-cols-1 gap-1 p-4 wrap-anywhere sm:p-5">
         <span className="flex items-center justify-between gap-2 text-sm text-muted-foreground">
           {a ? t('Left {period}', { period: inSentence(t(CURRENT_PERIOD[a.period])) }) : t('Usage limit')}
           <Gauge className="size-4 opacity-60" />
@@ -162,12 +162,12 @@ function PermissionCard({ web }: { web: boolean }) {
           {saving && <Spinner className="size-3.5 text-muted-foreground" />}
         </CardTitle>
       </CardHeader>
-      <CardContent>
+      <CardContent className="@container">
         {web && <p className="mb-3 text-sm text-muted-foreground">{t('Web search requires Manual.')}</p>}
         {!permission ? (
           retry ? <Button variant="outline" onClick={retry}>{t('Try again')}</Button> : <Skeleton className="h-24 w-full" />
         ) : (
-          <RadioGroup value={permission} onValueChange={v => void choose(v as AiPermission)} disabled={saving} aria-label={t('Permissions')} className="md:grid-cols-3">
+          <RadioGroup value={permission} onValueChange={v => void choose(v as AiPermission)} disabled={saving} aria-label={t('Permissions')} className="@min-[38rem]:grid-cols-3">
             {PERMISSIONS.map(m => (
               <FieldLabel key={m.value} htmlFor={`ai-permission-${m.value}`}>
                 <Field orientation="horizontal">

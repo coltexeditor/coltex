@@ -254,15 +254,16 @@ describe('review: comments and tracked changes', () => {
     const headers = { cookie: owner }
     const created = await t.app.inject({ method: 'POST', url: '/api/projects', headers, payload: { name: 'Joining review' } })
     const project = created.json().id
+    const emptyState = Y.encodeStateAsUpdate(new Y.Doc())
     const documents = Array.from({ length: 51 }, (_, i) => ({
-      id: 'join' + i, projectId: project, path: 'join' + i + '.tex',
+      id: 'join' + i, projectId: project, path: 'join' + i + '.tex', state: emptyState,
     }))
     await t.db.insert(projectDocs).values(documents)
-    const states = DocService.prototype.states
+    const states = DocService.prototype.statesWithHashes
     const hp = t.collab.hocuspocus
     const connections: Awaited<ReturnType<typeof hp.openDirectConnection>>[] = []
     const joining: string[] = []
-    const read = ctx.mock.method(DocService.prototype, 'states', async function (this: DocService, ids: readonly string[]) {
+    const read = ctx.mock.method(DocService.prototype, 'statesWithHashes', async function (this: DocService, ids: readonly string[]) {
       const rows = await states.call(this, ids)
       joining.push(ids[0]!)
       // While the second batch is in flight, open one file from each batch.

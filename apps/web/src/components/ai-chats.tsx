@@ -201,7 +201,8 @@ export function ChatsDialog({ open, onOpenChange, list, onPick, onRename, onDele
               <li key={c.id} className="group flex min-w-0 items-center gap-1 rounded-md px-2 hover:bg-muted/60">
                 {editing === c.id ? (
                   <form className="flex flex-1 items-center gap-2 py-1.5" onSubmit={e => void save(e, c.id)}>
-                    <Input value={title} onChange={e => setTitle(e.target.value)} autoFocus maxLength={120} className="h-8" onKeyDown={e => e.key === 'Escape' && (e.stopPropagation(), setEditing(undefined))} />
+                    <Input value={title} onChange={e => setTitle(e.target.value)} autoFocus maxLength={120} className="h-8"
+                      data-local-escape="" onKeyDown={e => e.key === 'Escape' && (e.stopPropagation(), setEditing(undefined))} />
                     <Button type="submit" size="sm">
                       {t('Save')}
                     </Button>

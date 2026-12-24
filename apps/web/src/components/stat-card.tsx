@@ -46,7 +46,7 @@ export function StatCard(props: {
       transition={{ delay: (props.index ?? 0) * 0.04, duration: 0.25 }}
     >
       <Card className="h-full gap-0 py-0">
-        <CardContent className="grid gap-1 p-4 sm:p-5">
+        <CardContent className="grid grid-cols-1 gap-1 p-4 wrap-anywhere sm:p-5">
           <span className="flex items-center justify-between gap-2 text-sm text-muted-foreground">
             {props.label}
             {Icon && <Icon className="size-4 opacity-60" />}

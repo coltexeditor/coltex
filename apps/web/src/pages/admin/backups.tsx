@@ -192,7 +192,7 @@ export function AdminBackupsPage() {
                   onChange={e => set('url', e.target.value)}
                 />
               </Field>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 items-end gap-3">
                 <Field>
                   <FieldLabel htmlFor="dav-user">{t('User name')}</FieldLabel>
                   <Input id="dav-user" autoComplete="off" value={form.username} onChange={e => set('username', e.target.value)} />
@@ -258,7 +258,7 @@ export function AdminBackupsPage() {
               </div>
               {zoneNote && <p className="-mt-2 text-[13px] text-muted-foreground">{t('Times are in {zone}.', { zone: config.timeZone })}</p>}
 
-              <div className="flex justify-end gap-2 pt-1">
+              <div className="flex flex-wrap justify-end gap-2 pt-1">
                 <Button type="button" variant="outline" disabled={busy || !form.url.trim()} onClick={() => void test()}>
                   {testing && <Spinner />} {t('Test connection')}
                 </Button>

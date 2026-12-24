@@ -2,7 +2,7 @@ import { changeEntries, type ChangeEntry } from '../lib/review-changes.ts'
 import { decideChanges } from '../lib/review-decision.ts'
 import { useComposerDraft } from './composer-height.tsx'
 import { PanelHeader } from './panel-header.tsx'
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import {
   Check,
@@ -130,6 +130,10 @@ export function ReviewPanel(props: Props) {
       })
     return [...changes, ...threads].sort((a, b) => a.from - b.from || (a.kind === 'thread' ? 1 : -1))
   }, [doc, live, openThreads])
+  const entriesRef = useRef(fileEntries)
+  entriesRef.current = fileEntries
+  const propsRef = useRef(props)
+  propsRef.current = props
 
   const focused = new Set([...focus.threadIds, ...focus.changeIds])
   const isFocused = (e: Entry) => (e.kind === 'thread' ? focused.has(e.thread.id) : e.ids.some(id => focused.has(id)))
@@ -181,6 +185,23 @@ export function ReviewPanel(props: Props) {
     }
     await decideChanges(projectId, decision, target, props.reload)
   }
+  const decideRef = useRef(decide)
+  decideRef.current = decide
+  const onSelectEntry = useCallback((key: string) => {
+    const entry = entriesRef.current.find(e => e.key === key)
+    if (!entry || entry.from === Number.MAX_SAFE_INTEGER) return
+    propsRef.current.onSelect(entry.from, entry.to, entry.kind === 'change' ? entry.ids[0]! : entry.thread.id)
+  }, [])
+  const onHoverEntry = useCallback((key: string) => {
+    const entry = entriesRef.current.find(e => e.key === key)
+    propsRef.current.onHover(entry ? (entry.kind === 'thread' ? entry.thread.id : entry.ids[entry.ids.length - 1]!) : null)
+  }, [])
+  const onDecideEntry = useCallback((decision: 'accept' | 'reject', key: string) => {
+    const entry = entriesRef.current.find(e => e.key === key)
+    const currentDoc = propsRef.current.doc
+    if (entry?.kind !== 'change' || !currentDoc) return
+    void decideRef.current(decision, { docId: currentDoc.docId, ids: entry.ids })
+  }, [])
 
   return (
     <MentionContext.Provider value={mentions}>
@@ -259,39 +280,22 @@ export function ReviewPanel(props: Props) {
                 />
               )}
               {fileEntries.map((e, i) => (
-                <motion.div
+                <EntryRow
                   key={e.key}
-                  layout="position"
-                  initial={{ opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: Math.min(i, 10) * 0.02, duration: 0.18 }}
-                  data-focused={isFocused(e)}
-                  onMouseEnter={() => props.onHover(e.kind === 'thread' ? e.thread.id : e.ids[e.ids.length - 1]!)}
-                >
-                  {e.kind === 'change' ? (
-                    <ChangeCard
-                      entry={e}
-                      name={nameOf(e.userId)}
-                      line={props.lineOf(e.from + (e.inserted?.match(/^\n*/)?.[0].length ?? 0))}
-                      active={isFocused(e)}
-                      canEdit={canEdit}
-                      mine={e.userId === props.userId}
-                      onSelect={() => props.onSelect(e.from, e.to, e.ids[0]!)}
-                      onDecide={d => void decide(d, { docId: doc!.docId, ids: e.ids })}
-                    />
-                  ) : (
-                    <ThreadCard
-                      projectId={projectId}
-                      thread={e.thread}
-                      userId={props.userId}
-                      canEdit={canEdit}
-                      active={isFocused(e)}
-                      line={e.from === Number.MAX_SAFE_INTEGER ? null : props.lineOf(e.from)}
-                      onSelect={() => e.from !== Number.MAX_SAFE_INTEGER && props.onSelect(e.from, e.to, e.thread.id)}
-                      reload={props.reload}
-                    />
-                  )}
-                </motion.div>
+                  entry={e}
+                  index={i}
+                  name={nameOf(e.kind === 'change' ? e.userId : null)}
+                  line={e.kind === 'change' ? props.lineOf(e.from + (e.inserted?.match(/^\n*/)?.[0].length ?? 0)) : e.from === Number.MAX_SAFE_INTEGER ? null : props.lineOf(e.from)}
+                  active={isFocused(e)}
+                  canEdit={canEdit}
+                  mine={e.kind === 'change' && e.userId === props.userId}
+                  projectId={projectId}
+                  userId={props.userId}
+                  reload={props.reload}
+                  onSelectEntry={onSelectEntry}
+                  onHoverEntry={onHoverEntry}
+                  onDecideEntry={onDecideEntry}
+                />
               ))}
             </>
           ) : (
@@ -371,6 +375,75 @@ function Who({ id, name, at, extra }: { id: string | null; name: string; at: str
     </div>
   )
 }
+
+type EntryRowProps = {
+  entry: Entry
+  index: number
+  name: string
+  line: number | null
+  active: boolean
+  canEdit: boolean
+  mine: boolean
+  projectId: string
+  userId: string
+  reload: () => Promise<void>
+  onSelectEntry: (key: string) => void
+  onHoverEntry: (key: string) => void
+  onDecideEntry: (decision: 'accept' | 'reject', key: string) => void
+}
+
+function sameEntryRow(prev: EntryRowProps, next: EntryRowProps): boolean {
+  if (prev.entry.kind !== next.entry.kind || prev.entry.key !== next.entry.key) return false
+  if (prev.active !== next.active || prev.canEdit !== next.canEdit || prev.mine !== next.mine || prev.line !== next.line || prev.name !== next.name) return false
+  if (prev.projectId !== next.projectId || prev.userId !== next.userId || prev.reload !== next.reload) return false
+  if (prev.entry.kind === 'change' && next.entry.kind === 'change') {
+    const a = prev.entry, b = next.entry
+    return a.inserted === b.inserted && a.deleted === b.deleted && a.userId === b.userId && a.ts === b.ts && a.ids.length === b.ids.length && a.ids.every((id, i) => id === b.ids[i])
+  }
+  if (prev.entry.kind === 'thread' && next.entry.kind === 'thread') {
+    return prev.entry.thread === next.entry.thread && prev.entry.from === next.entry.from && prev.entry.to === next.entry.to
+  }
+  return false
+}
+
+const EntryRow = memo(function EntryRow({
+  entry, index, name, line, active, canEdit, mine, projectId, userId, reload, onSelectEntry, onHoverEntry, onDecideEntry,
+}: EntryRowProps) {
+  return (
+    <motion.div
+      layout="position"
+      initial={{ opacity: 0, y: 6 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ delay: Math.min(index, 10) * 0.02, duration: 0.18 }}
+      data-focused={active}
+      onMouseEnter={() => onHoverEntry(entry.key)}
+    >
+      {entry.kind === 'change' ? (
+        <ChangeCard
+          entry={entry}
+          name={name}
+          line={line ?? 1}
+          active={active}
+          canEdit={canEdit}
+          mine={mine}
+          onSelect={() => onSelectEntry(entry.key)}
+          onDecide={decision => onDecideEntry(decision, entry.key)}
+        />
+      ) : (
+        <ThreadCard
+          projectId={projectId}
+          thread={entry.thread}
+          userId={userId}
+          canEdit={canEdit}
+          active={active}
+          line={line}
+          onSelect={() => onSelectEntry(entry.key)}
+          reload={reload}
+        />
+      )}
+    </motion.div>
+  )
+}, sameEntryRow)
 
 function ChangeCard({
   entry,

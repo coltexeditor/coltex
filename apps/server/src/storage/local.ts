@@ -5,7 +5,7 @@ import { eachLimit, ProjectId, type FileEntry, type ProjectTree } from '@coltex/
 import { BadRequestError, ConflictError, NotFoundError } from '../errors.ts'
 import { projectEntries, writeProjectEntries } from './create.ts'
 import { cleanPath, isTextPath } from './paths.ts'
-import type { ProjectStore } from './types.ts'
+import type { ProjectStore, WriteFileOptions } from './types.ts'
 
 const TMP_SUFFIX = '.coltex-tmp'
 const STAT_CONCURRENCY = 16
@@ -152,12 +152,16 @@ export class LocalProjectStore implements ProjectStore {
     }
   }
 
-  async writeFile(id: string, p: string, content: Buffer | string, opts: { createOnly?: boolean } = {}): Promise<void> {
+  async writeFile(id: string, p: string, content: Buffer | string, opts: WriteFileOptions = {}): Promise<void> {
     const full = this.resolve(id, p)
-    await this.ensureParent(full, p)
-    const stat = await fs.stat(full).catch(() => undefined)
-    if (stat?.isDirectory()) throw new ConflictError(`${p} is a folder`)
-    if (stat && opts.createOnly) throw new ConflictError(`${p} already exists`)
+    if (opts.updateOnly) {
+      await this.checkFile(id, p)
+    } else {
+      await this.ensureParent(full, p)
+      const stat = await fs.stat(full).catch(() => undefined)
+      if (stat?.isDirectory()) throw new ConflictError(`${p} is a folder`)
+      if (stat && opts.createOnly) throw new ConflictError(`${p} already exists`)
+    }
     const tmp = `${full}${TMP_SUFFIX}`
     await fs.writeFile(tmp, content)
     await fs.rename(tmp, full)

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
+import { ProjectService } from '../src/projects/service.ts'
 import { fetchPublicUrl, isPublicAddress } from '../src/projects/url-fetch.ts'
 import { cookieFrom, createTestApp } from './helpers.ts'
 
@@ -110,6 +111,35 @@ describe('linked files', () => {
     assert.equal(again.sync, 'conflict')
     assert.equal((await replace(again.revision)).sync, 'updated')
     assert.equal((await read('part.tex'))!.toString(), 'another')
+  })
+
+  test('one sync batch checks each source project once, as the current user', async ctx => {
+    const source = (await api('POST', '/projects', admin, { name: 'Batch source' })).json().id
+    for (let i = 0; i < 3; i++) await api('PUT', `/projects/${source}/files/b${i}.tex`, admin, `batch ${i}`, 'text/plain')
+    const paths = ['b0.tex', 'b1.tex', 'b2.tex']
+    for (const p of paths) {
+      assert.equal((await api('POST', `/projects/${id}/linked-files`, admin, {
+        path: `batch/${p}`, source: { kind: 'project_file', projectId: source, path: p },
+      })).statusCode, 201)
+    }
+    const requireAccess = ProjectService.prototype.requireAccess
+    let sourceChecks = 0
+    ctx.mock.method(ProjectService.prototype, 'requireAccess', function (this: ProjectService, projectId: string, ...rest: Parameters<ProjectService['requireAccess']> extends [string, ...infer R] ? R : never) {
+      if (projectId === source) sourceChecks++
+      return requireAccess.call(this, projectId, ...rest)
+    })
+    const synced = await api('POST', `/projects/${id}/linked-files/sync`, admin, { paths: paths.map(p => `batch/${p}`) })
+    assert.equal(synced.statusCode, 200, synced.body)
+    assert.deepEqual(synced.json().map((l: { sync: string }) => l.sync), ['current', 'current', 'current'])
+    assert.equal(sourceChecks, 1)
+
+    // A different person without source access is refused and cannot reuse
+    // the admin's successful check.
+    sourceChecks = 0
+    const denied = await api('POST', `/projects/${id}/linked-files/sync`, bob, { paths: paths.map(p => `batch/${p}`) })
+    assert.equal(denied.statusCode, 200, denied.body)
+    assert.deepEqual(denied.json().map((l: { sync: string }) => l.sync), ['unavailable', 'unavailable', 'unavailable'])
+    assert.equal(sourceChecks, 1)
   })
 
   test("another project's PDF: built, then copied", async () => {
