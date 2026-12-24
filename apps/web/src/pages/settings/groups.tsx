@@ -48,7 +48,7 @@ function NameDialog({ open, title, initial, onOpenChange, onSave }: { open: bool
             <DialogTitle className="flex items-center gap-2">
               <Users className="size-4.5 text-primary" /> {title}
             </DialogTitle>
-            {!initial && <DialogDescription id="create-group-description">{t('Next, invite members by name or email.')}</DialogDescription>}
+            {!initial && <DialogDescription id="create-group-description">{t('Next, invite members by name or email')}</DialogDescription>}
           </DialogHeader>
           <div className="grid gap-2">
             <div className="flex items-center justify-between">

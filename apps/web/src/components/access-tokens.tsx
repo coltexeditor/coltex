@@ -175,7 +175,7 @@ export function CreateTokenDialog({
                 <Command className="rounded-md border">
                   <CommandInput placeholder={t('Search projects')} />
                   <CommandList className="max-h-48">
-                    <CommandEmpty>{t('No projects found.')}</CommandEmpty>
+                    <CommandEmpty>{t('No projects found')}</CommandEmpty>
                     {projects.map(p => (
                       <CommandItem key={p.id} value={`${p.name} ${p.id}`} onSelect={() => togglePick(p.id)}>
                         <Check className={cn('size-4', !picked.includes(p.id) && 'invisible')} />
@@ -261,7 +261,7 @@ export function TokenList({ tokens, use, onRevoked }: { tokens: GitToken[] | und
   }
 
   if (!shown) return <Spinner className="size-5 text-muted-foreground" />
-  if (shown.length === 0) return <p className="text-sm text-muted-foreground">{t('No tokens yet.')}</p>
+  if (shown.length === 0) return <p className="text-sm text-muted-foreground">{t('No tokens yet')}</p>
   return (
     <ul className="divide-y rounded-lg border">
       {shown.map(token => {

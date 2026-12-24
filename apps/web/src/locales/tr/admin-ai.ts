@@ -50,7 +50,7 @@ const messages: Record<string, string> = {
   'Choose a model…': 'Bir model seçin…',
   'Connect a provider first': 'Önce bir sağlayıcı bağlayın',
   'Search models…': 'Model arayın…',
-  'No model found.': 'Model bulunamadı.',
+  'No model found': 'Model bulunamadı',
 
   // Providers
   Providers: 'Sağlayıcılar',
@@ -99,7 +99,7 @@ const messages: Record<string, string> = {
   Max: 'En yüksek',
   Thinking: 'Düşünme',
   'No model': 'Model yok',
-  'No models found.': 'Model bulunamadı.',
+  'No models found': 'Model bulunamadı',
 
   // Auto model choice and provider health
   'The stored credential is deleted. People using its models move to another model they may use.': 'Kayıtlı kimlik bilgisi silinir. Bu sağlayıcının modellerini kullananlar, kullanabilecekleri başka bir modele geçer.',
@@ -136,7 +136,7 @@ const messages: Record<string, string> = {
   'Everyone, last {n} day': 'Herkes, son {n} gün',
   'Everyone, last {n} days': 'Herkes, son {n} gün',
   'By model': 'Modele göre',
-  'No requests in this period.': 'Bu dönemde istek yok.',
+  'No requests in this period': 'Bu dönemde istek yok',
   '{n} request': '{n} istek',
   '{n} requests': '{n} istek',
   '{tokens} tokens': '{tokens} token',
@@ -169,9 +169,9 @@ const messages: Record<string, string> = {
   // Connect and sign-in dialogs
   'Connect {name}': 'Bağla: {name}',
   'Connect a provider': 'Bir sağlayıcı bağlayın',
-  'Choose how to sign in.': 'Nasıl oturum açacağınızı seçin.',
+  'Choose how to sign in': 'Nasıl oturum açacağınızı seçin',
   'Search providers…': 'Sağlayıcı arayın…',
-  'No provider found.': 'Sağlayıcı bulunamadı.',
+  'No provider found': 'Sağlayıcı bulunamadı',
   Connected: 'Bağlı',
   'Sign in with an account': 'Bir hesapla oturum açın',
   'Sign in with an account (uses its subscription)': 'Bir hesapla oturum açın (hesabın aboneliği kullanılır)',
@@ -186,7 +186,6 @@ const messages: Record<string, string> = {
   'Enter {code} at {url}': 'Şu adreste {code} kodunu girin: {url}',
   Continue: 'Devam',
   'Waiting…': 'Bekleniyor…',
-  'Connected.': 'Bağlandı.',
   Close: 'Kapat',
   // AI groups (pages/admin/ai-usage.tsx)
   'AI group': 'YZ grubu',

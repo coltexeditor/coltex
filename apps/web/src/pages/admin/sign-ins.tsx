@@ -116,7 +116,7 @@ function Devices({ person }: { person: ManagedUser }) {
             )}
           </li>
         ))}
-        {sessions?.length === 0 && <li className="px-4 py-6 text-center text-sm text-muted-foreground">{t('Not signed in anywhere.')}</li>}
+        {sessions?.length === 0 && <li className="px-4 py-6 text-center text-sm text-muted-foreground">{t('Not signed in anywhere')}</li>}
       </ul>
     </Card>
   )

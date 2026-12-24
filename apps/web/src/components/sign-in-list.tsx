@@ -196,7 +196,7 @@ export function SignInList({
           {events && events.length === 0 && (
             <TableRow>
               <TableCell colSpan={columns} className="py-10 text-center text-sm text-muted-foreground">
-                {t('No sign-ins yet.')}
+                {t('No sign-ins yet')}
               </TableCell>
             </TableRow>
           )}

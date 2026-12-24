@@ -210,7 +210,7 @@ function AccessEditor({
             </InputGroupAddon>
           </InputGroup>
           <div className="max-h-[min(16rem,32dvh)] overflow-y-auto overscroll-contain divide-y">
-            {groups.length === 0 && <p className="p-4 text-center text-sm text-muted-foreground">{t('No models found.')}</p>}
+            {groups.length === 0 && <p className="p-4 text-center text-sm text-muted-foreground">{t('No models found')}</p>}
             {groups.map(([provider, list]) => {
               const whole = selected.providers.includes(provider)
               const some = list.some(hasModel)

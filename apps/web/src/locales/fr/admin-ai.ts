@@ -50,7 +50,7 @@ const messages: Record<string, string> = {
   'Choose a model…': 'Choisir un modèle…',
   'Connect a provider first': 'Connectez d’abord un fournisseur',
   'Search models…': 'Rechercher des modèles…',
-  'No model found.': 'Aucun modèle trouvé.',
+  'No model found': 'Aucun modèle trouvé',
 
   // Providers
   Providers: 'Fournisseurs',
@@ -99,7 +99,7 @@ const messages: Record<string, string> = {
   Max: 'Maximum',
   Thinking: 'Réflexion',
   'No model': 'Aucun modèle',
-  'No models found.': 'Aucun modèle trouvé.',
+  'No models found': 'Aucun modèle trouvé',
 
   // Auto model choice and provider health
   'The stored credential is deleted. People using its models move to another model they may use.': 'Les identifiants enregistrés sont supprimés. Les personnes qui utilisent ses modèles passent à un autre modèle auquel elles ont accès.',
@@ -136,7 +136,7 @@ const messages: Record<string, string> = {
   'Everyone, last {n} day': 'Tout le monde, {n} dernier jour',
   'Everyone, last {n} days': 'Tout le monde, {n} derniers jours',
   'By model': 'Par modèle',
-  'No requests in this period.': 'Aucune requête sur cette période.',
+  'No requests in this period': 'Aucune requête sur cette période',
   '{n} request': '{n} requête',
   '{n} requests': '{n} requêtes',
   '{tokens} tokens': '{tokens} jetons',
@@ -169,9 +169,9 @@ const messages: Record<string, string> = {
   // Connect and sign-in dialogs
   'Connect {name}': 'Connecter {name}',
   'Connect a provider': 'Connecter un fournisseur',
-  'Choose how to sign in.': 'Choisissez comment vous connecter.',
+  'Choose how to sign in': 'Choisissez comment vous connecter',
   'Search providers…': 'Rechercher des fournisseurs…',
-  'No provider found.': 'Aucun fournisseur trouvé.',
+  'No provider found': 'Aucun fournisseur trouvé',
   Connected: 'Connecté',
   'Sign in with an account': 'Se connecter avec un compte',
   'Sign in with an account (uses its subscription)': 'Se connecter avec un compte (utilise son abonnement)',
@@ -186,7 +186,6 @@ const messages: Record<string, string> = {
   'Enter {code} at {url}': 'Saisissez {code} sur {url}',
   Continue: 'Continuer',
   'Waiting…': 'En attente…',
-  'Connected.': 'Connecté.',
   Close: 'Fermer',
   // AI groups (pages/admin/ai-usage.tsx)
   'AI group': 'Groupe IA',

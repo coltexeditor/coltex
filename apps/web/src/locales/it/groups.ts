@@ -1,6 +1,6 @@
 /** Settings → Groups, and sharing projects with groups. */
 const messages: Record<string, string> = {
-  'Next, invite members by name or email.': 'Dopo aver creato il gruppo, invita i membri per nome o email.',
+  'Next, invite members by name or email': 'Dopo aver creato il gruppo, invita i membri per nome o email',
   'Share projects with a group': 'Condividi progetti con un gruppo',
   'Invite collaborators once, then choose the group when sharing a project. Administrators can also share templates with groups.': 'Invita i collaboratori una volta sola, poi scegli il gruppo quando condividi un progetto. Gli amministratori possono anche condividere modelli con i gruppi.',
   '{email} · through {group}': '{email} · tramite {group}',

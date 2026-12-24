@@ -140,7 +140,7 @@ export function AuthLayout({ title, subtitle, children }: { title: string; subti
               transition={{ duration: 0.5 }}
               className="max-w-md text-4xl leading-tight font-semibold tracking-tight [@media(max-height:860px)]:text-3xl"
             >
-              {t('LaTeX for your whole group, on your own server.')}
+              {t('LaTeX for your whole group, on your own server')}
             </motion.h2>
 
             <motion.div

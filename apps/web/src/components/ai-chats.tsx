@@ -195,7 +195,7 @@ export function ChatsDialog({ open, onOpenChange, list, onPick, onRename, onDele
               ))}
             </div>
           )}
-          {chats?.length === 0 && <p className="py-8 text-center text-sm text-muted-foreground">{t('No chats yet.')}</p>}
+          {chats?.length === 0 && <p className="py-8 text-center text-sm text-muted-foreground">{t('No chats yet')}</p>}
           <ul className="grid gap-0.5">
             {filtered?.map(c => (
               <li key={c.id} className="group flex min-w-0 items-center gap-1 rounded-md px-2 hover:bg-muted/60">

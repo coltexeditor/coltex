@@ -50,7 +50,7 @@ const messages: Record<string, string> = {
   'Choose a model…': '모델 선택…',
   'Connect a provider first': '먼저 제공업체를 연결하세요',
   'Search models…': '모델 검색…',
-  'No model found.': '모델을 찾을 수 없습니다.',
+  'No model found': '모델을 찾을 수 없습니다',
 
   // Providers
   Providers: '제공업체',
@@ -99,7 +99,7 @@ const messages: Record<string, string> = {
   Max: '최대',
   Thinking: '사고',
   'No model': '모델 없음',
-  'No models found.': '모델을 찾을 수 없습니다.',
+  'No models found': '모델을 찾을 수 없습니다',
 
   // Auto model choice and provider health
   'The stored credential is deleted. People using its models move to another model they may use.': '저장된 자격 증명이 삭제됩니다. 이 제공업체의 모델을 쓰던 사용자는 사용 가능한 다른 모델로 전환됩니다.',
@@ -136,7 +136,7 @@ const messages: Record<string, string> = {
   'Everyone, last {n} day': '전체 사용자, 최근 {n}일',
   'Everyone, last {n} days': '전체 사용자, 최근 {n}일',
   'By model': '모델별',
-  'No requests in this period.': '이 기간에는 요청이 없습니다.',
+  'No requests in this period': '이 기간에는 요청이 없습니다',
   '{n} request': '요청 {n}회',
   '{n} requests': '요청 {n}회',
   '{tokens} tokens': '{tokens} 토큰',
@@ -169,9 +169,9 @@ const messages: Record<string, string> = {
   // Connect and sign-in dialogs
   'Connect {name}': '{name} 연결',
   'Connect a provider': '제공업체 연결',
-  'Choose how to sign in.': '로그인 방법을 선택하세요.',
+  'Choose how to sign in': '로그인 방법을 선택하세요',
   'Search providers…': '제공업체 검색…',
-  'No provider found.': '제공업체를 찾을 수 없습니다.',
+  'No provider found': '제공업체를 찾을 수 없습니다',
   Connected: '연결됨',
   'Sign in with an account': '계정으로 로그인',
   'Sign in with an account (uses its subscription)': '계정으로 로그인(해당 계정의 구독 사용)',
@@ -186,7 +186,6 @@ const messages: Record<string, string> = {
   'Enter {code} at {url}': '{url}에서 {code}을(를) 입력하세요',
   Continue: '계속',
   'Waiting…': '기다리는 중…',
-  'Connected.': '연결되었습니다.',
   Close: '닫기',
   // AI groups (pages/admin/ai-usage.tsx)
   'AI group': 'AI 그룹',

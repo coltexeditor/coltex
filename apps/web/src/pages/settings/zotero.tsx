@@ -67,7 +67,7 @@ export function ZoteroCard() {
   return (
     <Card data-setting="zotero" className={expanded ? 'pb-0' : undefined}>
       <ServiceHeader icon={<ZoteroLogo />} name={t('Zotero')} description={t('Import libraries as .bib files and refresh them in your projects.')}
-        status={status && (!status.connected ? t('Not connected') : status.username ? t('Connected as {name}.', { name: status.username }) : t('Connected'))}
+        status={status && (!status.connected ? t('Not connected') : status.username ? t('Connected as {name}', { name: status.username }) : t('Connected'))}
         active={!!status?.connected} retry={failed ? load : undefined}>
         {status?.connected ? (
           <Button variant="outline" size="sm" disabled={busy} onClick={() => void disconnect()}>

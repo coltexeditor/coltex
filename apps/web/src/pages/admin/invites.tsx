@@ -160,7 +160,7 @@ export function AdminInvitesPage({ user }: { user: SessionUser }) {
           <div className="flex items-center justify-center gap-2 border-t py-10 text-sm text-muted-foreground">
             {invites === null ? (
               <Button variant="outline" onClick={() => void load()}>{t('Try again')}</Button>
-            ) : !visible ? <Spinner /> : <><Mail className="size-4" /> {term ? t('No results') : t('No invitations yet.')}</>}
+            ) : !visible ? <Spinner /> : <><Mail className="size-4" /> {term ? t('No results') : t('No invitations yet')}</>}
           </div>
         ) : (
           <Table>

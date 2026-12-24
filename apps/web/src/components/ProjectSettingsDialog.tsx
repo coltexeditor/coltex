@@ -362,7 +362,7 @@ function SpellLanguagePicker({
         <Command>
           <CommandInput placeholder={t('Search languages…')} />
           <CommandList className="max-h-[min(18rem,calc(var(--radix-popover-content-available-height)-3rem))]">
-            <CommandEmpty>{t('No languages found.')}</CommandEmpty>
+            <CommandEmpty>{t('No languages found')}</CommandEmpty>
             <CommandGroup>
               <CommandItem value="off" onSelect={() => pick('')}>
                 {t('Off')}

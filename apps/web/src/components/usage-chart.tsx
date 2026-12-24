@@ -67,7 +67,7 @@ export function UsageChart({ data, metric }: { data: AiUsageReport['byDay']; met
 /** Requests, tokens and cost per model in a usage report. */
 export function ByModel({ report, providerName }: { report: AiUsageReport; providerName?: (id: string) => string }) {
   const max = Math.max(1, ...report.byModel.map(m => m.requests))
-  if (report.byModel.length === 0) return <p className="py-8 text-center text-sm text-muted-foreground">{t('No requests in this period.')}</p>
+  if (report.byModel.length === 0) return <p className="py-8 text-center text-sm text-muted-foreground">{t('No requests in this period')}</p>
   return (
     <div className="grid gap-3">
       {report.byModel.map((m, i) => (

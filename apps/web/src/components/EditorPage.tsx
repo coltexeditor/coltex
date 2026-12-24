@@ -1624,7 +1624,7 @@ function BinaryPreview({ url, path }: { url: string; path: string }) {
               className="max-h-full max-w-full bg-white object-contain shadow-md"
             />
           ) : (
-            <p className="text-sm text-muted-foreground">{t('No preview for this file type.')}</p>
+            <p className="text-sm text-muted-foreground">{t('No preview for this file type')}</p>
           )}
         </div>
       )}

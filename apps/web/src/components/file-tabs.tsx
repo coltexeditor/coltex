@@ -181,7 +181,7 @@ function QuickOpen({ initial, field, files, tabs, active, commands, onOpen, choo
           if (more && el.scrollHeight - el.scrollTop - el.clientHeight < 120) setLimit(limit + PAGE_SIZE)
         }}>
           <CommandEmpty>
-            {input === ':' ? <span className="font-mono">{active}:42</span> : palette ? t('No results') : t('No files found.')}
+            {input === ':' ? <span className="font-mono">{active}:42</span> : palette ? t('No results') : t('No files found')}
           </CommandEmpty>
           {palette ? (
             <CommandGroup heading={title}>

@@ -50,7 +50,7 @@ const messages: Record<string, string> = {
   'Choose a model…': 'Pilih model…',
   'Connect a provider first': 'Hubungkan penyedia terlebih dahulu',
   'Search models…': 'Cari model…',
-  'No model found.': 'Model tidak ditemukan.',
+  'No model found': 'Model tidak ditemukan',
 
   // Providers
   Providers: 'Penyedia',
@@ -99,7 +99,7 @@ const messages: Record<string, string> = {
   Max: 'Maksimum',
   Thinking: 'Penalaran',
   'No model': 'Tidak ada model',
-  'No models found.': 'Model tidak ditemukan.',
+  'No models found': 'Model tidak ditemukan',
 
   // Auto model choice and provider health
   'The stored credential is deleted. People using its models move to another model they may use.': 'Kredensial yang tersimpan dihapus. Orang yang menggunakan modelnya akan beralih ke model lain yang boleh mereka gunakan.',
@@ -136,7 +136,7 @@ const messages: Record<string, string> = {
   'Everyone, last {n} day': 'Semua orang, {n} hari terakhir',
   'Everyone, last {n} days': 'Semua orang, {n} hari terakhir',
   'By model': 'Per model',
-  'No requests in this period.': 'Tidak ada permintaan dalam periode ini.',
+  'No requests in this period': 'Tidak ada permintaan dalam periode ini',
   '{n} request': '{n} permintaan',
   '{n} requests': '{n} permintaan',
   '{tokens} tokens': '{tokens} token',
@@ -169,9 +169,9 @@ const messages: Record<string, string> = {
   // Connect and sign-in dialogs
   'Connect {name}': 'Hubungkan {name}',
   'Connect a provider': 'Hubungkan penyedia',
-  'Choose how to sign in.': 'Pilih cara masuk.',
+  'Choose how to sign in': 'Pilih cara masuk',
   'Search providers…': 'Cari penyedia…',
-  'No provider found.': 'Penyedia tidak ditemukan.',
+  'No provider found': 'Penyedia tidak ditemukan',
   Connected: 'Terhubung',
   'Sign in with an account': 'Masuk dengan akun',
   'Sign in with an account (uses its subscription)': 'Masuk dengan akun (menggunakan langganannya)',
@@ -186,7 +186,6 @@ const messages: Record<string, string> = {
   'Enter {code} at {url}': 'Masukkan {code} di {url}',
   Continue: 'Lanjutkan',
   'Waiting…': 'Menunggu…',
-  'Connected.': 'Terhubung.',
   Close: 'Tutup',
   // AI groups (pages/admin/ai-usage.tsx)
   'AI group': 'Grup AI',

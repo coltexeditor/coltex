@@ -20,7 +20,7 @@ export function GitTokensCard() {
   return (
     <Card data-setting="git">
       <ServiceHeader icon={<GitLogo />} name={t('Git')} description={t('Clone, pull and push projects using a personal access token.')}
-        status={git && (git.length ? t('Active tokens · {count}', { count: active }) : t('No tokens yet.'))}
+        status={git && (git.length ? t('Active tokens · {count}', { count: active }) : t('No tokens yet'))}
         active={active > 0} retry={retry}>
         {!!git?.length && (
           <Button variant="ghost" size="sm" aria-expanded={expanded} onClick={() => setExpanded(v => !v)}>

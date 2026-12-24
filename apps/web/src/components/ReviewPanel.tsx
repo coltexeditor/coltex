@@ -254,7 +254,7 @@ export function ReviewPanel(props: Props) {
                   text={
                     props.tracking
                       ? t('Nothing to review here yet. Your edits are being tracked.')
-                      : t('No comments or tracked changes in this file.')
+                      : t('No comments or tracked changes in this file')
                   }
                 />
               )}
@@ -885,7 +885,7 @@ function Overview({
   }, [state, openThreads, names])
 
   if (!state) return null
-  if (groups.length === 0) return <EmptyState icon={CheckCheck} text={t('Nothing to review in this project.')} />
+  if (groups.length === 0) return <EmptyState icon={CheckCheck} text={t('Nothing to review in this project')} />
   return (
     <div className="space-y-2">
       {groups.map((g, i) => (

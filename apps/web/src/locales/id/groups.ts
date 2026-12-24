@@ -1,6 +1,6 @@
 /** Settings → Groups, and sharing projects with groups. */
 const messages: Record<string, string> = {
-  'Next, invite members by name or email.': 'Setelah membuat grup, undang anggota dengan nama atau email.',
+  'Next, invite members by name or email': 'Setelah membuat grup, undang anggota dengan nama atau email',
   'Share projects with a group': 'Bagikan proyek dengan grup',
   'Invite collaborators once, then choose the group when sharing a project. Administrators can also share templates with groups.': 'Undang kolaborator sekali, lalu pilih grup saat berbagi proyek. Administrator juga dapat membagikan templat dengan grup.',
   '{email} · through {group}': '{email} · melalui {group}',

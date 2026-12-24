@@ -215,7 +215,7 @@ function Diagnostics({ result, diagnosticSources, onJump, onOutput, onAskAi, can
         {ok && items.length === 0 && (
           <div className="flex flex-col items-center gap-2 py-12 text-sm text-muted-foreground">
             <CircleCheck className="size-8 text-emerald-500" />
-            {t('No errors or warnings.')}
+            {t('No errors or warnings')}
           </div>
         )}
         {shown.map((d, i) => {

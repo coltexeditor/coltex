@@ -50,7 +50,7 @@ const messages: Record<string, string> = {
   'Choose a model…': '選擇模型…',
   'Connect a provider first': '請先連接供應商',
   'Search models…': '搜尋模型…',
-  'No model found.': '找不到模型。',
+  'No model found': '找不到模型',
 
   // Providers
   Providers: '供應商',
@@ -99,7 +99,7 @@ const messages: Record<string, string> = {
   Max: '最高',
   Thinking: '思考',
   'No model': '沒有模型',
-  'No models found.': '找不到模型。',
+  'No models found': '找不到模型',
 
   // Auto model choice and provider health
   'The stored credential is deleted. People using its models move to another model they may use.': '已儲存的憑證會被刪除。正在使用其模型的人會改用他們有權使用的其他模型。',
@@ -136,7 +136,7 @@ const messages: Record<string, string> = {
   'Everyone, last {n} day': '所有人，最近 {n} 天',
   'Everyone, last {n} days': '所有人，最近 {n} 天',
   'By model': '依模型',
-  'No requests in this period.': '這段期間沒有請求。',
+  'No requests in this period': '這段期間沒有請求',
   '{n} request': '{n} 次請求',
   '{n} requests': '{n} 次請求',
   '{tokens} tokens': '{tokens} 個 Token',
@@ -169,9 +169,9 @@ const messages: Record<string, string> = {
   // Connect and sign-in dialogs
   'Connect {name}': '連接 {name}',
   'Connect a provider': '連接供應商',
-  'Choose how to sign in.': '選擇登入方式。',
+  'Choose how to sign in': '選擇登入方式',
   'Search providers…': '搜尋供應商…',
-  'No provider found.': '找不到供應商。',
+  'No provider found': '找不到供應商',
   Connected: '已連接',
   'Sign in with an account': '使用帳號登入',
   'Sign in with an account (uses its subscription)': '使用帳號登入（使用該帳號的訂閱）',
@@ -186,7 +186,6 @@ const messages: Record<string, string> = {
   'Enter {code} at {url}': '在 {url} 輸入 {code}',
   Continue: '繼續',
   'Waiting…': '等待中…',
-  'Connected.': '已連接。',
   Close: '關閉',
   // AI groups (pages/admin/ai-usage.tsx)
   'AI group': 'AI 群組',

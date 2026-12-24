@@ -50,7 +50,7 @@ const messages: Record<string, string> = {
   'Choose a model…': 'モデルを選択…',
   'Connect a provider first': '先にプロバイダーを接続してください',
   'Search models…': 'モデルを検索…',
-  'No model found.': 'モデルが見つかりません。',
+  'No model found': 'モデルが見つかりません',
 
   // Providers
   Providers: 'プロバイダー',
@@ -99,7 +99,7 @@ const messages: Record<string, string> = {
   Max: '最大',
   Thinking: '思考',
   'No model': 'モデルなし',
-  'No models found.': 'モデルが見つかりません。',
+  'No models found': 'モデルが見つかりません',
 
   // Auto model choice and provider health
   'The stored credential is deleted. People using its models move to another model they may use.': '保存されている認証情報は削除されます。そのモデルを使っているユーザーは、利用可能な別のモデルに切り替わります。',
@@ -136,7 +136,7 @@ const messages: Record<string, string> = {
   'Everyone, last {n} day': '全員、過去 {n} 日',
   'Everyone, last {n} days': '全員、過去 {n} 日',
   'By model': 'モデル別',
-  'No requests in this period.': 'この期間のリクエストはありません。',
+  'No requests in this period': 'この期間のリクエストはありません',
   '{n} request': '{n} 件のリクエスト',
   '{n} requests': '{n} 件のリクエスト',
   '{tokens} tokens': '{tokens} トークン',
@@ -169,9 +169,9 @@ const messages: Record<string, string> = {
   // Connect and sign-in dialogs
   'Connect {name}': '{name} を接続',
   'Connect a provider': 'プロバイダーを接続',
-  'Choose how to sign in.': 'ログイン方法を選択してください。',
+  'Choose how to sign in': 'ログイン方法を選択してください',
   'Search providers…': 'プロバイダーを検索…',
-  'No provider found.': 'プロバイダーが見つかりません。',
+  'No provider found': 'プロバイダーが見つかりません',
   Connected: '接続済み',
   'Sign in with an account': 'アカウントでログイン',
   'Sign in with an account (uses its subscription)': 'アカウントでログイン（そのサブスクリプションを使用）',
@@ -186,7 +186,6 @@ const messages: Record<string, string> = {
   'Enter {code} at {url}': '{url} で {code} を入力してください',
   Continue: '続行',
   'Waiting…': '待機中…',
-  'Connected.': '接続しました。',
   Close: '閉じる',
   // AI groups (pages/admin/ai-usage.tsx)
   'AI group': 'AI グループ',

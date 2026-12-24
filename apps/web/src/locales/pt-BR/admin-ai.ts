@@ -50,7 +50,7 @@ const messages: Record<string, string> = {
   'Choose a model…': 'Escolha um modelo…',
   'Connect a provider first': 'Conecte um provedor primeiro',
   'Search models…': 'Buscar modelos…',
-  'No model found.': 'Nenhum modelo encontrado.',
+  'No model found': 'Nenhum modelo encontrado',
 
   // Providers
   Providers: 'Provedores',
@@ -99,7 +99,7 @@ const messages: Record<string, string> = {
   Max: 'Máximo',
   Thinking: 'Raciocínio',
   'No model': 'Nenhum modelo',
-  'No models found.': 'Nenhum modelo encontrado.',
+  'No models found': 'Nenhum modelo encontrado',
 
   // Auto model choice and provider health
   'The stored credential is deleted. People using its models move to another model they may use.': 'A credencial salva será excluída. Quem usa os modelos dela passará para outro modelo permitido.',
@@ -136,7 +136,7 @@ const messages: Record<string, string> = {
   'Everyone, last {n} day': 'Todos, último {n} dia',
   'Everyone, last {n} days': 'Todos, últimos {n} dias',
   'By model': 'Por modelo',
-  'No requests in this period.': 'Nenhuma solicitação neste período.',
+  'No requests in this period': 'Nenhuma solicitação neste período',
   '{n} request': '{n} solicitação',
   '{n} requests': '{n} solicitações',
   '{tokens} tokens': '{tokens} tokens',
@@ -169,9 +169,9 @@ const messages: Record<string, string> = {
   // Connect and sign-in dialogs
   'Connect {name}': 'Conectar {name}',
   'Connect a provider': 'Conectar um provedor',
-  'Choose how to sign in.': 'Escolha como entrar.',
+  'Choose how to sign in': 'Escolha como entrar',
   'Search providers…': 'Buscar provedores…',
-  'No provider found.': 'Nenhum provedor encontrado.',
+  'No provider found': 'Nenhum provedor encontrado',
   Connected: 'Conectado',
   'Sign in with an account': 'Entrar com uma conta',
   'Sign in with an account (uses its subscription)': 'Entrar com uma conta (usa a assinatura dela)',
@@ -186,7 +186,6 @@ const messages: Record<string, string> = {
   'Enter {code} at {url}': 'Digite {code} em {url}',
   Continue: 'Continuar',
   'Waiting…': 'Aguardando…',
-  'Connected.': 'Conectado.',
   Close: 'Fechar',
   // AI groups (pages/admin/ai-usage.tsx)
   'AI group': 'Grupo de IA',

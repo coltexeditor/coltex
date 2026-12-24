@@ -284,7 +284,7 @@ export function HistoryView({ projectId, canEdit, onClose, onRestored }: Props) 
             <div className="min-h-0 flex-1 overflow-y-auto py-1 text-sm">
               {!changes && <p className="px-3 py-2 text-muted-foreground">{t('Loading…')}</p>}
               {changes && changes.length === 0 && (
-                <p className="px-3 py-2 text-muted-foreground">{mode === 'current' ? t('Same as the current project.') : t('No file changes.')}</p>
+                <p className="px-3 py-2 text-muted-foreground">{mode === 'current' ? t('Same as the current project') : t('No file changes')}</p>
               )}
               {changes?.map(c => (
                 <button
@@ -624,7 +624,7 @@ function FileDiff({ projectId, range, change }: { projectId: string; range: [str
     )
   }
   if (!hunks?.length) {
-    return <p className="p-4 text-sm text-muted-foreground">{change.status === 'renamed' ? t('Renamed without content changes.') : t('No text changes.')}</p>
+    return <p className="p-4 text-sm text-muted-foreground">{change.status === 'renamed' ? t('Renamed without content changes') : t('No text changes')}</p>
   }
   return (
     <div ref={list}>

@@ -431,7 +431,7 @@ function ModelPicker(props: {
         <Command filter={modelFilter} className="h-auto min-h-0 [&>[data-slot=command-input-wrapper]]:shrink-0">
           <CommandInput placeholder={t('Search models…')} />
           <CommandList className="min-h-0 max-h-80 overscroll-contain">
-            <CommandEmpty>{t('No model found.')}</CommandEmpty>
+            <CommandEmpty>{t('No model found')}</CommandEmpty>
             {groups.map(([provider, list]) => (
               <CommandGroup
                 key={provider}
@@ -492,7 +492,7 @@ function ConnectDialog(props: {
       <DialogContent className="gap-0 p-0 sm:max-w-lg">
         <DialogHeader className="p-5 pb-3">
           <DialogTitle>{picked ? t('Connect {name}', { name: picked.name }) : t('Connect a provider')}</DialogTitle>
-          {picked && <DialogDescription>{t('Choose how to sign in.')}</DialogDescription>}
+          {picked && <DialogDescription>{t('Choose how to sign in')}</DialogDescription>}
         </DialogHeader>
         <AnimatePresence mode="wait" initial={false}>
           {!picked ? (
@@ -500,7 +500,7 @@ function ConnectDialog(props: {
               <Command className="rounded-none border-t">
                 <CommandInput placeholder={t('Search providers…')} />
                 <CommandList className="max-h-96">
-                  <CommandEmpty>{t('No provider found.')}</CommandEmpty>
+                  <CommandEmpty>{t('No provider found')}</CommandEmpty>
                   <CommandGroup>
                     {props.providers.map(p => (
                       <CommandItem key={p.id} value={`${p.name} ${p.id}`} onSelect={() => setPicked(p)} className="gap-3 py-2">
@@ -712,7 +712,7 @@ function LoginDialog({ initial, providerName, onClose }: { initial: AiLoginState
           )}
           {login.status === 'done' && (
             <p className="flex items-center gap-2 text-emerald-600 dark:text-emerald-400">
-              <CircleCheck className="size-4" /> {t('Connected.')}
+              <CircleCheck className="size-4" /> {t('Connected')}
             </p>
           )}
           {login.status === 'error' && login.error && <p className="text-destructive">{login.error}</p>}

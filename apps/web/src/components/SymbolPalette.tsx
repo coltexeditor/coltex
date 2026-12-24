@@ -95,7 +95,7 @@ export function SymbolPalette({ onClose }: { onClose: () => void }) {
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto p-2">
         {shown.length === 0 ? (
-          <p className="py-6 text-center text-sm text-muted-foreground">{query ? t('No symbols match “{query}”.', { query }) : t('Symbols you insert show up here.')}</p>
+          <p className="py-6 text-center text-sm text-muted-foreground">{query ? t('No symbols match “{query}”', { query }) : t('Symbols you insert show up here.')}</p>
         ) : (
           <div className="grid grid-cols-[repeat(auto-fill,minmax(2.5rem,1fr))] gap-1">
             {shown.map(s => (

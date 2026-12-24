@@ -141,8 +141,8 @@ function CiteTab({
         <Input value={query} onChange={e => setQuery(e.target.value)} placeholder={t('Search by author, title, year or key')} className="h-8" autoFocus />
         <div className="text-xs text-muted-foreground">
           {entries.length
-            ? t('{n} of {total} entries.', { n: Math.min(shown.length, limit), total: entries.length })
-            : t('No .bib entries in this project yet.')}
+            ? t('{n} of {total} entries', { n: Math.min(shown.length, limit), total: entries.length })
+            : t('No .bib entries in this project yet')}
         </div>
         {(duplicates.key.size > 0 || duplicates.doi.size > 0) && (
           <div className="flex flex-wrap gap-1">
@@ -317,7 +317,7 @@ function AddTab({ projectId, bibPaths, newPath }: { projectId: string; bibPaths:
               </p>
             )}
             {result.hits.length === 0 ? (
-              <p className="px-3 py-6 text-center text-sm text-muted-foreground">{t('Nothing found for “{query}”.', { query: result.query })}</p>
+              <p className="px-3 py-6 text-center text-sm text-muted-foreground">{t('Nothing found for “{query}”', { query: result.query })}</p>
             ) : (
               <ul className="py-1">
                 {result.hits.map(hit => (
@@ -418,7 +418,7 @@ function ZoteroTab({ projectId, links, onChanged }: { projectId: string; links?:
         {!links ? (
           <Spinner className="size-4 text-muted-foreground" />
         ) : links.length === 0 ? (
-          <p className="text-xs text-muted-foreground">{t('None yet.')}</p>
+          <p className="text-xs text-muted-foreground">{t('None yet')}</p>
         ) : (
           links.map(link => (
             <div key={link.path} className="grid gap-1 rounded-md border p-2">

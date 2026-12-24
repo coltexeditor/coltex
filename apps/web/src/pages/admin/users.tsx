@@ -289,7 +289,7 @@ export function AdminUsersPage({ user: me }: { user: SessionUser }) {
             {users && shown.length === 0 && (
               <TableRow>
                 <TableCell colSpan={columns} className="py-10 text-center text-sm text-muted-foreground">
-                  {t('No users match.')}
+                  {t('No users match')}
                 </TableCell>
               </TableRow>
             )}

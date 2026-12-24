@@ -255,7 +255,7 @@ function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
                       </button>
                       {shown.map(card)}
                     </div>
-                    {q && !shown.length && <p className="py-6 text-center text-sm text-muted-foreground">{t('No template found.')}</p>}
+                    {q && !shown.length && <p className="py-6 text-center text-sm text-muted-foreground">{t('No template found')}</p>}
                   </>
                 )}
               </div>

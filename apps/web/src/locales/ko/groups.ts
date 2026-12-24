@@ -1,6 +1,6 @@
 /** Settings → Groups, and sharing projects with groups. */
 const messages: Record<string, string> = {
-  'Next, invite members by name or email.': '그룹을 만든 후 이름이나 이메일로 멤버를 초대하세요.',
+  'Next, invite members by name or email': '그룹을 만든 후 이름이나 이메일로 멤버를 초대하세요',
   'Share projects with a group': '그룹과 프로젝트 공유',
   'Invite collaborators once, then choose the group when sharing a project. Administrators can also share templates with groups.': '공동 작업자를 한 번 초대하면 프로젝트를 공유할 때 그룹을 선택할 수 있습니다. 관리자는 그룹과 템플릿도 공유할 수 있습니다.',
   '{email} · through {group}': '{email} · {group} 통해',

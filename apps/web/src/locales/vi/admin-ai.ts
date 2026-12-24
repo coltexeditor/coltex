@@ -50,7 +50,7 @@ const messages: Record<string, string> = {
   'Choose a model…': 'Chọn mô hình…',
   'Connect a provider first': 'Hãy kết nối một nhà cung cấp trước',
   'Search models…': 'Tìm mô hình…',
-  'No model found.': 'Không tìm thấy mô hình.',
+  'No model found': 'Không tìm thấy mô hình',
 
   // Providers
   Providers: 'Nhà cung cấp',
@@ -99,7 +99,7 @@ const messages: Record<string, string> = {
   Max: 'Tối đa',
   Thinking: 'Suy nghĩ',
   'No model': 'Không có mô hình',
-  'No models found.': 'Không tìm thấy mô hình nào.',
+  'No models found': 'Không tìm thấy mô hình nào',
 
   // Auto model choice and provider health
   'The stored credential is deleted. People using its models move to another model they may use.': 'Thông tin xác thực đã lưu sẽ bị xóa. Những người đang dùng các mô hình của nó sẽ chuyển sang mô hình khác mà họ được phép dùng.',
@@ -136,7 +136,7 @@ const messages: Record<string, string> = {
   'Everyone, last {n} day': 'Mọi người, {n} ngày qua',
   'Everyone, last {n} days': 'Mọi người, {n} ngày qua',
   'By model': 'Theo mô hình',
-  'No requests in this period.': 'Không có yêu cầu nào trong khoảng thời gian này.',
+  'No requests in this period': 'Không có yêu cầu nào trong khoảng thời gian này',
   '{n} request': '{n} yêu cầu',
   '{n} requests': '{n} yêu cầu',
   '{tokens} tokens': '{tokens} token',
@@ -169,9 +169,9 @@ const messages: Record<string, string> = {
   // Connect and sign-in dialogs
   'Connect {name}': 'Kết nối {name}',
   'Connect a provider': 'Kết nối nhà cung cấp',
-  'Choose how to sign in.': 'Chọn cách đăng nhập.',
+  'Choose how to sign in': 'Chọn cách đăng nhập',
   'Search providers…': 'Tìm nhà cung cấp…',
-  'No provider found.': 'Không tìm thấy nhà cung cấp.',
+  'No provider found': 'Không tìm thấy nhà cung cấp',
   Connected: 'Đã kết nối',
   'Sign in with an account': 'Đăng nhập bằng tài khoản',
   'Sign in with an account (uses its subscription)': 'Đăng nhập bằng tài khoản (dùng gói đăng ký của tài khoản đó)',
@@ -186,7 +186,6 @@ const messages: Record<string, string> = {
   'Enter {code} at {url}': 'Nhập {code} tại {url}',
   Continue: 'Tiếp tục',
   'Waiting…': 'Đang chờ…',
-  'Connected.': 'Đã kết nối.',
   Close: 'Đóng',
   // AI groups (pages/admin/ai-usage.tsx)
   'AI group': 'Nhóm AI',

@@ -324,7 +324,7 @@ function TemplatePicker({ projectId, targets, value, onChange }: { projectId: st
                   </div>
                 ) : (
                   <>
-                    <CommandEmpty>{t('No project found.')}</CommandEmpty>
+                    <CommandEmpty>{t('No project found')}</CommandEmpty>
                     <CommandGroup>
                       {projects.map(p => (
                         <CommandItem

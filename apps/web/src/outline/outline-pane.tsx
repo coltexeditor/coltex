@@ -202,7 +202,7 @@ export function OutlinePane({ editor, isTexFile }: { editor: CodeEditorHandle | 
               containsHighlightedLine
             />
           ) : (
-            <p className="px-3 py-1 text-xs text-muted-foreground">{t('No sections or subsections in this file.')}</p>
+            <p className="px-3 py-1 text-xs text-muted-foreground">{t('No sections or subsections in this file')}</p>
           )}
         </div>
       )}

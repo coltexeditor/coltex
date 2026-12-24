@@ -50,7 +50,7 @@ const messages: Record<string, string> = {
   'Choose a model…': 'Выберите модель…',
   'Connect a provider first': 'Сначала подключите провайдера',
   'Search models…': 'Поиск моделей…',
-  'No model found.': 'Модель не найдена.',
+  'No model found': 'Модель не найдена',
 
   // Providers
   Providers: 'Провайдеры',
@@ -99,7 +99,7 @@ const messages: Record<string, string> = {
   Max: 'Максимальный',
   Thinking: 'Рассуждение',
   'No model': 'Нет модели',
-  'No models found.': 'Модели не найдены.',
+  'No models found': 'Модели не найдены',
 
   // Auto model choice and provider health
   'The stored credential is deleted. People using its models move to another model they may use.': 'Сохранённые учётные данные будут удалены. Те, кто использует его модели, перейдут на другую доступную им модель.',
@@ -136,7 +136,7 @@ const messages: Record<string, string> = {
   'Everyone, last {n} day': 'Все пользователи, последние дни: {n}',
   'Everyone, last {n} days': 'Все пользователи, последние дни: {n}',
   'By model': 'По моделям',
-  'No requests in this period.': 'За этот период запросов не было.',
+  'No requests in this period': 'За этот период запросов не было',
   '{n} request': 'Запросов: {n}',
   '{n} requests': 'Запросов: {n}',
   '{tokens} tokens': 'Токенов: {tokens}',
@@ -169,9 +169,9 @@ const messages: Record<string, string> = {
   // Connect and sign-in dialogs
   'Connect {name}': 'Подключить {name}',
   'Connect a provider': 'Подключить провайдера',
-  'Choose how to sign in.': 'Выберите способ входа.',
+  'Choose how to sign in': 'Выберите способ входа',
   'Search providers…': 'Поиск провайдеров…',
-  'No provider found.': 'Провайдер не найден.',
+  'No provider found': 'Провайдер не найден',
   Connected: 'Подключено',
   'Sign in with an account': 'Войти с учётной записью',
   'Sign in with an account (uses its subscription)': 'Войти с учётной записью (используется её подписка)',
@@ -186,7 +186,6 @@ const messages: Record<string, string> = {
   'Enter {code} at {url}': 'Введите {code} на странице {url}',
   Continue: 'Продолжить',
   'Waiting…': 'Ожидание…',
-  'Connected.': 'Подключено.',
   Close: 'Закрыть',
   // AI groups (pages/admin/ai-usage.tsx)
   'AI group': 'Группа ИИ',

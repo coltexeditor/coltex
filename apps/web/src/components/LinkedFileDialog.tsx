@@ -153,7 +153,7 @@ export function LinkedFileDialog({
                       <Command className="rounded-md border">
                         <CommandInput placeholder={t('Search files')} />
                         <CommandList className="max-h-52">
-                          <CommandEmpty>{t('No files found.')}</CommandEmpty>
+                          <CommandEmpty>{t('No files found')}</CommandEmpty>
                           {[OUTPUT, ...otherFiles.map(f => f.path)].map(value => (
                             <CommandItem
                               key={value}

@@ -292,7 +292,7 @@ export function AdminBackupsPage() {
             <CardHeader className="pb-4">
               <CardTitle>{t('Recent backups')}</CardTitle>
               {state.nextRun && (
-                <CardDescription>{t('Next scheduled backup: {when}.', { when: dateTime(state.nextRun) })}</CardDescription>
+                <CardDescription>{t('Next scheduled backup: {when}', { when: dateTime(state.nextRun) })}</CardDescription>
               )}
             </CardHeader>
             <Table>
@@ -308,7 +308,7 @@ export function AdminBackupsPage() {
                 {state.runs.length === 0 && (
                   <TableRow>
                     <TableCell colSpan={4} className="py-10 text-center text-sm text-muted-foreground">
-                      {t('No backups yet.')}
+                      {t('No backups yet')}
                     </TableCell>
                   </TableRow>
                 )}

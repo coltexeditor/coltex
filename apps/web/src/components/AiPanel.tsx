@@ -1226,7 +1226,7 @@ export function ModelPicker({ status, onChoose, permission, web, sidebar, allowa
           <Command filter={modelFilter} className="h-auto shrink-0">
             <CommandInput placeholder={t('Search models…')} />
             <CommandList className="max-h-[min(10rem,25dvh)] overscroll-contain">
-              <CommandEmpty>{t('No models found.')}</CommandEmpty>
+              <CommandEmpty>{t('No models found')}</CommandEmpty>
               {status.auto.available && model && (
                 <CommandGroup>
                   <CommandItem

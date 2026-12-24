@@ -996,7 +996,7 @@ test('settings separate sync services from account and retain activity links', a
   await page.getByRole('link', { name: 'Sync services' }).click()
   const git = page.locator('[data-setting="git"]')
   const zotero = page.locator('[data-setting="zotero"]')
-  await git.getByText('No tokens yet.').waitFor()
+  await git.getByText('No tokens yet', { exact: true }).waitFor()
   await zotero.getByText('Not connected').waitFor()
   const centers = await git.evaluate(el => [el, el.parentElement!.parentElement!].map(node => {
     const rect = node.getBoundingClientRect()
@@ -1148,7 +1148,7 @@ test('admin settings: WebDAV menus follow space and saving a schedule preserves 
     return r.fulfill({ json: { storage, config, nextRun: null, runs: [] } })
   })
   await page.goto(new URL(url).origin + '/#/admin/backups')
-  await page.getByText('No backups yet.').waitFor()
+  await page.getByText('No backups yet', { exact: true }).waitFor()
   const form = await page.locator('[data-setting="webdav"]').boundingBox()
   const list = await page.locator('[data-setting="backups"]').boundingBox()
   assert.ok(form && list && form.x + form.width < list.x)
@@ -2726,7 +2726,7 @@ test('service status excludes expired and MCP-only tokens and shows a connected 
   await page.getByText('Laptop').waitFor()
   await page.getByText('Expired', { exact: true }).waitFor()
   assert.equal(await page.getByText('MCP only').count(), 0)
-  await page.getByText('Connected as Author.').waitFor()
+  await page.getByText('Connected as Author', { exact: true }).waitFor()
   await button(page, 'Disconnect').waitFor()
 })
 

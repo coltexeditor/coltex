@@ -25,7 +25,7 @@ async function solve(challenge: SignInChallenge): Promise<string | null> {
 
 export function LoginPage({ onSignedIn }: { onSignedIn: () => void }) {
   return (
-    <AuthLayout title={t('Welcome back')} subtitle={t('Sign in to your ColTex workspace.')}>
+    <AuthLayout title={t('Welcome back')} subtitle={t('Sign in to your ColTex workspace')}>
       <LoginForm onSignedIn={onSignedIn} hint={t('No account? Ask an administrator for an invitation link.')} />
     </AuthLayout>
   )
