@@ -31,6 +31,7 @@ const messages: Record<string, string> = {
   'Clean and recompile': 'Pulisci e ricompila',
   Dismiss: 'Chiudi',
   'Offline · reconnecting': 'Offline · riconnessione',
+  'Save failed · retrying': 'Salvataggio non riuscito · Nuovo tentativo',
   'Saving…': 'Salvataggio…',
   Saved: 'Salvato',
   'People in this project': 'Persone in questo progetto',

@@ -1,0 +1,497 @@
+// Defensive security and permission-contract validation against the
+// disposable validation stack. Uses only normal product interfaces and test
+// accounts/synthetic data; no attack tooling or exploit attempts.
+import fs from 'node:fs/promises'
+import path from 'node:path'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import * as Y from 'yjs'
+import { applyTrackedEdits, changesMap, commentsMap, relPos, TEXT_KEY } from '@coltex/review'
+import yazl from 'yazl'
+import {
+  addMember, api, compile, connectCollab, containerName, createProject, createCommentFromDoc, docker,
+  getFile, inviteUser, jarCookie, json, newJar, parseFlags, putFile, readSource, resolveDoc,
+  setupAdmin, signIn, sleep, valEnv, waitFor, waitHealthy,
+} from './lib.ts'
+
+const execFileAsync = promisify(execFile)
+const { flags } = parseFlags()
+const env = valEnv()
+const server = containerName(env, 'server')
+const compiler = containerName(env, 'compiler')
+const postgres = containerName(env, 'postgres')
+const valkey = containerName(env, 'valkey')
+const outFile = flags.out ?? '/tmp/coltex-validation-security.json'
+const report: any = { base: env.base, project: env.project, startedAt: new Date().toISOString(), checks: [], sections: {}, errors: [] }
+const check = (name: string, ok: boolean, detail: any = {}) => {
+  report.checks.push({ name, ok, detail })
+  console.log(`${ok ? 'PASS' : 'FAIL'} ${name} ${JSON.stringify(detail).slice(0, 1200)}`)
+}
+async function statusOf(jar: any, method: string, pathname: string, payload?: unknown, headers?: Record<string, string>) {
+  const res = await api(env, jar?.jar ?? jar, method, pathname, payload === undefined ? { headers } : { json: payload, headers })
+  const text = await res.text()
+  return { status: res.status, text: text.slice(0, 300) }
+}
+
+async function rawSignIn(env: ReturnType<typeof valEnv>, email: string, password: string, origin = env.base) {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const res = await fetch(env.base + '/api/auth/sign-in/email', {
+      method: 'POST', headers: { 'content-type': 'application/json', origin }, body: JSON.stringify({ email, password }),
+    })
+    if (res.status !== 429 || attempt === 4) return res
+    await res.body?.cancel()
+    await sleep(10_500)
+  }
+  throw new Error('unreachable')
+}
+
+async function main() {
+  const admin = await setupAdmin(env)
+  const runId = Date.now()
+  const owner = await inviteUser(env, admin, `owner+s${runId}@validation.test`, 'Correct-horse-2', { name: 'Owner' })
+  const editor = await inviteUser(env, admin, `editor+s${runId}@validation.test`, 'Correct-horse-3', { name: 'Editor' })
+  const reviewer = await inviteUser(env, admin, `reviewer+s${runId}@validation.test`, 'Correct-horse-4', { name: 'Reviewer' })
+  const viewer = await inviteUser(env, admin, `viewer+s${runId}@validation.test`, 'Correct-horse-5', { name: 'Viewer' })
+  const nonmember = await inviteUser(env, admin, `nonmember+s${runId}@validation.test`, 'Correct-horse-6', { name: 'Nonmember' })
+  const removed = await inviteUser(env, admin, `removed+s${runId}@validation.test`, 'Correct-horse-7', { name: 'Removed' })
+  const liveRemoved = await inviteUser(env, admin, `live-removed+s${runId}@validation.test`, 'Correct-horse-8', { name: 'LiveRemoved' })
+  const otherOwner = await inviteUser(env, admin, `other+s${runId}@validation.test`, 'Correct-horse-9', { name: 'OtherOwner' })
+
+  const article = '\\documentclass{article}\n\\begin{document}\nSecurity matrix content.\n\\end{document}\n'
+  const projectId = await createProject(env, owner.jar, 'SecurityMatrix ' + runId, { 'main.tex': article, 'secret.txt': 'MATRIX_SECRET' })
+  await addMember(env, owner, projectId, editor, 'editor')
+  await addMember(env, owner, projectId, reviewer, 'reviewer')
+  await addMember(env, owner, projectId, viewer, 'viewer')
+  await addMember(env, owner, projectId, removed, 'viewer')
+  await addMember(env, owner, projectId, liveRemoved, 'viewer')
+  // Remove `removed` before the matrix.
+  const removedMember = (await json<any[]>(env, owner.jar, 'GET', `/projects/${projectId}/members`)).find(m => m.email === removed.email)
+  const delRemoved = await api(env, owner.jar, 'DELETE', `/projects/${projectId}/members/${removedMember?.userId}`)
+  await api(env, owner.jar, 'PATCH', `/projects/${projectId}`, { json: { autoRoot: true } })
+  const docId = await resolveDoc(env, owner.jar, projectId, 'main.tex')
+  const ownerDoc = await connectCollab(env, owner.cookie(), projectId, docId)
+  await waitFor(() => (ownerDoc.provider as any).unsyncedChanges === 0, 'security owner doc ack', { timeoutMs: 10_000, intervalMs: 5 })
+  const relStart = relPos(ownerDoc.text, 0, 0)
+  const relEnd = relPos(ownerDoc.text, 10, -1)
+  const visitorRoles: Array<[string, any | undefined, string]> = [
+    ['owner', owner, 'owner'], ['editor', editor, 'editor'], ['reviewer', reviewer, 'reviewer'], ['viewer', viewer, 'viewer'],
+    ['nonmember', nonmember, 'nonmember'], ['removed', removed, 'removed'], ['adminNonMember', admin, 'nonmember'], ['anonymous', undefined, 'anonymous'],
+  ]
+  const matrix: Record<string, Record<string, any>> = {}
+  const checkStatus = async (op: string, jar: any, method: string, pathname: string, payload: unknown, expected: Record<string, number[]>, opts: { headers?: Record<string, string> } = {}) => {
+    matrix[op] ??= {}
+    for (const [label, act, kind] of visitorRoles) {
+      const res = await statusOf(act, method, pathname, payload, opts.headers)
+      matrix[op][label] = res.status
+      const want = expected[kind] ?? []
+      if (!want.includes(res.status)) {
+        report.errors.push(`${op} ${label}: expected ${want.join('/')} got ${res.status} ${res.text.slice(0, 120)}`)
+      }
+    }
+  }
+  // 1) Read/project access
+  await checkStatus('viewProject', undefined, 'GET', `/projects/${projectId}`, undefined, { owner: [200], editor: [200], reviewer: [200], viewer: [200], nonmember: [404], removed: [404], anonymous: [401] })
+  await checkStatus('viewFile', undefined, 'GET', `/projects/${projectId}/files/secret.txt`, undefined, { owner: [200], editor: [200], reviewer: [200], viewer: [200], nonmember: [404], removed: [404], anonymous: [401] })
+  // 2) Write/delete
+  for (const [label, act] of visitorRoles) {
+    const res = await statusOf(act, 'PUT', `/projects/${projectId}/files/matrix-${label}.tex`, 'written by ' + label, { 'content-type': 'text/plain' })
+    matrix.writeFile ??= {}; matrix.writeFile[label] = res.status
+  }
+  // delete unique file created by owner for each action is expensive; use one temp file + unauthorized attempts first then owner delete
+  for (const [label, act] of visitorRoles) {
+    const temp = `to-delete-${label}.tex`
+    await putFile(env, owner.jar, projectId, temp, 'delete me')
+    const res = await statusOf(act, 'DELETE', `/projects/${projectId}/files/${temp}`)
+    matrix.deleteFile ??= {}; matrix.deleteFile[label] = res.status
+  }
+  // 3) Download/compile/build view
+  await checkStatus('downloadZip', undefined, 'GET', `/projects/${projectId}/download.zip`, undefined, { owner: [200], editor: [200], reviewer: [200], viewer: [200], nonmember: [404], removed: [404], anonymous: [401] })
+  const ownerCompile = await compile(env, owner.jar, projectId, {})
+  const viewerCompile = await compile(env, viewer.jar, projectId, {})
+  const nonmemberCompile = await compile(env, nonmember.jar, projectId, {})
+  const anonCompile = await api(env, undefined, 'POST', `/projects/${projectId}/compile`, { json: {} })
+  matrix.compile = { owner: ownerCompile.status, viewer: viewerCompile.status, nonmember: nonmemberCompile.status, anonymous: anonCompile.status }
+  const buildId = ownerCompile.body?.buildId
+  if (buildId) await checkStatus('viewBuildPdf', undefined, 'GET', `/projects/${projectId}/builds/${buildId}/output.pdf`, undefined, { owner: [200], editor: [200], reviewer: [200], viewer: [200], nonmember: [404], removed: [404], anonymous: [401] })
+  // 4) Comments: all members including viewer may comment; nonmembers do not see project
+  const commentPayload = { docId, start: relStart, end: relEnd, content: 'security matrix comment' }
+  for (const [label, act] of visitorRoles) {
+    const res = await statusOf(act, 'POST', `/projects/${projectId}/review/threads`, { ...commentPayload, content: `comment by ${label}` })
+    matrix.commentCreate ??= {}; matrix.commentCreate[label] = res.status
+  }
+  const allThreads = await json<any>(env, owner.jar, 'GET', `/projects/${projectId}/review`)
+  const ownerThread = allThreads.threads.find((t: any) => t.messages?.[0]?.content === 'comment by owner') ?? allThreads.threads[0]
+  if (ownerThread) {
+    for (const [label, act] of visitorRoles) {
+      const res = await statusOf(act, 'POST', `/projects/${projectId}/review/threads/${ownerThread.id}/messages`, { content: `reply by ${label}` })
+      matrix.commentReply ??= {}; matrix.commentReply[label] = res.status
+    }
+  }
+  // 5) Track toggle + project settings
+  for (const [label, act] of visitorRoles) {
+    const r1 = await statusOf(act, 'PUT', `/projects/${projectId}/review/track-changes`, { everyone: false, users: [] })
+    matrix.trackToggle ??= {}; matrix.trackToggle[label] = r1.status
+    const r2 = await statusOf(act, 'PATCH', `/projects/${projectId}`, { autoRoot: true })
+    matrix.projectSettings ??= {}; matrix.projectSettings[label] = r2.status
+  }
+  // 6) History
+  await checkStatus('historyList', undefined, 'GET', `/projects/${projectId}/history?limit=20`, undefined, { owner: [200], editor: [200], reviewer: [200], viewer: [200], nonmember: [404], removed: [404], anonymous: [401] })
+  for (const [label, act] of visitorRoles) {
+    const r1 = await statusOf(act, 'POST', `/projects/${projectId}/history/commit`, { message: 'matrix commit by ' + label })
+    matrix.historyCommit ??= {}; matrix.historyCommit[label] = r1.status
+    const r2 = await statusOf(act, 'POST', `/projects/${projectId}/history/labels`, { name: 'matrix-label-' + label })
+    matrix.historyLabel ??= {}; matrix.historyLabel[label] = r2.status
+  }
+  // 7) Members list / add / role / transfer
+  await checkStatus('membersList', undefined, 'GET', `/projects/${projectId}/members`, undefined, { owner: [200], editor: [200], reviewer: [200], viewer: [200], nonmember: [404], removed: [404], anonymous: [401] })
+  for (const [label, act] of visitorRoles) {
+    if (label === 'owner') continue
+    const r = await statusOf(act, 'POST', `/projects/${projectId}/members`, { email: otherOwner.email, role: 'viewer' })
+    matrix.membersAdd ??= {}; matrix.membersAdd[label] = r.status
+  }
+  // Owner add + remove outsider, and ownership transfer protection on a temporary project.
+  const addOut = await statusOf(owner, 'POST', `/projects/${projectId}/members`, { email: otherOwner.email, role: 'viewer' })
+  matrix.membersAdd.owner = addOut.status
+  const addedMember = (await json<any[]>(env, owner.jar, 'GET', `/projects/${projectId}/members`)).find(m => m.email === otherOwner.email)
+  const removeOut = addedMember ? await statusOf(owner, 'DELETE', `/projects/${projectId}/members/${addedMember.userId}`) : { status: 0 }
+  matrix.ownerAddRemoveMember = { add: addOut.status, remove: removeOut.status }
+  const tempProject = await createProject(env, owner.jar, 'TransferSecurity ' + runId, { 'main.tex': article })
+  await addMember(env, owner, tempProject, otherOwner, 'editor')
+  await addMember(env, owner, tempProject, editor, 'editor')
+  await addMember(env, owner, tempProject, viewer, 'viewer')
+  const transferEditor = await statusOf(editor, 'POST', `/projects/${tempProject}/transfer`, { userId: otherOwner.id })
+  const transferViewer = await statusOf(viewer, 'POST', `/projects/${tempProject}/transfer`, { userId: otherOwner.id })
+  const transferOwner = await statusOf(owner, 'POST', `/projects/${tempProject}/transfer`, { userId: otherOwner.id })
+  const transferred = await json<any>(env, otherOwner.jar, 'GET', `/projects/${tempProject}`)
+  const oldOwnerRole = (await json<any[]>(env, otherOwner.jar, 'GET', `/projects/${tempProject}/members`)).find(m => m.email === owner.email)?.role
+  matrix.ownershipTransfer = { editorAttempt: transferEditor.status, viewerAttempt: transferViewer.status, ownerAttempt: transferOwner.status, newOwnerRole: transferred.role, oldOwnerRole }
+  // 8) Review decisions: create one suggestion each by reviewer and editor via WebSocket.
+  const reviewerClient = await connectCollab(env, reviewer.cookie(), projectId, docId)
+  await waitFor(() => (reviewerClient.provider as any).unsyncedChanges === 0, 'reviewer initial ack', { timeoutMs: 10_000, intervalMs: 5 })
+  const editorClient = await connectCollab(env, editor.cookie(), projectId, docId)
+  await waitFor(() => (editorClient.provider as any).unsyncedChanges === 0, 'editor initial ack', { timeoutMs: 10_000, intervalMs: 5 })
+  const endAt = ownerDoc.text.length
+  applyTrackedEdits(reviewerClient.doc, [{ fromA: endAt, toA: endAt, insert: 'REVIEWER_SUGGESTION_SECURITY' }], reviewer.id, Date.now())
+  applyTrackedEdits(editorClient.doc, [{ fromA: endAt, toA: endAt, insert: 'EDITOR_SUGGESTION_SECURITY' }], editor.id, Date.now())
+  await waitFor(() => (reviewerClient.provider as any).unsyncedChanges === 0, 'reviewer suggestion ack', { timeoutMs: 10_000, intervalMs: 5 })
+  await waitFor(() => (editorClient.provider as any).unsyncedChanges === 0, 'editor suggestion ack', { timeoutMs: 10_000, intervalMs: 5 })
+  await waitFor(() => ownerDoc.text.toString().includes('REVIEWER_SUGGESTION_SECURITY') && ownerDoc.text.toString().includes('EDITOR_SUGGESTION_SECURITY'), 'owner sees suggestions', { timeoutMs: 10_000, intervalMs: 20 })
+  const stateWithChanges = await json<any>(env, owner.jar, 'GET', `/projects/${projectId}/review`)
+  const revSug = stateWithChanges.changes.find((c: any) => c.text === 'REVIEWER_SUGGESTION_SECURITY')
+  const edSug = stateWithChanges.changes.find((c: any) => c.text === 'EDITOR_SUGGESTION_SECURITY')
+  matrix.reviewDecide = {}
+  for (const [label, act] of visitorRoles) {
+    if (label === 'owner' || label === 'editor') continue
+    const res = await statusOf(act, 'POST', `/projects/${projectId}/review/changes/accept`, { ids: [revSug?.id ?? 'missing'] })
+    matrix.reviewDecide[label] = res.status
+  }
+  const reviewerOther = await statusOf(reviewer, 'POST', `/projects/${projectId}/review/changes/accept`, { ids: [edSug?.id ?? 'missing'] })
+  const viewerDecide = matrix.reviewDecide.viewer
+  const ownerDecide = await statusOf(owner, 'POST', `/projects/${projectId}/review/changes/accept`, { ids: [revSug?.id ?? 'missing'] })
+  matrix.reviewDecide.owner = ownerDecide.status
+  const ownerUndo = ownerDecide.status === 200 && ownerDecide.text ? await statusOf(owner, 'POST', `/projects/${projectId}/review/changes/undo`, { undoId: JSON.parse(ownerDecide.text).undoId }) : null
+  const editorReject = await statusOf(editor, 'POST', `/projects/${projectId}/review/changes/reject`, { ids: [edSug?.id ?? 'missing'] })
+  matrix.reviewDecide.editor = editorReject.status
+  matrix.reviewDecideDetail = { reviewerOtherEditorSuggestion: reviewerOther.status, viewerAccept: viewerDecide, ownerAccept: ownerDecide.status, ownerUndo: ownerUndo?.status, editorReject: editorReject.status }
+  await reviewerClient.close(); await editorClient.close()
+  // 9) Git bridge permissions for each role.
+  const gitChecks: Record<string, any> = {}
+  const tokens: Record<string, any> = {}
+  for (const [label, act] of [['owner', owner], ['editor', editor], ['reviewer', reviewer], ['viewer', viewer], ['nonmember', nonmember]] as const) {
+    const tokenRes = await api(env, act.jar, 'POST', '/me/git-tokens', { json: { name: 'sec-' + label, uses: ['git'], projectIds: [projectId] } })
+    if (tokenRes.ok) tokens[label] = await tokenRes.json()
+    else gitChecks[label + 'TokenCreate'] = tokenRes.status
+  }
+  const adminTokenTry = await statusOf(admin, 'POST', '/me/git-tokens', { name: 'admin-probe', uses: ['git'], projectIds: [projectId] })
+  const readOnlyToken = await json<any>(env, owner.jar, 'POST', '/me/git-tokens', { name: 'read-only', uses: ['git'], projectIds: [projectId], readOnly: true })
+  const gitUrl = (service: string) => `${env.base}/api/git/${projectId}.git/info/refs?service=git-${service}-pack`
+  const basic = (user: string, token: string) => `Basic ${Buffer.from(`git:${token}`).toString('base64')}`
+  for (const label of ['owner', 'editor', 'reviewer', 'viewer', 'nonmember']) {
+    if (!tokens[label]) continue
+    const read = await fetch(gitUrl('upload'), { headers: { authorization: basic('git', tokens[label].token) } })
+    await read.body?.cancel()
+    const write = await fetch(gitUrl('receive'), { headers: { authorization: basic('git', tokens[label].token) } })
+    await write.body?.cancel()
+    gitChecks[label] = { read: read.status, write: write.status }
+  }
+  const roRead = await fetch(gitUrl('upload'), { headers: { authorization: basic('git', readOnlyToken.token) } }); await roRead.body?.cancel()
+  const roWrite = await fetch(gitUrl('receive'), { headers: { authorization: basic('git', readOnlyToken.token) } }); await roWrite.body?.cancel()
+  const anonRead = await fetch(gitUrl('upload')); await anonRead.body?.cancel()
+  gitChecks.readOnlyToken = { read: roRead.status, write: roWrite.status }
+  gitChecks.anonymousRead = anonRead.status
+  gitChecks.adminTokenCreate = adminTokenTry.status
+  matrix.gitBridge = gitChecks
+  // 10) AI session read boundary and MCP token auth/origin.
+  const aiSessionStatuses: Record<string, number> = {}
+  for (const [label, act] of visitorRoles) {
+    const res = await statusOf(act, 'GET', `/projects/${projectId}/ai/session`)
+    matrix.aiSessionRead ??= {}; matrix.aiSessionRead[label] = res.status
+  }
+  const aiAdminAdmin = await statusOf(admin, 'GET', '/admin/ai')
+  const aiAdminOwner = await statusOf(owner, 'GET', '/admin/ai')
+  const skillListOwner = await statusOf(owner, 'GET', '/me/ai/skills')
+  const skillListAnon = await statusOf(undefined, 'GET', '/me/ai/skills')
+  matrix.aiBoundary = { aiAdminAdmin: aiAdminAdmin.status, aiAdminOwner: aiAdminOwner.status, skillListOwner: skillListOwner.status, skillListAnon: skillListAnon.status, note: 'No AI provider is configured in the validation stack; session endpoints return 403 no-access/no-provider for members while non-members/anon are rejected first.' }
+  const noMcp = await fetch(env.base + '/api/mcp', { method: 'POST', headers: { 'content-type': 'application/json', origin: env.base }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) })
+  await noMcp.body?.cancel()
+  const mcpToken = await json<any>(env, owner.jar, 'POST', '/me/git-tokens', { name: 'mcp-sec', uses: ['mcp'], projectIds: [projectId] })
+  const evilMcp = await fetch(env.base + '/api/mcp', { method: 'POST', headers: { 'content-type': 'application/json', origin: 'http://evil.invalid', authorization: `Bearer ${mcpToken.token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) })
+  const evilBody = await evilMcp.text()
+  const goodMcp = await fetch(env.base + '/api/mcp', { method: 'POST', headers: { 'content-type': 'application/json', origin: env.base, authorization: `Bearer ${mcpToken.token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) })
+  const goodBody = await goodMcp.text()
+  try { await goodMcp.body?.cancel() } catch { /* consumed */ }
+  matrix.mcp = { noToken: noMcp.status, evilOrigin: evilMcp.status, evilBody: evilBody.slice(0, 120), goodStatus: goodMcp.status, goodTools: (() => { try { return JSON.parse(goodBody).result?.tools?.map((t: any) => t.name) } catch { return null } })() }
+  // 11) WebSocket enforcement: viewer read-only, reviewer suggestion-only, live role downgrade/removal.
+  const wsTokens: Record<string, any> = {}
+  const viewerClient = await connectCollab(env, viewer.cookie(), projectId, docId)
+  await waitFor(() => (viewerClient.provider as any).unsyncedChanges === 0, 'viewer ws initial', { timeoutMs: 10_000, intervalMs: 5 })
+  viewerClient.doc.transact(() => viewerClient.text.insert(0, '% VIEWER_RAW_EDIT\n'))
+  await sleep(500)
+  wsTokens.viewerRawEditRejected = !ownerDoc.text.toString().includes('VIEWER_RAW_EDIT')
+  await viewerClient.close()
+  let reviewerRefusal = ''
+  const reviewerRaw = await connectCollab(env, reviewer.cookie(), projectId, docId, { onClose: reason => { reviewerRefusal = reason } })
+  await waitFor(() => (reviewerRaw.provider as any).unsyncedChanges === 0, 'reviewer raw initial', { timeoutMs: 10_000, intervalMs: 5 })
+  reviewerRaw.doc.transact(() => reviewerRaw.text.insert(0, '% REVIEWER_UNTRACKED\n'))
+  await sleep(700)
+  wsTokens.reviewerUntrackedRejected = !ownerDoc.text.toString().includes('REVIEWER_UNTRACKED')
+  wsTokens.reviewerCloseReason = reviewerRefusal
+  await reviewerRaw.close().catch(() => {})
+  // Live downgrade editor -> viewer closes existing connection and denies further writes.
+  let editorCloseReason = ''
+  const liveEditor = await connectCollab(env, editor.cookie(), projectId, docId, { onClose: reason => { editorCloseReason = reason } })
+  await waitFor(() => (liveEditor.provider as any).unsyncedChanges === 0, 'live editor initial', { timeoutMs: 10_000, intervalMs: 5 })
+  const editorMember = (await json<any[]>(env, owner.jar, 'GET', `/projects/${projectId}/members`)).find(m => m.email === editor.email)
+  const downgrade = await statusOf(owner, 'PATCH', `/projects/${projectId}/members/${editorMember.userId}`, { role: 'viewer' })
+  await waitFor(() => editorCloseReason !== '', 'editor close on downgrade', { timeoutMs: 10_000, intervalMs: 50 }).catch(() => {})
+  await sleep(300)
+  await liveEditor.close().catch(() => {})
+  const viewerAsFormerEditor = await connectCollab(env, editor.cookie(), projectId, docId)
+  await waitFor(() => (viewerAsFormerEditor.provider as any).unsyncedChanges === 0, 'former editor viewer initial', { timeoutMs: 10_000, intervalMs: 5 })
+  viewerAsFormerEditor.doc.transact(() => viewerAsFormerEditor.text.insert(0, '% FORMER_EDITOR_WRITE\n'))
+  await sleep(600)
+  wsTokens.liveDowngrade = { closeReason: editorCloseReason, patchStatus: downgrade.status, writeAfterDowngradeRejected: !ownerDoc.text.toString().includes('FORMER_EDITOR_WRITE') }
+  await viewerAsFormerEditor.close()
+  const restoreRole = await statusOf(owner, 'PATCH', `/projects/${projectId}/members/${editorMember.userId}`, { role: 'editor' })
+  wsTokens.roleRestored = restoreRole.status
+  // Live removal closes connection and blocks reconnect/API.
+  let removedCloseReason = ''
+  const liveRemovedDocId = await resolveDoc(env, owner.jar, projectId, 'main.tex')
+  const liveRemovedClient = await connectCollab(env, liveRemoved.cookie(), projectId, liveRemovedDocId, { onClose: reason => { removedCloseReason = reason } })
+  await waitFor(() => (liveRemovedClient.provider as any).unsyncedChanges === 0, 'live removed initial', { timeoutMs: 10_000, intervalMs: 5 })
+  const liveRemovedMember = (await json<any[]>(env, owner.jar, 'GET', `/projects/${projectId}/members`)).find(m => m.email === liveRemoved.email)
+  const removeResp = await statusOf(owner, 'DELETE', `/projects/${projectId}/members/${liveRemovedMember.userId}`)
+  await waitFor(() => removedCloseReason !== '', 'live removed close', { timeoutMs: 10_000, intervalMs: 50 }).catch(() => {})
+  await sleep(300)
+  await liveRemovedClient.close().catch(() => {})
+  let reconnectRejected = false
+  try {
+    await connectCollab(env, liveRemoved.cookie(), projectId, docId, { timeoutMs: 4000 })
+  } catch { reconnectRejected = true }
+  const removedApi = await statusOf(liveRemoved, 'GET', `/projects/${projectId}`)
+  wsTokens.liveRemoval = { closeReason: removedCloseReason, removeStatus: removeResp.status, reconnectRejected, apiStatus: removedApi.status }
+  matrix.websocket = wsTokens
+  // 12) Cross-project isolation.
+  const otherProject = await createProject(env, otherOwner.jar, 'OtherSecret ' + runId, { 'main.tex': 'OTHER_PROJECT_SECRET' })
+  const isolationStatuses: Record<string, number> = {}
+  for (const [name, act] of [['owner', owner], ['editor', editor], ['reviewer', reviewer], ['viewer', viewer]] as const) {
+    const r = await statusOf(act, 'GET', `/projects/${otherProject}/files/main.tex`)
+    isolationStatuses[name] = r.status
+  }
+  const otherCompile = await statusOf(nonmember, 'GET', `/projects/${otherProject}/files/main.tex`)
+  isolationStatuses.nonmember = otherCompile.status
+  matrix.projectIsolation = isolationStatuses
+  // 13) Header/CSRF/path/traversal/SVG safety checks.
+  const health = await fetch(env.base + '/api/health')
+  const healthHeaders = Object.fromEntries(health.headers.entries()); await health.body?.cancel()
+  const root = await fetch(env.base + '/')
+  const rootHeaders = Object.fromEntries(root.headers.entries()); await root.body?.cancel()
+  const headerChecks: any = {
+    xContentTypeOptions: healthHeaders['x-content-type-options'], xFrameOptions: healthHeaders['x-frame-options'], referrerPolicy: healthHeaders['referrer-policy'],
+    pageCsp: rootHeaders['content-security-policy'], pageHasUnsafeEval: /'unsafe-eval'/.test(rootHeaders['content-security-policy'] ?? ''),
+    pageHasUnsafeInlineScript: /script-src[^;]*'unsafe-inline'/.test(rootHeaders['content-security-policy'] ?? ''),
+    corsAllowOrigin: healthHeaders['access-control-allow-origin'] ?? null,
+  }
+  // File user content (SVG) must be sandboxed.
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'
+  await putFile(env, owner.jar, projectId, 'xss.svg', svg)
+  const svgRes = await getFile(env, owner.jar, projectId, 'xss.svg')
+  const svgHeaders = Object.fromEntries(svgRes.headers.entries()); await svgRes.body?.cancel()
+  headerChecks.svgCsp = svgHeaders['content-security-policy']; headerChecks.svgNosniff = svgHeaders['x-content-type-options']
+  // Path traversal rejection.
+  const traversal = await fetch(`${env.base}/api/projects/${projectId}/files/..%2f..%2fetc%2fpasswd`, { headers: { cookie: jarCookie(owner.jar) } })
+  const traversalBody = await traversal.text()
+  headerChecks.traversalStatus = traversal.status
+  // Zip slip archive rejected (build a zip with ../ path rewrite like the unit test).
+  const zip = new yazl.ZipFile()
+  zip.addBuffer(Buffer.from('evil'), 'aa/evil.tex')
+  zip.end()
+  const zipBuf: Buffer = await new Promise((resolve, reject) => {
+    const chunks: Buffer[] = []
+    zip.outputStream.on('data', (c: Buffer) => chunks.push(c))
+    zip.outputStream.on('end', () => resolve(Buffer.concat(chunks)))
+    zip.outputStream.on('error', reject)
+  })
+  const evilZip = Buffer.from(zipBuf.toString('latin1').replaceAll('aa/evil.tex', '../evil.tex'), 'latin1')
+  const zipRes = await api(env, owner.jar, 'POST', `/projects/import?name=evil-${runId}`, { body: evilZip, headers: { 'content-type': 'application/zip' } })
+  const zipBody = await zipRes.text()
+  headerChecks.zipSlipStatus = zipRes.status
+  headerChecks.zipSlipBody = zipBody.slice(0, 150)
+  // Cross-origin sign-in must be rejected by better-auth origin checking.
+  const csrfEmail = `csrf+${runId}@validation.test`
+  const csrfUser = await inviteUser(env, admin, csrfEmail, 'Correct-horse-10', { name: 'CSRF' })
+  await api(env, csrfUser.jar, 'POST', '/auth/sign-out', { json: {} }).catch(() => {})
+  const evilSignIn = await rawSignIn(env, csrfEmail, 'Correct-horse-10', 'http://evil.invalid')
+  const evilSignInBody = await evilSignIn.text()
+  headerChecks.crossOriginSignInStatus = evilSignIn.status
+  headerChecks.crossOriginSignInBody = evilSignInBody.slice(0, 120)
+  // Cookie flags from a normal sign-in (do not print the cookie value).
+  const loginRes = await rawSignIn(env, csrfEmail, 'Correct-horse-10')
+  const cookies = (loginRes.headers as any).getSetCookie?.() ?? []
+  await loginRes.body?.cancel()
+  headerChecks.cookieFlags = cookies.map((c: string) => ({
+    httpOnly: /;\s*HttpOnly/i.test(c), sameSite: /;\s*SameSite=([^;]+)/i.exec(c)?.[1] ?? null, secure: /;\s*Secure/i.test(c), path: /;\s*Path=([^;]+)/i.exec(c)?.[1] ?? null,
+  }))
+  matrix.headers = headerChecks
+  report.sections.permissionMatrix = matrix
+
+  const matrixOk = (() => {
+    const expectM = {
+      viewProject: { owner: [200], editor: [200], reviewer: [200], viewer: [200], nonmember: [404], removed: [404], adminNonMember: [404], anonymous: [401] },
+      viewFile: { owner: [200], editor: [200], reviewer: [200], viewer: [200], nonmember: [404], removed: [404], adminNonMember: [404], anonymous: [401] },
+      writeFile: { owner: [204], editor: [204], reviewer: [403], viewer: [403], nonmember: [404], removed: [404], adminNonMember: [404], anonymous: [401] },
+      deleteFile: { owner: [204], editor: [204], reviewer: [403], viewer: [403], nonmember: [404], removed: [404], adminNonMember: [404], anonymous: [401] },
+      downloadZip: { owner: [200], editor: [200], reviewer: [200], viewer: [200], nonmember: [404], removed: [404], adminNonMember: [404], anonymous: [401] },
+      viewBuildPdf: { owner: [200], editor: [200], reviewer: [200], viewer: [200], nonmember: [404], removed: [404], adminNonMember: [404], anonymous: [401] },
+      commentCreate: { owner: [201], editor: [201], reviewer: [201], viewer: [201], nonmember: [404], removed: [404], adminNonMember: [404], anonymous: [401] },
+      commentReply: { owner: [200], editor: [200], reviewer: [200], viewer: [200], nonmember: [404], removed: [404], adminNonMember: [404], anonymous: [401] },
+      trackToggle: { owner: [200], editor: [200], reviewer: [403], viewer: [403], nonmember: [404], removed: [404], adminNonMember: [404], anonymous: [401] },
+      projectSettings: { owner: [200], editor: [200], reviewer: [403], viewer: [403], nonmember: [404], removed: [404], adminNonMember: [404], anonymous: [401] },
+      historyList: { owner: [200], editor: [200], reviewer: [200], viewer: [200], nonmember: [404], removed: [404], adminNonMember: [404], anonymous: [401] },
+      historyCommit: { owner: [200], editor: [200], reviewer: [403], viewer: [403], nonmember: [404], removed: [404], adminNonMember: [404], anonymous: [401] },
+      historyLabel: { owner: [201], editor: [201], reviewer: [403], viewer: [403], nonmember: [404], removed: [404], adminNonMember: [404], anonymous: [401] },
+      membersList: { owner: [200], editor: [200], reviewer: [200], viewer: [200], nonmember: [404], removed: [404], adminNonMember: [404], anonymous: [401] },
+      membersAdd: { owner: [201], editor: [403], reviewer: [403], viewer: [403], nonmember: [404], removed: [404], adminNonMember: [404], anonymous: [401] },
+    } as Record<string, Record<string, number[]>>
+    for (const [op, expected] of Object.entries(expectM)) {
+      for (const [label, want] of Object.entries(expected)) {
+        if (!want.includes(matrix[op]?.[label])) return false
+      }
+    }
+    return true
+  })()
+  check('HTTP project role permission matrix matches product contract', matrixOk && ownerCompile.status === 200 && viewerCompile.status === 200 && nonmemberCompile.status === 404 && anonCompile.status === 401 && matrix.aiSessionRead.nonmember === 404 && matrix.aiSessionRead.removed === 404 && matrix.aiSessionRead.adminNonMember === 404 && matrix.aiSessionRead.anonymous === 401 && matrix.aiBoundary.aiAdminAdmin === 200 && matrix.aiBoundary.aiAdminOwner === 403 && (matrix.aiBoundary.skillListOwner === 200 || matrix.aiBoundary.skillListOwner === 403) && matrix.aiBoundary.skillListAnon === 401, { matrixOk, compile: matrix.compile, ai: { aiSession: matrix.aiSessionRead, boundary: matrix.aiBoundary } })
+  check('review decisions: viewer/editor-other boundaries and owner/editor actions match contract', matrix.reviewDecide.owner === 200 && matrix.reviewDecide.editor === 200 && matrix.reviewDecide.reviewer === 403 && matrix.reviewDecide.viewer === 403 && matrix.reviewDecide.nonmember === 404 && matrix.reviewDecideDetail.reviewerOtherEditorSuggestion === 403 && matrix.reviewDecideDetail.ownerUndo === 200 && matrix.reviewDecideDetail.editorReject === 200, matrix.reviewDecideDetail)
+  check('member add/remove/transfer permissions', matrix.ownerAddRemoveMember.add === 201 && matrix.ownerAddRemoveMember.remove === 204 && matrix.ownershipTransfer.editorAttempt === 403 && matrix.ownershipTransfer.viewerAttempt === 403 && matrix.ownershipTransfer.ownerAttempt === 204 && matrix.ownershipTransfer.newOwnerRole === 'owner' && matrix.ownershipTransfer.oldOwnerRole === 'editor', matrix.ownershipTransfer)
+  check('Git bridge permissions (read all members; write owner/editor only; read-only token cannot push)', gitChecks.owner?.read === 200 && gitChecks.owner?.write === 200 && gitChecks.editor?.read === 200 && gitChecks.editor?.write === 200 && gitChecks.reviewer?.read === 200 && gitChecks.reviewer?.write === 403 && gitChecks.viewer?.read === 200 && gitChecks.viewer?.write === 403 && (gitChecks.nonmemberTokenCreate === 404 || gitChecks.nonmember?.read === 404) && gitChecks.readOnlyToken?.read === 200 && gitChecks.readOnlyToken?.write === 403 && gitChecks.anonymousRead === 401, gitChecks)
+  check('MCP requires token, rejects cross-origin, and valid token lists tools', matrix.mcp.noToken === 401 && matrix.mcp.evilOrigin === 403 && matrix.mcp.goodStatus === 200 && Array.isArray(matrix.mcp.goodTools), matrix.mcp)
+  check('WebSocket enforces viewer/reviewer rules and live role downgrade/removal', wsTokens.viewerRawEditRejected && wsTokens.reviewerUntrackedRejected && wsTokens.liveDowngrade.patchStatus === 204 && wsTokens.liveDowngrade.closeReason !== '' && wsTokens.liveDowngrade.writeAfterDowngradeRejected && wsTokens.liveRemoval.removeStatus === 204 && wsTokens.liveRemoval.closeReason !== '' && wsTokens.liveRemoval.reconnectRejected && wsTokens.liveRemoval.apiStatus === 404, wsTokens)
+  check('cross-project isolation denies non-members on all roles', Object.values(matrix.projectIsolation).every(s => s === 404), matrix.projectIsolation)
+  check('security headers, user-content sandbox, path traversal, zip-slip and CSRF origin checks', headerChecks.xContentTypeOptions === 'nosniff' && headerChecks.xFrameOptions === 'DENY' && headerChecks.referrerPolicy === 'same-origin' && headerChecks.pageHasUnsafeEval === false && headerChecks.pageHasUnsafeInlineScript === false && headerChecks.corsAllowOrigin === null && /sandbox/.test(headerChecks.svgCsp ?? '') && headerChecks.svgNosniff === 'nosniff' && headerChecks.traversalStatus >= 400 && headerChecks.zipSlipStatus >= 400 && headerChecks.crossOriginSignInStatus === 403 && loginRes.ok && headerChecks.cookieFlags.length > 0 && headerChecks.cookieFlags.every((f: any) => f.httpOnly && f.sameSite === 'Lax' && f.path === '/'), headerChecks)
+
+  // 14) Account lifecycle: logout, session expiry, password change, suspend, delete.
+  async function freshAccount(tag: string, password = 'Correct-horse-11') {
+    const email = `${tag}+${runId}@validation.test`
+    const user = await inviteUser(env, admin, email, password, { name: tag })
+    return { user, email, password }
+  }
+  const logoutAcc = await freshAccount('logout')
+  await api(env, logoutAcc.user.jar, 'POST', '/auth/sign-out', { json: {} })
+  const afterLogout = await statusOf(logoutAcc.user, 'GET', '/projects')
+  const expiryAcc = await freshAccount('expiry')
+  const pg = await (await import('./lib.ts')).openPg(env)
+  await pg.query(`update session set expires_at = now() - interval '1 hour' where user_id = $1`, [expiryAcc.user.id])
+  const afterExpiry = await statusOf(expiryAcc.user, 'GET', '/projects')
+  await pg.end()
+  const pwAcc = await freshAccount('password')
+  const secondSession = await signIn(env, pwAcc.email, pwAcc.password)
+  const changePw = await statusOf(pwAcc.user, 'POST', '/auth/change-password', { currentPassword: pwAcc.password, newPassword: 'Correct-horse-12', revokeOtherSessions: true })
+  const oldSessionAfterPw = await statusOf(pwAcc.user, 'GET', '/projects')
+  const secondSessionAfterPw = await statusOf(secondSession, 'GET', '/projects')
+  const newLogin = await rawSignIn(env, pwAcc.email, 'Correct-horse-12')
+  const suspendAcc = await freshAccount('suspend')
+  const suspendRes = await statusOf(admin, 'PUT', `/admin/users/${suspendAcc.user.id}/suspended`, { suspended: true })
+  const suspendedSession = await statusOf(suspendAcc.user, 'GET', '/projects')
+  const suspendedLogin = await rawSignIn(env, suspendAcc.email, suspendAcc.password)
+  const suspendedLoginBody = await suspendedLogin.text()
+  const unsuspendRes = await statusOf(admin, 'PUT', `/admin/users/${suspendAcc.user.id}/suspended`, { suspended: false })
+  const deleteAcc = await freshAccount('delete')
+  const delProject = await createProject(env, deleteAcc.user.jar, 'DeleteMe ' + runId, { 'main.tex': article })
+  const deleteRes = await statusOf(admin, 'DELETE', `/admin/users/${deleteAcc.user.id}`)
+  const deletedSession = await statusOf(deleteAcc.user, 'GET', '/projects')
+  const deletedFilesExists = await fs.access(path.join(env.dataDir, 'data', 'projects', delProject)).then(() => true, () => false)
+  report.sections.accountLifecycle = {
+    logoutAfterStatus: afterLogout.status, expiredSessionStatus: afterExpiry.status,
+    passwordChange: { status: changePw.status, originalSessionAfter: oldSessionAfterPw.status, secondSessionAfter: secondSessionAfterPw.status, newPasswordLogin: newLogin.status },
+    suspend: { status: suspendRes.status, existingSessionAfter: suspendedSession.status, loginStatus: suspendedLogin.status, loginBody: suspendedLoginBody.slice(0, 120), unsuspend: unsuspendRes.status },
+    deletion: { status: deleteRes.status, existingSessionAfter: deletedSession.status, ownedProjectFilesStillExist: deletedFilesExists },
+  }
+  const life = report.sections.accountLifecycle
+  check('logout and expired sessions are rejected', life.logoutAfterStatus === 401 && life.expiredSessionStatus === 401, { logout: life.logoutAfterStatus, expired: life.expiredSessionStatus })
+  check('password change with revokeOtherSessions keeps current session, signs out the other session, and accepts new password', life.passwordChange.status === 200 && life.passwordChange.originalSessionAfter === 200 && life.passwordChange.secondSessionAfter === 401 && life.passwordChange.newPasswordLogin === 200, life.passwordChange)
+  check('suspending account signs out sessions; deleting removes owned project files', life.suspend.status === 204 && life.suspend.existingSessionAfter === 401 && life.suspend.loginStatus >= 400 && life.suspend.unsuspend === 204 && life.deletion.status === 204 && life.deletion.existingSessionAfter === 401 && !life.deletion.ownedProjectFilesStillExist, { suspend: life.suspend, deletion: life.deletion })
+
+  // 15) Compiler and deployment isolation inspection.
+  const inspect = async (service: string) => JSON.parse((await docker(['inspect', containerName(env, service as any)])).stdout)[0]
+  const [srv, cmp, pgI, vk] = await Promise.all([inspect('server'), inspect('compiler'), inspect('postgres'), inspect('valkey')])
+  const compilerNetworks = Object.keys(cmp.NetworkSettings.Networks)
+  const serverNetworks = Object.keys(srv.NetworkSettings.Networks)
+  const postgresNetworks = Object.keys(pgI.NetworkSettings.Networks)
+  const valkeyNetworks = Object.keys(vk.NetworkSettings.Networks)
+  const compilerEnv = (await docker(['exec', compiler, 'env'])).stdout.split('\n')
+  const serverEnvNames = (await docker(['exec', server, 'env'])).stdout.split('\n').map(l => l.split('=')[0])
+  const postgresPublished = Object.keys(pgI.NetworkSettings.Ports ?? {}).map(k => pgI.NetworkSettings.Ports[k]?.[0]?.HostPort).filter(Boolean)
+  const valkeyPublished = Object.keys(vk.NetworkSettings.Ports ?? {}).map(k => vk.NetworkSettings.Ports[k]?.[0]?.HostPort).filter(Boolean)
+  const compilerPostgres = await docker(['exec', compiler, 'node', '-e', "fetch('http://postgres:5432',{signal:AbortSignal.timeout(2500)}).then(()=>console.log('reachable')).catch(e=>console.log('blocked:'+(e.cause?.code||e.code||e.message)))"], { allowFailure: true, timeout: 8000 })
+  const compilerInternet = await docker(['exec', compiler, 'node', '-e', "fetch('https://example.com',{signal:AbortSignal.timeout(2500)}).then(r=>console.log('reachable:'+r.status)).catch(e=>console.log('blocked:'+(e.cause?.code||e.code||e.message)))"], { allowFailure: true, timeout: 8000 })
+  const backendNetworkName = Object.keys(cmp.NetworkSettings.Networks)[0] ?? ''
+  const backendInternal = backendNetworkName ? JSON.parse((await docker(['network', 'inspect', backendNetworkName])).stdout)[0]?.Internal === true : false
+  // Benign cross-project file read attempt through TeX from a build.
+  const readAttemptProject = await createProject(env, owner.jar, 'SandboxReadAttempt ' + runId, { 'main.tex': '\\documentclass{article}\n\\begin{document}\n\\input{/data/.secret}\n\\input{/etc/passwd}\n\\end{document}\n' })
+  const readAttempt = await compile(env, owner.jar, readAttemptProject, {})
+  // Cleanup temp project compile cache after deletion.
+  const cleanupProject = await createProject(env, owner.jar, 'CleanupSecurity ' + runId, { 'main.tex': article })
+  const cleanupCompile = await compile(env, owner.jar, cleanupProject, {})
+  const delCleanup = await statusOf(owner, 'DELETE', `/projects/${cleanupProject}`)
+  await sleep(1200)
+  const workExists = await docker(['exec', compiler, 'sh', '-c', `test -e /work/${cleanupProject} && echo yes || echo no`], { allowFailure: true }).then(r => r.stdout.trim() === 'yes')
+  const outputsExists = await fs.access(path.join(env.dataDir, 'data', 'outputs', cleanupProject)).then(() => true, () => false)
+  report.sections.compilerAndDeployment = {
+    networks: { compiler: compilerNetworks, server: serverNetworks, postgres: postgresNetworks, valkey: valkeyNetworks, backendInternal },
+    compilerHardening: { readOnlyRootfs: cmp.HostConfig.ReadonlyRootfs, user: cmp.Config.User, capDrop: cmp.HostConfig.CapDrop, capAdd: cmp.HostConfig.CapAdd, securityOpt: cmp.HostConfig.SecurityOpt, pidsLimit: cmp.HostConfig.PidsLimit, privileged: cmp.HostConfig.Privileged, binds: cmp.HostConfig.Binds, tmpfs: cmp.HostConfig.Tmpfs, dockerSocketMounted: [...(cmp.HostConfig.Binds ?? []), ...(srv.HostConfig.Binds ?? [])].some((b: string) => /docker\.sock/.test(b)) },
+    serverHardening: { user: srv.Config.User, privileged: srv.HostConfig.Privileged, readOnlyRootfs: srv.HostConfig.ReadonlyRootfs, binds: srv.HostConfig.Binds },
+    compilerEnv: { hasDatabaseUrl: compilerEnv.some(l => l.startsWith('DATABASE_URL=')), hasColtexSecret: compilerEnv.some(l => l.startsWith('COLTEX_SECRET=')), hasValkeyPassword: compilerEnv.some(l => l.startsWith('VALKEY_PASSWORD=')), hasPostgresPassword: compilerEnv.some(l => l.startsWith('POSTGRES_PASSWORD=')) },
+    serverEnvNames,
+    publishedPorts: { postgres: postgresPublished, valkey: valkeyPublished },
+    compilerNetworkProbe: { postgres: (compilerPostgres.stdout + compilerPostgres.stderr).trim(), postgresExit: compilerPostgres.code, internet: (compilerInternet.stdout + compilerInternet.stderr).trim(), internetExit: compilerInternet.code },
+    sandboxReadAttempt: { ok: readAttempt.ok, status: readAttempt.body?.status, diagnostics: readAttempt.body?.diagnostics?.map((d: any) => d.message).slice(0, 4) },
+    cleanupAfterDelete: { compileStatus: cleanupCompile.body?.status, deleteStatus: delCleanup.status, workDirStillExists: workExists, outputsDirStillExists: outputsExists },
+  }
+  const cd = report.sections.compilerAndDeployment
+  check('compiler is isolated on internal backend network without DB/secret access or internet', compilerNetworks.length === 1 && compilerNetworks[0]!.endsWith('_backend') && cd.networks.backendInternal && !cd.compilerEnv.hasDatabaseUrl && !cd.compilerEnv.hasColtexSecret && cd.compilerNetworkProbe.postgres.startsWith('blocked:') && cd.compilerNetworkProbe.internet.startsWith('blocked:') && !cd.compilerHardening.dockerSocketMounted && cd.compilerHardening.readOnlyRootfs === true && cd.compilerHardening.privileged === false && JSON.stringify(cd.compilerHardening.capDrop) === JSON.stringify(['ALL']) && cd.compilerHardening.pidsLimit === 512, cd)
+  check('sandboxed TeX cannot read server secret and deleted project compile caches are cleaned', readAttempt.body?.status === 'failure' && cd.cleanupAfterDelete.deleteStatus === 204 && !cd.cleanupAfterDelete.workDirStillExists && !cd.cleanupAfterDelete.outputsDirStillExists, { readAttempt: cd.sandboxReadAttempt, cleanup: cd.cleanupAfterDelete })
+
+  // 16) Login rate limiting last (throwaway account).
+  const rateEmail = `rate+${runId}@validation.test`
+  await inviteUser(env, admin, rateEmail, 'Correct-horse-13', { name: 'RateLimit' })
+  const rateStatuses: number[] = []
+  for (let i = 0; i < 6; i++) {
+    const res = await fetch(env.base + '/api/auth/sign-in/email', {
+      method: 'POST', headers: { 'content-type': 'application/json', origin: env.base }, body: JSON.stringify({ email: rateEmail, password: 'Wrong-password-1' }),
+    })
+    rateStatuses.push(res.status)
+    await res.body?.cancel()
+  }
+  report.sections.loginRateLimit = { statuses: rateStatuses }
+  check('repeated failed sign-ins are rate-limited', rateStatuses.includes(429), report.sections.loginRateLimit)
+
+  await ownerDoc.close().catch(() => {})
+  report.finishedAt = new Date().toISOString()
+  report.ok = report.errors.length === 0 && report.checks.every((c: any) => c.ok)
+  await fs.writeFile(outFile, JSON.stringify(report, null, 2))
+  console.log(JSON.stringify({ ok: report.ok, outFile, checks: report.checks.length, failed: report.checks.filter((c: any) => !c.ok).map((c: any) => c.name), errors: report.errors.length }))
+  setTimeout(() => process.exit(report.ok ? 0 : 1), 50).unref()
+  process.exit(report.ok ? 0 : 1)
+}
+
+await main()

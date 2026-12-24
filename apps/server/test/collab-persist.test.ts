@@ -1,6 +1,8 @@
 import { after, before, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as Y from 'yjs'
+import path from 'node:path'
+import { SaveJournal, contentHash } from '../src/collab/journal.ts'
 import { DocService } from '../src/collab/docs.ts'
 import { TEXT_KEY, commentsMap, relPos } from '@coltex/review'
 import { cookieFrom, createTestApp } from './helpers.ts'
@@ -74,6 +76,31 @@ describe('collaboration persistence', () => {
     }
     return { counts, reset, restore }
   }
+
+  test('redo restores the original item ids on either side of the file write', async () => {
+    for (const written of [false, true]) {
+      const original = 'initial text'
+      const { id, docId, doc, connection } = await openProject('Interrupted save', original)
+      const client = new Y.Doc()
+      Y.applyUpdate(client, Y.encodeStateAsUpdate(doc))
+      await connection.disconnect()
+      client.getText(TEXT_KEY).insert(0, 'new ')
+      const journal = new SaveJournal(path.join(t.dataDir, 'pending-saves'))
+      const docs = new DocService(t.db)
+      await journal.stage(id, docId, contentHash(original), Y.encodeStateAsUpdate(client))
+      if (written) await t.store.writeFile(id, 'main.tex', 'new ' + original)
+      await journal.recover(docs, t.store)
+      await journal.recover(docs, t.store)
+      const restarted = new Y.Doc()
+      Y.applyUpdate(restarted, (await docs.get(docId))!.state!)
+      assert.equal(restarted.getText(TEXT_KEY).toString(), 'new ' + original)
+      Y.applyUpdate(restarted, Y.encodeStateAsUpdate(client))
+      assert.equal(restarted.getText(TEXT_KEY).toString(), 'new ' + original)
+      assert.equal((await t.store.readFile(id, 'main.tex')).toString(), 'new ' + original)
+      client.destroy()
+      restarted.destroy()
+    }
+  })
 
   test('text saves skip full disk reads and metadata-only saves use verified storage versions', async () => {
     const { id, docId, connection, doc } = await openProject('Persist metadata', 'Line one\n' + 'content '.repeat(20000))

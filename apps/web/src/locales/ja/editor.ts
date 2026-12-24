@@ -31,6 +31,7 @@ const messages: Record<string, string> = {
   'Clean and recompile': 'キャッシュを削除して再コンパイル',
   Dismiss: '閉じる',
   'Offline · reconnecting': 'オフライン · 再接続中',
+  'Save failed · retrying': '保存失敗・再試行中',
   'Saving…': '保存中…',
   Saved: '保存済み',
   'People in this project': 'このプロジェクトのユーザー',

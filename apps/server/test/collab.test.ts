@@ -87,6 +87,57 @@ describe('real-time collaboration', () => {
     await t?.close()
   })
 
+  test('read-only storage never confirms a failed write and retries without further edits', async () => {
+    const name = projectId + '/' + docId
+    const client = connect(ownerCookie, name)
+    await waitFor(() => client.provider.isSynced, 'initial sync')
+    const receipts: string[] = []
+    client.provider.on('stateless', ({ payload }: { payload: string }) => receipts.push(payload))
+    const original = client.text.toString()
+    const write = t.store.writeFile
+    try {
+      t.store.writeFile = async () => { throw Object.assign(new Error('read only'), { code: 'EROFS' }) }
+      client.text.insert(0, '% retry\n')
+      await waitFor(() => !client.provider.hasUnsyncedChanges, 'transport ack')
+      client.provider.sendStateless('coltex/flush:41')
+      await waitFor(() => receipts.includes('coltex/failed:41'), 'failure receipt')
+      assert.ok(!receipts.includes('coltex/saved:41'))
+      assert.equal((await t.store.readFile(projectId, 'main.tex')).toString(), original)
+      t.store.writeFile = write
+      await waitFor(() => receipts.includes('coltex/saved:41'), 'automatic retry', 8000)
+      assert.equal((await t.store.readFile(projectId, 'main.tex')).toString(), '% retry\n' + original)
+    } finally {
+      t.store.writeFile = write
+      client.provider.destroy()
+    }
+  })
+
+  test('initial identity survives unload and a receipt covers a committed revision', async () => {
+    const name = projectId + '/' + docId
+    const a = connect(ownerCookie, name)
+    await waitFor(() => a.provider.isSynced, 'first sync')
+    const original = a.text.toString()
+    a.provider.destroy()
+    await waitFor(() => !t.collab.hocuspocus.documents.has(name), 'unload')
+    const b = connect(ownerCookie, name)
+    await waitFor(() => b.provider.isSynced, 'second sync')
+    const receipts: string[] = []
+    b.provider.on('stateless', ({ payload }: { payload: string }) => receipts.push(payload))
+    b.text.insert(0, '% persisted once\n')
+    await waitFor(() => !b.provider.hasUnsyncedChanges, 'transport ack')
+    b.provider.sendStateless('coltex/flush:42')
+    await waitFor(() => receipts.includes('coltex/saved:42'), 'durable receipt')
+    const expected = '% persisted once\n' + original
+    assert.equal(await readFile('main.tex'), expected)
+    const rejoined = connect(ownerCookie, name, a.doc)
+    await waitFor(() => rejoined.provider.isSynced && rejoined.text.toString() === expected, 'rejoin')
+    await t.collab.flushProject(projectId)
+    assert.equal(b.text.toString(), expected)
+    assert.equal(await readFile('main.tex'), expected)
+    rejoined.provider.destroy()
+    b.provider.destroy()
+  })
+
   test('edits sync between clients and reach the file on disk', async () => {
     const a = connect(ownerCookie, `${projectId}/${docId}`)
     const b = connect(ownerCookie, `${projectId}/${docId}`)

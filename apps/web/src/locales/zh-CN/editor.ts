@@ -31,6 +31,7 @@ const messages: Record<string, string> = {
   'Clean and recompile': '清除缓存并重新编译',
   Dismiss: '关闭',
   'Offline · reconnecting': '离线 · 正在重连',
+  'Save failed · retrying': '保存失败，正在重试',
   'Saving…': '正在保存…',
   Saved: '已保存',
   'People in this project': '项目中的成员',

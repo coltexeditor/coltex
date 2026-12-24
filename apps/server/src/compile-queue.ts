@@ -154,14 +154,20 @@ export class CompileQueue {
     return withAbort(result, signal)
   }
 
+  /** Producer requests have a bounded readiness wait even though workers reconnect indefinitely. */
+  private async requireWorker(queue: Pick<Queue, 'getWorkersCount'>, events: QueueEvents) {
+    if (this.connection.status !== 'ready') throw new ServiceUnavailableError('Compiler queue unavailable')
+    const [workers] = await withAbort(Promise.all([queue.getWorkersCount(), events.waitUntilReady()]),
+      AbortSignal.timeout(5000)).catch(() => { throw new ServiceUnavailableError('Compiler queue unavailable') })
+    if (workers === 0) throw new ServiceUnavailableError('No compiler worker is running')
+  }
+
   /** Turn a project into a .docx (pandoc, in the compiler); the file is in the outputs directory. */
   word(input: Omit<WordJob, 'exportId'>): Promise<WordResult> {
     return this.serial(input.projectId, async () => {
-      if ((await this.wordQueue.getWorkersCount()) === 0) {
-        throw new ServiceUnavailableError('No compiler worker is running')
-      }
+      await this.requireWorker(this.wordQueue, this.wordEvents)
       await this.beforeCompile?.(input.projectId)
-      await this.wordEvents.waitUntilReady()
+      if (this.connection.status !== 'ready') throw new ServiceUnavailableError('Compiler queue unavailable')
       const exportId = `${Date.now().toString(36)}-${buildSuffix()}`
       const job = await this.wordQueue.add('word', WordJob.parse({ ...input, exportId }), transient)
       return WordResult.parse(await consume(job, this.wordEvents, WORD_TIMEOUT_MS))
@@ -170,12 +176,10 @@ export class CompileQueue {
 
   private async runCompile(input: Omit<CompileJobInput, 'buildId'>, signal?: AbortSignal): Promise<CompileResult> {
     signal?.throwIfAborted()
-    if ((await this.compileQueue.getWorkersCount()) === 0) {
-      throw new ServiceUnavailableError('No compiler worker is running')
-    }
+    await this.requireWorker(this.compileQueue, this.compileEvents)
     await this.beforeCompile?.(input.projectId)
     const buildId = `${Date.now().toString(36)}-${buildSuffix()}`
-    await this.compileEvents.waitUntilReady()
+    if (this.connection.status !== 'ready') throw new ServiceUnavailableError('Compiler queue unavailable')
     signal?.throwIfAborted()
     const job = await this.compileQueue.add('compile', CompileJob.parse({ ...input, buildId }), transient)
     const started = Date.now()
@@ -195,20 +199,14 @@ export class CompileQueue {
   }
 
   async synctex(input: SynctexJob): Promise<SynctexResult> {
-    if ((await this.synctexQueue.getWorkersCount()) === 0) {
-      throw new ServiceUnavailableError('No compiler worker is running')
-    }
-    await this.synctexEvents.waitUntilReady()
+    await this.requireWorker(this.synctexQueue, this.synctexEvents)
     const job = await this.synctexQueue.add('synctex', input, transient)
     return SynctexResult.parse(await consume(job, this.synctexEvents, SYNCTEX_TIMEOUT_MS))
   }
 
   /** A page of a build as a PNG (for the AI agent to look at the layout). */
   async renderPage(input: Omit<PageJob, 'dpi'> & { dpi?: number }): Promise<PageResult> {
-    if ((await this.pageQueue.getWorkersCount()) === 0) {
-      throw new ServiceUnavailableError('No compiler worker is running')
-    }
-    await this.pageEvents.waitUntilReady()
+    await this.requireWorker(this.pageQueue, this.pageEvents)
     const job = await this.pageQueue.add('page', PageTask.parse({ ...input, transfer: true }), transient)
     const result = PageReply.parse(await consume(job, this.pageEvents, PAGE_TIMEOUT_MS))
     if (!result.transferred) return result
@@ -219,10 +217,7 @@ export class CompileQueue {
 
   /** Read or search an installed TeX Live file or package documentation (for the assistant). */
   async texLookup(input: TexLookupJob): Promise<TexLookupResult> {
-    if ((await this.texliveQueue.getWorkersCount()) === 0) {
-      throw new ServiceUnavailableError('No compiler worker is running')
-    }
-    await this.texliveEvents.waitUntilReady()
+    await this.requireWorker(this.texliveQueue, this.texliveEvents)
     const job = await this.texliveQueue.add('lookup', input, transient)
     return TexLookupResult.parse(await consume(job, this.texliveEvents, TEXLIVE_TIMEOUT_MS))
   }

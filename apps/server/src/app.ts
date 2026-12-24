@@ -59,13 +59,18 @@ export async function buildApp(
   securityHeaders(app)
 
   app.setErrorHandler((err: FastifyError, _req, reply) => {
+    if (err.code === 'ENOSPC' || err.code === 'EDQUOT') return reply.code(507).send({ error: 'Storage full' })
+    if (['57P01', '57P02', '57P03', 'ECONNREFUSED', 'ENOTFOUND', 'ECONNRESET'].includes(err.code)) {
+      return reply.code(503).send({ error: 'Service temporarily unavailable' })
+    }
     if (err instanceof HttpError) return reply.code(err.statusCode).send({ error: err.message })
     if (hasZodFastifySchemaValidationErrors(err)) {
       const first = err.validation[0]
       return reply.code(400).send({ error: first?.message ?? err.message, issues: err.validation })
     }
     if (err.statusCode && err.statusCode < 500) return reply.code(err.statusCode).send({ error: err.message })
-    app.log.error(err)
+    // ORM exception text can contain SQL parameters, including cookies and document bodies.
+    app.log.error({ name: err.name, code: err.code, route: _req.routeOptions.url }, 'API request failed')
     return reply.code(500).send({ error: 'Internal server error' })
   })
 

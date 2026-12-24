@@ -41,6 +41,15 @@ import { ReviewService } from './review/service.ts'
 import { createStore, storageLocation } from './storage/index.ts'
 
 const db = createDb(config.databaseUrl)
+for (let attempt = 0; ; attempt++) {
+  try {
+    await db.$client.query('select 1')
+    break
+  } catch (err) {
+    if (attempt >= 8) throw err
+    await new Promise(resolve => setTimeout(resolve, Math.min(1000 * 2 ** attempt, 15_000)))
+  }
+}
 await runMigrations(db)
 
 const store = await createStore(config)
@@ -48,6 +57,7 @@ const snapshots = new SnapshotService(config.historyDir, store)
 // Everything a deleted project (or a deleted user's project) leaves behind.
 const projects = new ProjectService(db, store, async id => {
   collab.closeProject(id)
+  await collab.deleteJournal(id)
   aiSessions.dropProject(id)
   history.dropProject(id)
   await snapshots.deleteProject(id)
@@ -84,12 +94,14 @@ const queue = new CompileQueue(config.redisUrl)
 queue.beforeCompile = id => store.syncForCompile(id)
 const history = new HistoryService({ db, snapshots, store, projects })
 const collab = new CollabServer({
+  journalDir: path.join(config.dataDir, 'pending-saves'),
   auth,
   projects,
   store,
   docs: new DocService(db),
   onEdit: (projectId, userId) => history.noteChange(projectId, userId),
 })
+await collab.recover()
 history.setCollab(collab)
 const credentials = new DbCredentialStore(db, box)
 const ai = new AiService(db, credentials)
@@ -141,8 +153,11 @@ const app = await buildApp(
   { handleUpgrade: (req, socket, head) => collab.handleUpgrade(req, socket, head) },
 )
 
+let stopping = false
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.on(signal, async () => {
+    if (stopping) return
+    stopping = true
     // Record pending edits as a version before going down.
     clearInterval(idleSweep)
     await history.flushAll()

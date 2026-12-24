@@ -67,9 +67,17 @@ export function useCollabSocket(): HocuspocusProviderWebsocket | undefined {
   const [socket, setSocket] = useState<HocuspocusProviderWebsocket>()
   useEffect(() => {
     const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws'
-    const s = new HocuspocusProviderWebsocket({ url: `${scheme}://${window.location.host}${COLLAB_PATH}` })
+    const s = new HocuspocusProviderWebsocket({ url: `${scheme}://${window.location.host}${COLLAB_PATH}`, maxDelay: 8000 })
+    // Wake the backoff timer on network recovery without replacing the local Y.Doc.
+    const online = () => {
+      if (s.shouldConnect && s.status === 'disconnected') void s.connect()
+    }
+    window.addEventListener('online', online)
     setSocket(s)
-    return () => s.destroy()
+    return () => {
+      window.removeEventListener('online', online)
+      s.destroy()
+    }
   }, [])
   return socket
 }
@@ -164,6 +172,7 @@ export type CollabDoc = {
   ytext: Y.Text
   provider: HocuspocusProvider
   undoManager: Y.UndoManager
+  flush: () => boolean
 }
 
 /**
@@ -181,6 +190,7 @@ export function useCollabDoc(
   path.current = file?.path
   const [copies, setCopies] = useState<{ path: string; text: string }[]>([])
   const [doc, setDoc] = useState<CollabDoc>()
+  const [saveError, setSaveError] = useState(false)
   const [unsynced, setUnsynced] = useState(false)
   const [failed, setFailed] = useState<string>()
   /** Bumped to start over from the server's copy (after a refused edit). */
@@ -190,12 +200,21 @@ export function useCollabDoc(
     setDoc(undefined)
     setUnsynced(false)
     setFailed(undefined)
+    setSaveError(false)
     if (!socket || !docId) return
     const ydoc = new Y.Doc()
     const ytext = ydoc.getText(TEXT_KEY)
     // Initial sync also increments the provider counter. Only keep copies for
     // local changes, and never merge an unconfirmed copy back on rejoining.
     let dirty = false
+    let revision = 0
+    let leaving = false
+    const request = () => provider.sendStateless('coltex/' + (leaving ? 'flush:' : 'watch:') + revision)
+    const flush = () => {
+      leaving = true
+      if (dirty && !provider.hasUnsyncedChanges) request()
+      return dirty || provider.hasUnsyncedChanges
+    }
     const keepCopy = () => {
       if (dirty) {
         const copy = { path: path.current ?? docId, text: ytext.toString() }
@@ -216,11 +235,21 @@ export function useCollabDoc(
       document: ydoc,
       token: 'cookie',
       // Undo covers tracked-change records too, so undoing a tracked edit also drops its record.
-      onSynced: () => setDoc(prev => prev ?? { ydoc, ytext, provider, undoManager: new Y.UndoManager([ytext, changesMap(ydoc)]) }),
+      onSynced: () => {
+        setDoc(prev => prev ?? { ydoc, ytext, provider, flush, undoManager: new Y.UndoManager([ytext, changesMap(ydoc)]) })
+        if (dirty && !provider.hasUnsyncedChanges) request()
+      },
       onUnsyncedChanges: ({ number }) => {
-        if (number === 0) dirty = false
-        // The UI and tab switch guard only need the pending/acknowledged boundary.
-        setUnsynced(number > 0)
+        setUnsynced(number > 0 || dirty)
+        if (number === 0 && dirty) request()
+      },
+      onStateless: ({ payload }) => {
+        if (!dirty || provider.hasUnsyncedChanges) return
+        if (payload === 'coltex/failed:' + revision) setSaveError(true)
+        if (payload !== 'coltex/saved:' + revision) return
+        dirty = false
+        setSaveError(false)
+        setUnsynced(false)
       },
       onAuthenticated: ({ scope }) => {
         // The role may also have changed while the socket was offline.
@@ -240,7 +269,11 @@ export function useCollabDoc(
       },
     })
     ydoc.on('update', (_, origin) => {
-      if (origin !== provider) dirty = true
+      if (origin !== provider) {
+        revision++
+        dirty = true
+        setUnsynced(true)
+      }
     })
     provider.attach()
     provider.awareness?.setLocalStateField('user', me)
@@ -254,5 +287,5 @@ export function useCollabDoc(
 
   // During a tab change the previous effect has not been cleaned up yet.
   const current = doc?.provider.configuration.name === `${projectId}/${docId}` ? doc : undefined
-  return { doc: current, unsynced, failed, copy: copies[0], dismissCopy: () => setCopies(prev => prev.slice(1)) }
+  return { doc: current, unsynced, saveError, failed, copy: copies[0], dismissCopy: () => setCopies(prev => prev.slice(1)) }
 }

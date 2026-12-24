@@ -15,7 +15,7 @@ export function useFileTabs(projectId: string, socket: Parameters<typeof useColl
   const active = activeTab(tabs)
   const doc = active?.docId ? { path: active.path, docId: active.docId } : undefined
   const binaryPath = doc ? undefined : active?.path
-  const { doc: shared, unsynced, failed, copy, dismissCopy } = useCollabDoc(socket, projectId, doc, me)
+  const { doc: shared, unsynced, saveError, failed, copy, dismissCopy } = useCollabDoc(socket, projectId, doc, me)
   const positions = useRef(new Map<string, Position>())
   const sequence = useRef(0)
   const [target, setTarget] = useState<Target>()
@@ -37,8 +37,8 @@ export function useFileTabs(projectId: string, socket: Parameters<typeof useColl
   useEffect(() => {
     if (!target) return
     const leaving = 'close' in target ? target.close === active?.path : target.file.path !== active?.path
-    // Keep the provider attached until the server acknowledges the last keystroke.
-    if (leaving && shared?.provider.hasUnsyncedChanges) return
+    // Keep the provider attached until the server persists the last keystroke.
+    if (leaving && shared?.flush()) return
     const view = editor.current?.getView()
     if (leaving && doc && view) {
       const { anchor, head } = view.state.selection.main
@@ -81,7 +81,7 @@ export function useFileTabs(projectId: string, socket: Parameters<typeof useColl
   }, [])
   const move = useCallback((from: string, to: string) => setTabs(prev => moveBinaries(prev, from, to)), [])
   return {
-    tabs, doc, binaryPath, shared, unsynced, failed, copy, dismissCopy, open, close, syncTree,
+    tabs, doc, binaryPath, shared, unsynced, saveError, failed, copy, dismissCopy, open, close, syncTree,
     openRange: (path: string, from: number, to: number) => open(path, undefined, false, { from, to }),
     move,
     reorder: (from: string, to: string) => setTabs(prev => reorder(prev, from, to)),

@@ -236,6 +236,12 @@ const messages: Record<string, string> = {
   '{name} made you the owner of this project': '{name} 將這個專案轉移給了你',
   'Your password was reset from the server’s command line': '你的密碼已在伺服器的命令列中被重設',
   // Help documentation
+  'Essentials': '入門',
+  'Writing': '寫作與排版',
+  'Working together': '共同編輯',
+  'Search help': '搜尋說明',
+  'Copy link': '複製連結',
+  'Preview': '預覽',
   'Help documentation': '說明文件',
   'Deployment and network': '部署與網路',
   'Getting started': '快速入門',

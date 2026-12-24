@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { contentHash, SaveJournal } from './journal.ts'
 import type { IncomingMessage } from 'node:http'
 import type { Duplex } from 'node:stream'
 import { Hocuspocus, type Document, type WebSocketLike } from '@hocuspocus/server'
@@ -33,11 +33,11 @@ export const SUGGESTION_REFUSED = 'coltex/suggestion-refused'
 /** Origin for changes the server makes (disk sync, uploads), as opposed to clients. */
 const SERVER_ORIGIN = Symbol('coltex-server')
 
-const contentHash = (content: string | Uint8Array) => createHash('sha256').update(content).digest('hex')
-
 type PersistState = {
   /** Y.Text changed since the last persisted snapshot. */
   textDirty: boolean
+  base: string
+  staged?: boolean
   /** Bumped on every text change, so an edit during an await keeps persist dirty. */
   textVersion: number
   /** Hash and verified storage version of the last known disk content. */
@@ -64,6 +64,8 @@ export interface CollabHooks {
    * resurrect a deleted file.
    */
   mutate<T>(projectId: string, fn: () => Promise<T>): Promise<T>
+  removeFile<T>(projectId: string, path: string, fn: () => Promise<T>): Promise<T>
+  withBackup<T>(ids: string[], fn: () => Promise<T>): Promise<T>
   /** A text file was written through the API: push the new content into the live doc, if any. */
   afterWrite(projectId: string, path: string, text: string, expected?: string): Promise<void>
   afterMove(projectId: string, from: string, to: string): Promise<void>
@@ -104,6 +106,7 @@ export type CollabOptions = {
   projects: ProjectService
   store: ProjectStore
   docs: DocService
+  journalDir: string
   /** A user edited a document (for version history attribution). */
   onEdit?: (projectId: string, userId: string) => void
   /** Debounce for writing edits to disk and DB. */
@@ -115,6 +118,12 @@ export class CollabServer implements CollabHooks {
   readonly hocuspocus: Hocuspocus<Context>
   private readonly ws: ReturnType<typeof crossws>
   private readonly opts: CollabOptions
+  private readonly journal: SaveJournal
+  private readonly deferred = new Map<string, Uint8Array>()
+  private readonly receipts = new WeakMap<object, string>()
+  private readonly retries = new Map<Y.Doc, NodeJS.Timeout>()
+  private readonly sockets = new Set<Duplex>()
+  private closing = false
   /** Cleared synchronously by any Yjs update, including review-only edits. */
   private readonly saved = new WeakSet<Y.Doc>()
   private readonly persistState = new WeakMap<Y.Doc, PersistState>()
@@ -134,6 +143,7 @@ export class CollabServer implements CollabHooks {
 
   constructor(opts: CollabOptions) {
     this.opts = opts
+    this.journal = new SaveJournal(opts.journalDir)
     const { auth, projects, store, docs } = opts
 
     this.hocuspocus = new Hocuspocus<Context>({
@@ -149,7 +159,7 @@ export class CollabServer implements CollabHooks {
         // other clients may pass the cookie string as the provider token.
         const headers = new Headers(requestHeaders)
         if (token && token !== 'cookie') headers.set('cookie', token)
-        const session = await auth.api.getSession({ headers })
+        const session = await auth.api.getSession({ headers }).catch(() => { throw new Error('Session service unavailable') })
         if (!session) throw new Error('Sign in required')
         const { role } = await projects.requireAccess(target.projectId, session.user.id, 'viewer')
         if (target.docId !== PROJECT_DOC) {
@@ -167,6 +177,25 @@ export class CollabServer implements CollabHooks {
         if (context.docId === PROJECT_DOC) connection.sendStateless('coltex/role:' + context.role)
       },
 
+      // The client requests a receipt only after the transport has acknowledged its updates.
+      // Serialize the clean check with persistence, including a write already in flight.
+      onStateless: async ({ connection, documentName, document, payload }) => {
+        const match = /^coltex\/(watch|flush):(\d{1,16})$/.exec(payload)
+        const target = parseName(documentName)
+        if (!match || !target || target.docId === PROJECT_DOC || connection.readOnly) return
+        const id = match[2]!
+        this.receipts.set(connection, id)
+        await this.withLock(target.projectId, async () => {
+          if (this.receipts.get(connection) !== id) return
+          if (this.saved.has(document)) {
+            this.receipts.delete(connection)
+            connection.sendStateless('coltex/saved:' + id)
+          } else if (match[1] === 'flush') {
+            await this.persist(target.projectId, target.docId, document)
+          }
+        }).catch(() => {}) // persist already notified this connection and scheduled a retry
+      },
+
       beforeSync: async ({ context, document, documentName, type, payload }) => {
         // 1 = sync step 2 (a client's pending changes), 2 = update.
         if (context?.role !== 'reviewer' || (type !== 1 && type !== 2)) return
@@ -178,33 +207,48 @@ export class CollabServer implements CollabHooks {
       onLoadDocument: async ({ document, documentName }) => {
         const target = parseName(documentName)!
         if (target.docId === PROJECT_DOC) return document
-        const row = await docs.get(target.docId)
-        if (!row) return document
-        if (row.state) Y.applyUpdate(document, row.state, SERVER_ORIGIN)
-        const disk = (await store.readFile(target.projectId, row.path)).toString('utf8')
-        // The file may have changed while nobody had it open (upload, import, AI):
-        // reconcile as edits so reconnecting clients merge instead of duplicating.
-        const ytext = document.getText(TEXT_KEY)
-        if (ytext.toString() !== disk) document.transact(() => applyTextDiff(ytext, disk), SERVER_ORIGIN)
-        else if (row.state) this.saved.add(document)
-        const state: PersistState = { textDirty: false, textVersion: 0 }
-        this.persistState.set(document, state)
-        document.on('update', (_update, origin, _doc, transaction) => {
-          this.saved.delete(document)
-          if (origin === SERVER_ORIGIN) {
-            // A server write/reconciliation already matched disk to the new Y.Text.
-            state.textDirty = false
-            state.textVersion++
-            state.diskHash = undefined
-            state.diskVersion = undefined
-            return
+        // First-open identity and offline backup reconciliation must publish one shared state.
+        return this.withLock(target.projectId, async () => {
+          const row = await docs.get(target.docId)
+          if (!row || row.projectId !== target.projectId) throw new Error('Unknown document')
+          const redo = this.deferred.get(target.docId)
+          const initial = redo ?? row.state
+          if (initial) Y.applyUpdate(document, initial, SERVER_ORIGIN)
+          const disk = (await store.readFile(target.projectId, row.path)).toString('utf8')
+          // The file may have changed while nobody had it open (upload, import, AI):
+          // reconcile as edits so reconnecting clients merge instead of duplicating.
+          const ytext = document.getText(TEXT_KEY)
+          const documentWasReconciled = !redo && ytext.toString() !== disk
+          if (documentWasReconciled) document.transact(() => applyTextDiff(ytext, disk), SERVER_ORIGIN)
+          // A read-only first open must establish the same item ids for every future session.
+          if (!redo && (!row.state || documentWasReconciled)) {
+            await docs.saveState(target.docId, Y.encodeStateAsUpdate(document))
           }
-          if ((transaction.changed as Map<unknown, unknown> | undefined)?.has(ytext)) {
-            state.textDirty = true
-            state.textVersion++
-          }
+          if (!redo) this.saved.add(document)
+          const state: PersistState = { textDirty: !!redo, staged: !!redo, textVersion: 0, base: contentHash(disk) }
+          this.persistState.set(document, state)
+          document.on('update', (_update, origin, _doc, transaction) => {
+            this.saved.delete(document)
+            if (origin === SERVER_ORIGIN) {
+              // A server write/reconciliation already matched disk to the new Y.Text.
+              state.base = contentHash(ytext.toString())
+              state.textDirty = false
+              state.textVersion++
+              state.diskHash = undefined
+              state.diskVersion = undefined
+              return
+            }
+            if ((transaction.changed as Map<unknown, unknown> | undefined)?.has(ytext)) {
+              state.textDirty = true
+              state.textVersion++
+            }
+          })
+          return document
         })
-        return document
+      },
+
+      beforeUnloadDocument: async ({ document }) => {
+        if (this.retries.has(document)) throw new Error('Waiting for storage recovery')
       },
 
       onChange: async ({ context, documentName }) => {
@@ -217,6 +261,7 @@ export class CollabServer implements CollabHooks {
         const target = parseName(documentName)!
         if (target.docId !== PROJECT_DOC) {
           await this.withLock(target.projectId, () => this.persist(target.projectId, target.docId, document))
+            .catch(() => { throw new Error('Document save failed, retrying') })
         }
       },
     })
@@ -249,16 +294,58 @@ export class CollabServer implements CollabHooks {
   /** Route WebSocket upgrades for the collaboration path; leave others alone. */
   handleUpgrade(request: IncomingMessage, socket: Duplex, head: Buffer): boolean {
     if (!request.url?.startsWith(COLLAB_PATH)) return false
+    if (this.closing) { socket.destroy(); return true }
+    this.sockets.add(socket)
+    socket.once('close', () => this.sockets.delete(socket))
     void this.ws.handleUpgrade(request, socket, head)
     return true
   }
 
-  /** Write a document's text to disk (if changed) and save its Yjs state. Call under the project lock. */
-  private async persist(projectId: string, docId: string, document: Y.Doc): Promise<void> {
-    const { docs, store, projects } = this.opts
+  async recover(): Promise<void> {
+    const blocked = await this.journal.recover(this.opts.docs, this.opts.store)
+    for (const [id, { projectId, state }] of blocked) {
+      this.deferred.set(id, state)
+      const connection = await this.hocuspocus.openDirectConnection(projectId + '/' + id)
+      this.deferred.delete(id)
+      await connection.disconnect()
+    }
+  }
+
+  private async persist(projectId: string, docId: string, document: Document): Promise<void> {
     if (this.saved.has(document)) return
+    const pending = document.getConnections().map(c => [c, this.receipts.get(c)] as const)
+    try {
+      const stored = await this.commit(projectId, docId, document)
+      clearTimeout(this.retries.get(document))
+      this.retries.delete(document)
+      if (!stored) return
+      for (const [client, id] of pending) {
+        if (id && this.receipts.get(client) === id) {
+          this.receipts.delete(client)
+          client.sendStateless('coltex/saved:' + id)
+        }
+      }
+    } catch (err) {
+      for (const [client, id] of pending) {
+        if (id && this.receipts.get(client) === id) client.sendStateless('coltex/failed:' + id)
+      }
+      if (!this.closing && !this.retries.has(document)) {
+        this.retries.set(document, setTimeout(() => {
+          this.retries.delete(document)
+          if (this.hocuspocus.documents.get(document.name) !== document) return
+          void this.withLock(projectId, () => this.persist(projectId, docId, document))
+            .then(() => this.hocuspocus.unloadDocument(document)).catch(() => {})
+        }, 3000).unref())
+      }
+      throw err
+    }
+  }
+
+  /** Write a document's text to disk (if changed) and save its Yjs state. Call under the project lock. */
+  private async commit(projectId: string, docId: string, document: Y.Doc): Promise<boolean> {
+    const { docs, store, projects } = this.opts
     const row = await docs.location(docId)
-    if (!row || row.projectId !== projectId) return // deleted while open
+    if (!row || row.projectId !== projectId) return false // deleted before a delayed store
     const info = this.persistState.get(document)
     const textDirty = info?.textDirty ?? true
     const textVersion = info?.textVersion ?? 0
@@ -292,8 +379,13 @@ export class CollabServer implements CollabHooks {
         }
       }
       if (write) {
+        if (info) {
+          await this.journal.stage(projectId, docId, info.base, stateBytes)
+          info.staged = true
+        }
         // An open document may outlive its source in external storage.
         await store.writeFile(projectId, row.path, text, { updateOnly: true })
+        if (info) info.base = contentHash(text)
         await projects.touch(projectId)
         if (info) {
           info.diskHash = undefined
@@ -301,7 +393,12 @@ export class CollabServer implements CollabHooks {
         }
       }
       await docs.saveState(docId, stateBytes)
+      if (info?.staged) {
+        await this.journal.finish(projectId, docId)
+        info.staged = false
+      }
       if (info && info.textVersion === textVersion) info.textDirty = false
+      return true
     } catch (err) {
       this.saved.delete(document)
       throw err
@@ -330,6 +427,48 @@ export class CollabServer implements CollabHooks {
     })
   }
 
+  // Deletion of an unrelated file must remain possible when the volume is full.
+  async removeFile<T>(projectId: string, path: string, fn: () => Promise<T>): Promise<T> {
+    return this.withLock(projectId, async () => {
+      const id = await this.opts.docs.findId(projectId, path)
+      const doc = id && this.hocuspocus.documents.get(projectId + '/' + id)
+      if (doc) await this.persist(projectId, id!, doc)
+      const result = await fn()
+      if (this.retries.size) void this.flushProject(projectId).catch(() => {})
+      return result
+    })
+  }
+
+  async withBackup<T>(ids: string[], fn: () => Promise<T>): Promise<T> {
+    const ordered = [...new Set(ids)].sort()
+    const lock = (i: number): Promise<T> => {
+      const id = ordered[i]
+      if (!id) return fn()
+      return this.withLock(id, async () => {
+        await this.flushUnlocked(id)
+        // A closed file may have been replaced through an import or API.
+        // Reconcile existing ids before pg_dump just as on first open.
+        for (const entry of await this.opts.docs.list(id)) {
+          if (this.hocuspocus.documents.has(id + '/' + entry.id)) continue
+          const row = await this.opts.docs.get(entry.id)
+          if (!row?.state) continue
+          const doc = new Y.Doc()
+          try {
+            Y.applyUpdate(doc, row.state)
+            const current = doc.getText(TEXT_KEY)
+            const text = (await this.opts.store.readFile(id, entry.path)).toString()
+            if (current.toString() !== text) {
+              applyTextDiff(current, text)
+              await this.opts.docs.saveState(entry.id, Y.encodeStateAsUpdate(doc))
+            }
+          } finally { doc.destroy() }
+        }
+        return lock(i + 1)
+      })
+    }
+    return lock(0)
+  }
+
   async afterWrite(projectId: string, path: string, text: string, expected?: string): Promise<void> {
     if (!isTextPath(path)) return
     const id = await this.opts.docs.findId(projectId, path)
@@ -339,7 +478,11 @@ export class CollabServer implements CollabHooks {
       await this.opts.store.writeFile(projectId, path, document.getText(TEXT_KEY).toString())
       throw new ConflictError('Local changes')
     }
-    if (document) document.transact(() => applyTextDiff(document.getText(TEXT_KEY), text), SERVER_ORIGIN)
+    if (document) {
+      document.transact(() => applyTextDiff(document.getText(TEXT_KEY), text), SERVER_ORIGIN)
+      // Publish ids of server-side replacements before the mutation lock is released.
+      await this.persist(projectId, id!, document)
+    }
   }
 
   /** Call inside `mutate`, after the storage move. */
@@ -561,6 +704,10 @@ export class CollabServer implements CollabHooks {
     }
   }
 
+  deleteJournal(projectId: string) {
+    return this.journal.deleteProject(projectId)
+  }
+
   closeProject(projectId: string): void {
     for (const [name] of this.openDocuments(projectId)) this.hocuspocus.closeConnections(name)
   }
@@ -584,7 +731,13 @@ export class CollabServer implements CollabHooks {
   }
 
   async close(): Promise<void> {
-    this.hocuspocus.flushPendingStores()
+    this.closing = true
+    for (const timer of this.retries.values()) clearTimeout(timer)
+    this.retries.clear()
+    const ids = new Set([...this.hocuspocus.documents.keys()].map(name => parseName(name)!.projectId))
     this.hocuspocus.closeConnections()
+    for (const socket of this.sockets) socket.destroy()
+    this.hocuspocus.flushPendingStores()
+    await Promise.all([...ids].map(id => this.flushProject(id)))
   }
 }

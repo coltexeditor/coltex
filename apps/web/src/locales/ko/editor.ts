@@ -31,6 +31,7 @@ const messages: Record<string, string> = {
   'Clean and recompile': '캐시 지우고 다시 컴파일',
   Dismiss: '닫기',
   'Offline · reconnecting': '오프라인 · 다시 연결 중',
+  'Save failed · retrying': '저장 실패 · 재시도 중',
   'Saving…': '저장 중…',
   Saved: '저장됨',
   'People in this project': '이 프로젝트의 사용자',

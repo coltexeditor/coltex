@@ -1,0 +1,12 @@
+# Override used only with a disposable validation stack when testing a shared
+# whole-stack cgroup CPU/memory budget. The slice is created and removed by
+# cgroup-slice.sh; it is not a full VM/OS boundary.
+services:
+  valkey:
+    cgroup_parent: ${VAL_CGROUP_PARENT:?set VAL_CGROUP_PARENT}
+  postgres:
+    cgroup_parent: ${VAL_CGROUP_PARENT:?set VAL_CGROUP_PARENT}
+  compiler:
+    cgroup_parent: ${VAL_CGROUP_PARENT:?set VAL_CGROUP_PARENT}
+  server:
+    cgroup_parent: ${VAL_CGROUP_PARENT:?set VAL_CGROUP_PARENT}

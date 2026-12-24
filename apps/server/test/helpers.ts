@@ -82,7 +82,9 @@ async function s3TestStore(dataDir: string) {
 }
 
 /** `builtinSkills`: a folder of built-in skills (none by default, so tests see only what they create). */
-export async function createTestApp(options: { builtinSkills?: string } = {}) {
+type TestOptions = { builtinSkills?: string; publicUrl?: string }
+
+export async function createTestApp(options: TestOptions = {}) {
   return startTestApp(await resetTestDatabase(), options)
 }
 
@@ -124,7 +126,7 @@ export async function createBenchmarkApp() {
   }
 }
 
-async function startTestApp(url: string, options: { builtinSkills?: string }) {
+async function startTestApp(url: string, options: TestOptions) {
   const db = createDb(url)
   await runMigrations(db)
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'coltex-test-'))
@@ -138,6 +140,7 @@ async function startTestApp(url: string, options: { builtinSkills?: string }) {
   // As in src/index.ts.
   const projects = new ProjectService(db, store, async id => {
     collab.closeProject(id)
+    await collab.deleteJournal(id)
     aiSessions.dropProject(id)
     history.dropProject(id)
     await snapshots.deleteProject(id)
@@ -160,8 +163,8 @@ async function startTestApp(url: string, options: { builtinSkills?: string }) {
   const auth = createAuth({
     db,
     secret: 'test-secret-test-secret-test-secret',
-    baseURL: 'http://localhost:3000',
-    trustedOrigins: ['http://localhost:3000'],
+    baseURL: options.publicUrl ?? 'http://localhost:3000',
+    trustedOrigins: [options.publicUrl ?? 'http://localhost:3000'],
     extraOrigins: () => network.extraOrigins(),
     userDeletion: projects,
   })
@@ -214,6 +217,7 @@ async function startTestApp(url: string, options: { builtinSkills?: string }) {
   }
   const history = new HistoryService({ db, snapshots, store, projects }, { idleMs: 150, maxMs: 1000 })
   const collab = new CollabServer({
+    journalDir: path.join(dataDir, 'pending-saves'),
     auth,
     projects,
     store,

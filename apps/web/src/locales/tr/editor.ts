@@ -31,6 +31,7 @@ const messages: Record<string, string> = {
   'Clean and recompile': 'Temizle ve yeniden derle',
   Dismiss: 'Kapat',
   'Offline · reconnecting': 'Çevrimdışı · yeniden bağlanıyor',
+  'Save failed · retrying': 'Kaydedilemedi · Yeniden deneniyor',
   'Saving…': 'Kaydediliyor…',
   Saved: 'Kaydedildi',
   'People in this project': 'Bu projedeki kişiler',

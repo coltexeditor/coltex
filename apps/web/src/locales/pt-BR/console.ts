@@ -236,6 +236,12 @@ const messages: Record<string, string> = {
   '{name} made you the owner of this project': '{name} tornou você o proprietário deste projeto',
   'Your password was reset from the server’s command line': 'Sua senha foi redefinida pela linha de comando do servidor',
   // Help documentation
+  'Essentials': 'Conceitos básicos',
+  'Writing': 'Escrita e diagramação',
+  'Working together': 'Trabalho em equipe',
+  'Search help': 'Pesquisar na ajuda',
+  'Copy link': 'Copiar link',
+  'Preview': 'Prévia',
   'Help documentation': 'Documentação de ajuda',
   'Deployment and network': 'Implantação e rede',
   'Getting started': 'Primeiros passos',

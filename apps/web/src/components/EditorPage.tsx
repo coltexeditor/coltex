@@ -243,7 +243,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
   const me = useMemo(() => collabUser(user), [user])
   const socket = useCollabSocket()
   const tabs = useFileTabs(projectId, socket, me, editor)
-  const { doc, binaryPath, shared, unsynced, failed, open, openRange, syncTree, move } = tabs
+  const { doc, binaryPath, shared, unsynced, saveError, failed, open, openRange, syncTree, move } = tabs
   const latexDoc = !!doc && languageFor(doc.path) === 'latex'
   // One outline listener serves both the breadcrumbs and the outline pane, and
   // stays off while neither shows it (collapsed outline, no breadcrumbs).
@@ -1410,7 +1410,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
               </TooltipContent>
             </Tooltip>
           )}
-          {!failed && <SyncStatus connected={connected} unsynced={unsynced} hasDoc={!!shared && canType} />}
+          {!failed && <SyncStatus connected={connected} unsynced={unsynced} saveError={saveError} hasDoc={!!shared && canType} />}
         </div>
 
         <div className="flex items-center gap-1.5 justify-self-end">
@@ -1676,7 +1676,7 @@ function BinaryPreview({ url, path }: { url: string; path: string }) {
   )
 }
 
-function SyncStatus({ connected, unsynced, hasDoc }: { connected: boolean; unsynced: boolean; hasDoc: boolean }) {
+function SyncStatus({ connected, unsynced, saveError, hasDoc }: { connected: boolean; unsynced: boolean; saveError: boolean; hasDoc: boolean }) {
   if (!connected) {
     return (
       <Badge variant="outline" className="shrink-0 gap-1 border-amber-300 text-amber-700 dark:border-amber-500/40 dark:text-amber-300">
@@ -1685,6 +1685,7 @@ function SyncStatus({ connected, unsynced, hasDoc }: { connected: boolean; unsyn
     )
   }
   if (!hasDoc) return null
+  if (saveError) return <Badge role="alert" variant="outline" className="text-destructive"><CloudOff />{t('Save failed · retrying')}</Badge>
   return (
     <span className="flex shrink-0 items-center gap-1.5 text-xs whitespace-nowrap text-muted-foreground">
       {unsynced ? <Spinner className="size-3" /> : <CloudCheck className="size-4 text-emerald-700 dark:text-emerald-400" />}

@@ -236,6 +236,12 @@ const messages: Record<string, string> = {
   '{name} made you the owner of this project': '{name}님이 나를 이 프로젝트의 소유자로 지정했습니다',
   'Your password was reset from the server’s command line': '서버의 명령줄에서 비밀번호가 재설정되었습니다',
   // Help documentation
+  'Essentials': '시작하기',
+  'Writing': '작성과 조판',
+  'Working together': '공동 작업',
+  'Search help': '도움말 검색',
+  'Copy link': '링크 복사',
+  'Preview': '미리 보기',
   'Help documentation': '도움말 문서',
   'Deployment and network': '배포 및 네트워크',
   'Getting started': '시작하기',

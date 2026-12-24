@@ -236,6 +236,12 @@ const messages: Record<string, string> = {
   '{name} made you the owner of this project': '{name} đã đặt bạn làm chủ sở hữu dự án này',
   'Your password was reset from the server’s command line': 'Mật khẩu của bạn đã được đặt lại từ dòng lệnh của máy chủ',
   // Help documentation
+  'Essentials': 'Kiến thức cơ bản',
+  'Writing': 'Soạn thảo và dàn trang',
+  'Working together': 'Làm việc nhóm',
+  'Search help': 'Tìm trong trợ giúp',
+  'Copy link': 'Sao chép liên kết',
+  'Preview': 'Xem trước',
   'Help documentation': 'Tài liệu trợ giúp',
   'Deployment and network': 'Triển khai và mạng',
   'Getting started': 'Bắt đầu',

@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { fromNodeHeaders } from 'better-auth/node'
-import { ForbiddenError, UnauthorizedError } from '../errors.ts'
+import { ForbiddenError, ServiceUnavailableError, UnauthorizedError } from '../errors.ts'
 import { signingIn, type Auth, type SessionUser } from './auth.ts'
 import type { SignInGuard } from './sign-in-guard.ts'
 
@@ -92,7 +92,12 @@ export async function registerAuth(app: FastifyInstance, auth: Auth, guard?: Sig
 
   app.addHook('onRequest', async req => {
     if (!req.url.startsWith('/api/') || req.url.startsWith('/api/auth/')) return
-    const session = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) })
+    // Liveness is independent of authentication, including for requests with a cookie.
+    if (req.routeOptions.url === '/api/health') return
+    const session = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) }).catch(() => {
+      // Wrapped database errors can include the session query parameters.
+      throw new ServiceUnavailableError('Session service unavailable')
+    })
     req.user = session?.user ?? null
     req.sessionId = session?.session.id ?? null
   })

@@ -236,6 +236,12 @@ const messages: Record<string, string> = {
   '{name} made you the owner of this project': '{name} 把这个项目转交给了你',
   'Your password was reset from the server’s command line': '你的密码已在服务器的命令行中被重设',
   // Help documentation
+  'Essentials': '入门',
+  'Writing': '写作与排版',
+  'Working together': '协同工作',
+  'Search help': '搜索帮助',
+  'Copy link': '复制链接',
+  'Preview': '预览',
   'Help documentation': '帮助文档',
   'Deployment and network': '部署与网络',
   'Getting started': '快速上手',

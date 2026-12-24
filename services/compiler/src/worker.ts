@@ -179,7 +179,7 @@ const worker = new Worker<CompileJob, CompileResult>(
     const data = CompileJob.parse(job.data)
     return slots.track(() => withProjectLock(data.projectId, () => compile(data)))
   },
-  { connection, concurrency: await slots.initial() },
+  { connection, concurrency: await slots.initial(), stalledInterval: 5000 },
 )
 
 // SyncTeX lookups are quick and interactive, so they get their own queue and

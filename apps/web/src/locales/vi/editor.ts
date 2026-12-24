@@ -31,6 +31,7 @@ const messages: Record<string, string> = {
   'Clean and recompile': 'Xóa bộ nhớ đệm và biên dịch lại',
   Dismiss: 'Đóng',
   'Offline · reconnecting': 'Ngoại tuyến · đang kết nối lại',
+  'Save failed · retrying': 'Lưu thất bại · Đang thử lại',
   'Saving…': 'Đang lưu…',
   Saved: 'Đã lưu',
   'People in this project': 'Những người trong dự án này',

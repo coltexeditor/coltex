@@ -163,8 +163,12 @@ export class LocalProjectStore implements ProjectStore {
       if (stat && opts.createOnly) throw new ConflictError(`${p} already exists`)
     }
     const tmp = `${full}${TMP_SUFFIX}`
-    await fs.writeFile(tmp, content)
-    await fs.rename(tmp, full)
+    try {
+      await fs.writeFile(tmp, content, { flush: true })
+      await fs.rename(tmp, full)
+    } finally {
+      await fs.rm(tmp, { force: true })
+    }
   }
 
   async deleteFile(id: string, p: string): Promise<void> {

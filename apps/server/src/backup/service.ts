@@ -6,7 +6,7 @@ import type { SecretBox } from '../ai/credentials.ts'
 import type { CollabHooks } from '../collab/server.ts'
 import type { Db } from '../db/client.ts'
 import { appSettings, backupRuns, projects } from '../db/schema.ts'
-import { BadRequestError, ConflictError, NotFoundError } from '../errors.ts'
+import { BadRequestError, ConflictError } from '../errors.ts'
 import type { SnapshotService } from '../history/snapshots.ts'
 import type { ProjectStore } from '../storage/types.ts'
 import { ARCHIVE_FORMAT, MANIFEST, writeArchive, type ArchiveEntry, type BackupManifest } from './archive.ts'
@@ -114,7 +114,7 @@ export type BackupOptions = {
 export class BackupService {
   private readonly db: Db
   private readonly store: ProjectStore
-  private readonly collab: Pick<CollabHooks, 'flushProject'>
+  private readonly collab: Pick<CollabHooks, 'withBackup'>
   private readonly snapshots: Pick<SnapshotService, 'bundle'>
   /** The Git bridge's repositories: people's clones know their commits. */
   private readonly gitBridge?: Pick<SnapshotService, 'bundle'>
@@ -128,7 +128,7 @@ export class BackupService {
     deps: {
       db: Db
       store: ProjectStore
-      collab: Pick<CollabHooks, 'flushProject'>
+      collab: Pick<CollabHooks, 'withBackup'>
       snapshots: Pick<SnapshotService, 'bundle'>
       gitBridge?: Pick<SnapshotService, 'bundle'>
       box: SecretBox
@@ -312,49 +312,48 @@ export class BackupService {
       // Fail before the heavy work if the server can't be reached.
       await dav.ensureFolder()
 
-      const dump = path.join(work, 'database.sql')
-      await this.opts.dumpDatabase(dump)
-
       const ids = (await this.db.select({ id: projects.id }).from(projects)).map(r => r.id)
-      const entries: ArchiveEntry[] = []
-      for (const id of ids) {
-        // Live edits reach the store first.
-        await this.collab.flushProject(id).catch(() => {})
-        const tree = await this.store.listTree(id).catch(err => {
-          if (err instanceof NotFoundError) return null
-          throw err
-        })
-        if (tree) {
-          entries.push({ name: `projects/${id}/`, folder: true })
-          for (const folder of tree.folders) entries.push({ name: `projects/${id}/${folder}/`, folder: true })
-          for (const f of tree.files) {
-            entries.push({
-              name: `projects/${id}/${f.path}`,
-              // Deleted since the listing: keep the archive going.
-              read: () => this.store.readFile(id, f.path).catch(err => (err instanceof NotFoundError ? Buffer.alloc(0) : Promise.reject(err))),
-            })
-          }
-        }
-        const bundle = path.join(work, `${id}.bundle`)
-        if (await this.snapshots.bundle(id, bundle)) entries.push({ name: `history/${id}.bundle`, file: bundle })
-        const bridge = path.join(work, `${id}.git-bridge.bundle`)
-        if (this.gitBridge && (await this.gitBridge.bundle(id, bridge))) entries.push({ name: `git-bridge/${id}.bundle`, file: bridge })
-      }
-
-      const secret: BackupManifest['secret'] = this.opts.secretFromEnv ? 'environment' : password ? 'included' : 'omitted'
-      const manifest: BackupManifest = {
-        format: ARCHIVE_FORMAT,
-        createdAt: run.startedAt.toISOString(),
-        version: this.opts.version,
-        storage: this.opts.storage.driver,
-        projects: ids,
-        secret,
-      }
-      entries.unshift({ name: MANIFEST, buffer: Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`) }, { name: 'database.sql', file: dump })
-      if (secret === 'included') entries.push({ name: 'secret', buffer: Buffer.from(this.opts.instanceSecret) })
-
       const archive = path.join(work, name)
-      const bytes = await writeArchive(archive, entries, { password })
+      // Freeze persistence and tree mutations while capturing one generation. Editing
+      // can continue in memory. Release the locks before any remote upload.
+      const bytes = await this.collab.withBackup(ids, async () => {
+        const dump = path.join(work, 'database.sql')
+        await this.opts.dumpDatabase(dump)
+        const current = (await this.db.select({ id: projects.id }).from(projects)).map(r => r.id)
+        if (current.sort().join() !== ids.sort().join()) throw new Error('Projects changed during backup, retry')
+        const entries: ArchiveEntry[] = []
+        for (const id of ids) {
+          const tree = await this.store.listTree(id)
+          if (tree) {
+            entries.push({ name: `projects/${id}/`, folder: true })
+            for (const folder of tree.folders) entries.push({ name: `projects/${id}/${folder}/`, folder: true })
+            for (const f of tree.files) {
+              entries.push({
+                name: `projects/${id}/${f.path}`,
+                read: () => this.store.readFile(id, f.path),
+              })
+            }
+          }
+          const bundle = path.join(work, `${id}.bundle`)
+          if (await this.snapshots.bundle(id, bundle)) entries.push({ name: `history/${id}.bundle`, file: bundle })
+          const bridge = path.join(work, `${id}.git-bridge.bundle`)
+          if (this.gitBridge && (await this.gitBridge.bundle(id, bridge))) entries.push({ name: `git-bridge/${id}.bundle`, file: bridge })
+        }
+
+        const secret: BackupManifest['secret'] = this.opts.secretFromEnv ? 'environment' : password ? 'included' : 'omitted'
+        const manifest: BackupManifest = {
+          format: ARCHIVE_FORMAT,
+          createdAt: run.startedAt.toISOString(),
+          version: this.opts.version,
+          storage: this.opts.storage.driver,
+          projects: ids,
+          secret,
+        }
+        entries.unshift({ name: MANIFEST, buffer: Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`) }, { name: 'database.sql', file: dump })
+        if (secret === 'included') entries.push({ name: 'secret', buffer: Buffer.from(this.opts.instanceSecret) })
+
+        return writeArchive(archive, entries, { password })
+      })
       await dav.upload(name, archive)
 
       const listed = await dav.list()

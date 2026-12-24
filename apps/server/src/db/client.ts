@@ -8,6 +8,8 @@ export type Db = NodePgDatabase<typeof schema> & { $client: pg.Pool }
 
 export function createDb(url: string): Db {
   const pool = new pg.Pool({ connectionString: url, max: 10 })
+  // pg removes the failed idle connection. A later checkout creates a fresh one.
+  pool.on('error', err => console.error('Database connection closed:', err.message))
   return drizzle(pool, { schema }) as Db
 }
 

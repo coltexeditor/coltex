@@ -65,10 +65,20 @@ async function importStream(gitDir: string, produce: (write: (chunk: Buffer) => 
  * private until success. Existing objects remain readable via the alternate.
  * Both directories are on the same filesystem, so no blob needs copying. */
 async function importSnapshot(dir: string, parent: string | undefined, produce: Parameters<typeof importStream>[1]) {
+  // SnapshotService holds the repository lock. Only reclaim directories
+  // created by this importer, identified by our own marker or Git alternate.
+  for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
+    if (!entry.isDirectory() || !/^import-[a-zA-Z0-9]{6}$/.test(entry.name)) continue
+    const orphan = path.join(dir, entry.name)
+    const marker = await fs.readFile(path.join(orphan, '.coltex-staging'), 'utf8').catch(() => '')
+    const alternate = await fs.readFile(path.join(orphan, 'objects/info/alternates'), 'utf8').catch(() => '')
+    if (marker === 'snapshot' || alternate === '../../objects\n') await fs.rm(orphan, { recursive: true, force: true })
+  }
   const staging = await fs.mkdtemp(path.join(dir, 'import-'))
   const objects = path.join(staging, 'objects')
   const destination = path.join(dir, 'objects')
   try {
+    await fs.writeFile(path.join(staging, '.coltex-staging'), 'snapshot')
     await gitOk(['init', '--bare', '--quiet', '--template=', '--initial-branch=main', staging])
     await fs.writeFile(path.join(objects, 'info', 'alternates'), path.relative(objects, destination) + '\n')
     await importStream(staging, produce)

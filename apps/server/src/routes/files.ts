@@ -216,7 +216,7 @@ export const fileRoutes: FastifyPluginAsyncZod<Deps> = async (app, { projects, s
     await projects.requireAccess(req.params.id, requireUser(req).id, 'editor')
     const { id } = req.params
     const path = cleanPath(req.params['*'])
-    await collab.mutate(id, async () => {
+    await collab.removeFile(id, path, async () => {
       await store.deleteFile(id, path)
       await linkedFiles.forget(id, path)
       await collab.afterDelete(id, path)

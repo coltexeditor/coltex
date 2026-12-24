@@ -236,6 +236,12 @@ const messages: Record<string, string> = {
   '{name} made you the owner of this project': '{name} sizi bu projenin sahibi yaptı',
   'Your password was reset from the server’s command line': 'Parolanız sunucunun komut satırından sıfırlandı',
   // Help documentation
+  'Essentials': 'Temel bilgiler',
+  'Writing': 'Yazım ve dizgi',
+  'Working together': 'Ekip çalışması',
+  'Search help': 'Yardımda ara',
+  'Copy link': 'Bağlantıyı kopyala',
+  'Preview': 'Önizleme',
   'Help documentation': 'Yardım belgeleri',
   'Deployment and network': 'Kurulum ve ağ',
   'Getting started': 'Başlarken',

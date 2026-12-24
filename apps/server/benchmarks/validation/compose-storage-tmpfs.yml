@@ -1,0 +1,12 @@
+# Override for a disposable small tmpfs project-storage volume (disk-full test).
+services:
+  server:
+    volumes:
+      - projects-tmpfs:/data/projects
+volumes:
+  projects-tmpfs:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: size=8m,mode=777

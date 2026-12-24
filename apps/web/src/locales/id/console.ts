@@ -236,6 +236,12 @@ const messages: Record<string, string> = {
   '{name} made you the owner of this project': '{name} menjadikan Anda pemilik proyek ini',
   'Your password was reset from the server’s command line': 'Kata sandi Anda diatur ulang dari baris perintah server',
   // Help documentation
+  'Essentials': 'Dasar-dasar',
+  'Writing': 'Penulisan dan tata letak',
+  'Working together': 'Kerja tim',
+  'Search help': 'Cari di bantuan',
+  'Copy link': 'Salin tautan',
+  'Preview': 'Pratinjau',
   'Help documentation': 'Dokumentasi bantuan',
   'Deployment and network': 'Penerapan dan jaringan',
   'Getting started': 'Memulai',
