@@ -4103,13 +4103,18 @@ test('a large review list stays current after edits and keeps decisions on the l
     for (let i = 0; i < 120; i++) {
       const at = text.indexOf(`Line ${i + 10} `)
       if (i % 2 === 0) {
-        changesMap(doc).set(`large-${i}`, { type: 'insert', start: relPos(ytext, at, 0), end: relPos(ytext, at + 4, -1), userId: 'owner', ts: 1000 + i })
+        changesMap(doc).set(`large-${i}`, { type: 'insert', start: relPos(ytext, at, 0), end: relPos(ytext, at + 5 + String(i + 10).length, -1), userId: 'owner', ts: 1000 + i })
       } else {
         changesMap(doc).set(`large-${i}`, { type: 'delete', at: relPos(ytext, at, 0), text: 'Line', userId: 'owner', ts: 1000 + i })
       }
     }
   })
   await host.collab.flushProject(project.id)
+  const at = text.indexOf('Line 8 ')
+  const comment = await page.request.post(base + '/api/projects/' + project.id + '/review/threads', {
+    data: { docId, start: relPos(ytext, at, 0), end: relPos(ytext, at + 6, -1), content: 'Watch this anchor' },
+  })
+  assert.equal(comment.status(), 201)
   await conn.disconnect()
 
   await page.goto(`${base}/#/project/${project.id}`)
@@ -4122,27 +4127,85 @@ test('a large review list stays current after edits and keeps decisions on the l
   const accept = list.locator('button[aria-label="Accept"]')
   await accept.first().waitFor()
   const countBefore = await accept.count()
-  assert.ok(countBefore >= 100, `expected a large review list, got ${countBefore}`)
-  await list.getByText(/line 50\b/).first().waitFor()
+  assert.equal(countBefore, 120)
+  const target = list.locator('[data-focused]').filter({ has: page.locator('ins').filter({ hasText: /^Line 50$/ }) })
+  const thread = list.locator('[data-focused]').filter({ hasText: 'Watch this anchor' })
+  await thread.getByText('L8', { exact: true }).waitFor()
+  await target.getByText(/line 50\b/).waitFor()
 
-  // Insert a line before the tracked changes: the memoized cards must pick up their new line numbers.
+  // Move both anchors without changing their line numbers or displayed text.
   await source.locator('.cm-line').nth(5).click()
   await page.keyboard.press('Home')
-  await page.keyboard.press('Enter')
-  await list.getByText(/line 51\b/).first().waitFor()
+  await page.keyboard.insertText('prefix ')
+  await thread.getByText('L8', { exact: true }).click()
+  assert.equal(await source.evaluate(el => el.ownerDocument.getSelection()?.toString()), 'Line 8')
+  await target.locator('ins').click()
+  assert.equal(await source.evaluate(el => el.ownerDocument.getSelection()?.toString()), 'Line 50')
 
-  // Accept a card after an edit: the click must resolve the latest entry/ids, not a stale closure.
-  const beforeReview = await (await page.request.get(base + '/api/projects/' + project.id + '/review')).json() as { changes: unknown[] }
-  const beforeChanges = beforeReview.changes.length
-  await accept.first().click()
-  await page.waitForFunction(
-    async ({ url, count }) => {
-      const r = await fetch(url)
-      return r.ok && ((await r.json()) as { changes: unknown[] }).changes.length < count
-    },
-    { url: `${base}/api/projects/${project.id}/review`, count: beforeChanges },
-  )
-  assert.ok((await accept.count()) < countBefore)
-  const afterReview = await (await page.request.get(base + '/api/projects/' + project.id + '/review')).json() as { changes: unknown[] }
-  assert.equal(afterReview.changes.length, beforeChanges - 1)
+  await page.keyboard.press('ControlOrMeta+Home')
+  await source.locator('.cm-line').filter({ hasText: 'prefix ' }).first().click()
+  await page.keyboard.press('Home')
+  await page.keyboard.press('Enter')
+  await target.getByText(/line 51\b/).waitFor()
+  await thread.getByText('L9', { exact: true }).waitFor()
+
+  const endpoint = base + '/api/projects/' + project.id + '/review'
+  const ids = async () => {
+    const result = await (await page.request.get(endpoint)).json() as { changes: { id: string }[] }
+    return result.changes.map(c => c.id).sort()
+  }
+  const expected = (await ids()).filter(id => id !== 'large-40')
+  assert.equal(expected.length, 119)
+  const decision = page.waitForRequest(r => r.url() === endpoint + '/changes/accept')
+  await target.getByRole('button', { name: 'Accept', exact: true }).click()
+  assert.deepEqual((await decision).postDataJSON(), { docId, ids: ['large-40'] })
+  await target.waitFor({ state: 'detached' })
+  assert.deepEqual(await ids(), expected)
+  assert.equal(await accept.count(), countBefore - 1)
+})
+
+test('a long revision keeps its entire text and can be rejected or accepted', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  const base = new URL(url).origin
+  const projects = base + '/api/projects'
+  const { id } = await (await page.request.post(projects, { data: { name: 'Long change' } })).json()
+  const project = projects + '/' + id
+  const original = 'x'.repeat(2047) + '😀' + '中文 text\n'.repeat(2500) + 'last line'
+  const replacement = 'updated text\n'.repeat(1800) + 'final characters'
+  assert.ok((await page.request.put(project + '/files/main.tex', {
+    data: original, headers: { 'content-type': 'text/plain' },
+  })).ok())
+  assert.ok((await page.request.put(project + '/review/track-changes', {
+    data: { everyone: true, users: [] },
+  })).ok())
+  const { docId } = await (await page.request.get(project + '/docs/resolve?path=main.tex')).json()
+  const conn = await host.collab.hocuspocus.openDirectConnection(id + '/' + docId)
+  t.after(() => conn.disconnect())
+  const doc = conn.document!
+  await page.goto(base + '/#/project/' + id)
+  const source = page.locator('.cm-content').first()
+  await source.waitFor()
+  await button(page, 'Review').click()
+  const list = page.locator('[data-review-list]')
+  for (const decision of ['Reject', 'Accept']) {
+    await source.focus()
+    await page.keyboard.press('ControlOrMeta+a')
+    await source.evaluate((el, text) => {
+      const view = el.ownerDocument.defaultView!
+      const data = new view.DataTransfer()
+      data.setData('text/plain', text)
+      el.dispatchEvent(new view.ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+    }, replacement)
+    await list.locator('del').waitFor()
+    assert.equal(await list.locator('del').textContent(), original.replaceAll('\n', '↵ '))
+    assert.equal(await list.locator('ins').textContent(), replacement.replaceAll('\n', '↵ '))
+    const last = list.locator('ins span').last()
+    await last.scrollIntoViewIfNeeded()
+    assert.ok((await last.textContent())?.endsWith('final characters'))
+    await list.getByRole('button', { name: decision, exact: true }).click()
+    await list.locator('del').waitFor({ state: 'detached' })
+    assert.equal(changesMap(doc).size, 0)
+    assert.equal(doc.getText(TEXT_KEY).toString(), decision === 'Accept' ? replacement : original)
+  }
 })

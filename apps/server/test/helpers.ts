@@ -306,6 +306,7 @@ async function startTestApp(url: string, options: { builtinSkills?: string }) {
     tailscaleSocket,
     collab,
     ai,
+    aiSessions,
     db,
     monitor,
     backup,

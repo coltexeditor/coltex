@@ -50,3 +50,49 @@ rm -rf "$tmp"
 ```
 
 The full ColTex queue + Compiler Worker matrix with shared host budgets (1 core/2 GB, 2 core/2 GB, 2 core/4 GB, 4 core/8 GB) requires isolated Compose stacks with matching container/VM limits; results from single `latexmk` runs must not be presented as queue or whole-host capacity measurements.
+
+## Fifth batch scripts
+
+These scripts stay manual and never run in `pnpm test`. Their result files in the report are
+synthetic measurements; preview/production data directories are never used.
+
+| Script | Scope |
+| --- | --- |
+| `review-editing.ts` | Node microbenchmark for `applyTrackedEdits` + `resolveReview`: 10 KiB–1 MiB starting text, 0–1000 review records, mixed/comments/insert/delete, insert/delete/replace/paste/selection/full-document replacement, plus `resolveReview` and reject-all timings. |
+| `browser-review.ts` | Playwright + production web build review editing probe: 10 KiB–1 MiB starting text, 0–1000 review records, tracked/ordinary modes, Review panel open/closed, typing/deletion/paste/selection/cursor/IME/decision, DOM-update and frame latency, long tasks and remote updates. Use `--cards` for a focused comparison, `--coverage` for the 35 scenarios including remote updates, or omit both for the extended action matrix. |
+| `compile-queue.ts` + `compose-queue.yml` | Full-stack compile queue benchmark: real isolated Server, PostgreSQL, Valkey/BullMQ, Compiler Worker, TeX Live, HTTP compile, project sync, output collection and real WebSocket collaboration. `--mode matrix` runs synthetic project matrix (English, Chinese, math, BibTeX, Biber, images, TikZ, 1001 files), cold/no-change/incremental/clean, 1/2/5/10 concurrent projects, coalescing, manual+auto, failure/abort recovery, Word and page queue overlap. `--mode mixed --scenario 1|2|3|4 --duration N` runs collaboration/autosave/reviewer/review/snapshot/compile mixes. `--mode timeout` needs a stack with a short `BENCH_COMPILE_TIMEOUT`. `--mode snapshot-impact` measures WebSocket/API latency during a 200 MB snapshot. `--quick` limits samples for optional resource profiles. |
+| `browser-memory.ts` | Playwright long-running browser check with CDP GC/heap/DOM/listeners plus wrapped Worker/WebSocket/EventSource/timer counts: 100-file switching, project switching, large file, PDF layout/zoom, Review/Search workers, mocked Agent long stream/Stop/project switch, offline WebSocket reconnect. |
+| `server-memory.ts` | In-process server long-running check (`--expose-gc`): 30-client connect/disconnect rounds, 10 documents + 5 MiB file open/save/close, cold/hot Review reads, 50 Agent session manager create/abort/drop, timers/event loop, Hocuspocus documents/connections, cache sizes and pg pool. |
+| `snapshot-memory.ts` | History snapshot memory benchmark (`--expose-gc`): 100/1000 small files and 20/100/200 MB mixed projects, initial/unchanged/single-text/binary/batch add-delete-rename, local and in-memory S3, concurrent two-project snapshot, reads/bytes, heap/external/arrayBuffers/RSS peaks, Git process RSS and event-loop heartbeat. |
+
+### Interpreting results
+
+- Review fixtures use real tracked edits with well-spaced anchors. The browser also inserts matching threads and messages, then checks the number of cards before typing. The Node-only benchmark measures the Yjs records. A mixed case with 1000 records has 667 changes and 333 threads.
+- Build the web app first. Use `BENCH_WEB_DIST` to compare a separate production build. Frame time is measured to the first animation callback after the editor DOM mutation. It does not measure physical screen presentation. Full replacement runs last and checks the entire resulting shared document.
+- Mixed runs use independent writers (`--edit-interval 400` milliseconds per writer by default). Every 15th edit is sampled by a separate disk observer. Latency percentiles cover observed saves, including any flushes triggered by compiles or snapshots. Check `expected`, `samples`, `over5s`, `timedOut` and `readErrors` together. A missed deadline (`--save-timeout 15000` milliseconds by default) fails the run. Clients and persisted text must converge.
+- Each mixed compile reads a changed input file and must include its unique wave marker in the TeX log. HTTP success alone is insufficient. The snapshot impact scenario records Review requests started while the snapshot request is in flight and allows those requests to finish afterwards.
+- The compiler joins only the internal network. Use synthetic data with dedicated local ports, a fresh data directory and a separate Valkey instance. Use the same isolated stack for all commands in a run.
+
+Isolated compile stack example (fresh project name, data directory and loopback ports; use `BENCH_SERVER_IMAGE=coltex-preview:server BENCH_COMPILER_IMAGE=coltex-preview:compiler` only when those images are built from the same checkout):
+
+```bash
+BENCH_DATA_DIR=/tmp/coltex-compile-bench BENCH_PROJECT_NAME=coltex-compile-bench \
+  BENCH_COMPILER_CPUS=2 BENCH_COMPILER_MEMORY=4g BENCH_COMPILE_CONCURRENCY=1 \
+  docker compose -f apps/server/benchmarks/compose-queue.yml up -d --build
+node apps/server/benchmarks/compile-queue.ts --mode matrix \
+  --base-url http://127.0.0.1:3791 --redis redis://127.0.0.1:6385 \
+  --data-dir /tmp/coltex-compile-bench --out /tmp/compile-matrix.json \
+  --containers coltex-compile-bench-compiler-1,coltex-compile-bench-server-1,coltex-compile-bench-postgres-1,coltex-compile-bench-valkey-1 \
+  --pdf-container coltex-compile-bench-compiler-1
+BENCH_PROJECT_NAME=coltex-compile-bench BENCH_DATA_DIR=/tmp/coltex-compile-bench \
+  docker compose -f apps/server/benchmarks/compose-queue.yml down -v
+```
+
+`compose-queue.yml` limits only the Compiler container (`cpus`/`mem_limit`); it does not enforce a shared whole-host CPU/memory budget across all four services. Use a dedicated VM or Linux cgroup slice for whole-host profiles, and do not report independent container quotas as a whole-host result.
+
+```bash
+node --expose-gc apps/server/benchmarks/snapshot-memory.ts --storage both --out /tmp/snapshot.json
+node --expose-gc --env-file-if-exists=.env apps/server/benchmarks/server-memory.ts --out /tmp/server-memory.json
+node --env-file-if-exists=.env apps/server/benchmarks/browser-memory.ts --out /tmp/browser-memory.json
+node --env-file-if-exists=.env apps/server/benchmarks/browser-review.ts --out /tmp/browser-review.json
+```

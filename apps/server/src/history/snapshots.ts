@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { finished } from 'node:stream/promises'
 import type { ProjectStore } from '../storage/types.ts'
 
 const BRANCH = 'refs/heads/main'
@@ -27,6 +28,72 @@ export function git(args: string[], opts: { gitDir?: string; input?: Buffer | st
     child.stdin.on('error', () => {}) // git may exit before reading all input
     child.stdin.end(opts.input)
   })
+}
+
+/** Send one chunk at a time. Wait for both the reader and Git before removing
+ * the import directory, including when Git exits during a storage read. */
+async function importStream(gitDir: string, produce: (write: (chunk: Buffer) => Promise<void>) => Promise<void>) {
+  const child = spawn('git', ['--git-dir=' + gitDir, 'fast-import', '--quiet', '--done'], {
+    env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TERMINAL_PROMPT: '0' },
+    stdio: ['pipe', 'ignore', 'pipe'],
+  })
+  let stderr = ''
+  child.stderr.on('data', chunk => { stderr += chunk.toString() })
+  let spawnError: Error | undefined
+  child.on('error', err => { spawnError = err })
+  const closed = new Promise<number | null>(resolve => child.once('close', resolve))
+  const input = finished(child.stdin).catch((err: Error) => err)
+  const write = (chunk: Buffer) => new Promise<void>((resolve, reject) => {
+    child.stdin.write(chunk, error => error ? reject(error) : resolve())
+  })
+  try {
+    await produce(write)
+    child.stdin.end()
+  } catch (error) {
+    child.stdin.destroy()
+    child.kill('SIGKILL')
+    await closed
+    throw spawnError ?? error
+  }
+  const [code, streamError] = await Promise.all([closed, input])
+  if (spawnError) throw spawnError
+  if (code !== 0) throw new Error(`git fast-import failed: ${stderr.trim()}`)
+  if (streamError) throw streamError
+}
+
+/** Git can leave temporary packs on an interrupted import. Keep all new objects
+ * private until success. Existing objects remain readable via the alternate.
+ * Both directories are on the same filesystem, so no blob needs copying. */
+async function importSnapshot(dir: string, parent: string | undefined, produce: Parameters<typeof importStream>[1]) {
+  const staging = await fs.mkdtemp(path.join(dir, 'import-'))
+  const objects = path.join(staging, 'objects')
+  const destination = path.join(dir, 'objects')
+  try {
+    await gitOk(['init', '--bare', '--quiet', '--template=', '--initial-branch=main', staging])
+    await fs.writeFile(path.join(objects, 'info', 'alternates'), path.relative(objects, destination) + '\n')
+    await importStream(staging, produce)
+    const id = (await gitOk(['rev-parse', BRANCH], { gitDir: staging })).toString().trim()
+    if (parent) {
+      const trees = (await gitOk(['rev-parse', `${id}^{tree}`, `${parent}^{tree}`], { gitDir: staging })).toString().split('\n')
+      if (trees[0] === trees[1]) return { id: parent, created: false }
+    }
+    // Git unpacks small imports into loose objects. Publish either format
+    // before making the commit visible, with the pack index installed last.
+    for (const sub of await fs.readdir(objects)) {
+      if (sub !== 'pack' && !/^[0-9a-f]{2}$/.test(sub)) continue
+      const target = path.join(destination, sub)
+      await fs.mkdir(target, { recursive: true })
+      const files = await fs.readdir(path.join(objects, sub))
+      files.sort((a, b) => Number(a.endsWith('.idx')) - Number(b.endsWith('.idx')))
+      for (const file of files) {
+        await fs.rename(path.join(objects, sub, file), path.join(target, file))
+      }
+    }
+    await gitOk(['update-ref', BRANCH, id, parent ?? ''], { gitDir: dir })
+    return { id, created: true }
+  } finally {
+    await fs.rm(staging, { recursive: true, force: true })
+  }
 }
 
 export async function gitOk(args: string[], opts: Parameters<typeof git>[1] = {}): Promise<Buffer> {
@@ -210,32 +277,24 @@ export class SnapshotService {
       const reusable = index && index.commit === parent ? index.files : {}
       const now = Math.floor(Date.now() / 1000)
       const msg = Buffer.from(formatMessage(meta))
-      const chunks: Buffer[] = [
-        Buffer.from(`commit ${BRANCH}\ncommitter ColTex <coltex@localhost> ${now} +0000\ndata ${msg.length}\n`),
-        msg,
-        Buffer.from(`\n${parent ? `from ${parent}\n` : ''}deleteall\n`),
-      ]
-      for (const f of files) {
-        const known = reusable[f.path]
-        if (known && f.modifiedAt !== undefined && known.size === f.size && known.modifiedAt === f.modifiedAt && known.version === f.version) {
-          chunks.push(Buffer.from(`M 100644 ${known.blob} ${quotePath(f.path)}\n`))
-          continue
+      const { id, created } = await importSnapshot(dir, parent, async write => {
+        await write(Buffer.from(`commit ${BRANCH}\ncommitter ColTex <coltex@localhost> ${now} +0000\ndata ${msg.length}\n`))
+        await write(msg)
+        await write(Buffer.from(`\n${parent ? `from ${parent}\n` : ''}deleteall\n`))
+        for (const f of files) {
+          const known = reusable[f.path]
+          if (known && f.modifiedAt !== undefined && known.size === f.size && known.modifiedAt === f.modifiedAt && known.version === f.version) {
+            await write(Buffer.from(`M 100644 ${known.blob} ${quotePath(f.path)}\n`))
+            continue
+          }
+          const content = await this.store.readFile(projectId, f.path)
+          await write(Buffer.from(`M 100644 inline ${quotePath(f.path)}\ndata ${content.length}\n`))
+          await write(content)
+          await write(Buffer.from('\n'))
         }
-        const content = await this.store.readFile(projectId, f.path)
-        chunks.push(Buffer.from(`M 100644 inline ${quotePath(f.path)}\ndata ${content.length}\n`), content, Buffer.from('\n'))
-      }
-      chunks.push(Buffer.from('done\n'))
-      await gitOk(['fast-import', '--quiet', '--done'], { gitDir: dir, input: Buffer.concat(chunks) })
-      const id = (await gitOk(['rev-parse', BRANCH], { gitDir: dir })).toString().trim()
-
-      // Nothing changed: drop the empty commit again.
-      if (parent) {
-        const trees = (await gitOk(['rev-parse', `${id}^{tree}`, `${parent}^{tree}`], { gitDir: dir })).toString().split('\n')
-        if (trees[0] === trees[1]) {
-          await gitOk(['update-ref', BRANCH, parent, id], { gitDir: dir })
-          return { id: parent, created: false }
-        }
-      }
+        await write(Buffer.from('done\n'))
+      })
+      if (!created) return { id, created }
 
       // Remember blob ids for the next snapshot.
       const blobs = new Map<string, string>()

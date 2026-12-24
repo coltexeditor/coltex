@@ -1,0 +1,99 @@
+# Isolated full ColTex stack for the compile-queue benchmark.
+# It has its own project name, database, Valkey, volumes and loopback ports.
+# Never reuse the preview or production data directory.
+#
+# Note: cpus/mem_limit below constrain only the compiler container. Docker
+# Compose does not provide a single shared CPU/memory budget for all services;
+# use a separate VM/namespace or cgroup slice to test a real whole-host budget.
+name: ${BENCH_PROJECT_NAME:-coltex-compile-bench}
+
+services:
+  valkey:
+    image: valkey/valkey:9-alpine
+    networks: [default, backend]
+    command: ["valkey-server", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    ports:
+      - "127.0.0.1:${BENCH_VALKEY_PORT:-6385}:6379"
+
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: coltex
+      POSTGRES_PASSWORD: coltex
+      POSTGRES_DB: coltex
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U coltex -d coltex"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    ports:
+      - "127.0.0.1:${BENCH_POSTGRES_PORT:-5435}:5432"
+
+  compiler:
+    image: ${BENCH_COMPILER_IMAGE:-coltex-compile-bench-compiler:latest}
+    build:
+      context: ../../..
+      dockerfile: services/compiler/Dockerfile
+      args:
+        EDITION: ${COLTEX_EDITION:-standard}
+    restart: "no"
+    user: "0:0"
+    environment:
+      REDIS_URL: redis://valkey:6379
+      VALKEY_PASSWORD: ""
+      COLTEX_UID: "1000"
+      COLTEX_GID: "1000"
+      COMPILE_TIMEOUT: ${BENCH_COMPILE_TIMEOUT:-60}
+      COMPILE_CONCURRENCY: ${BENCH_COMPILE_CONCURRENCY:-1}
+    volumes:
+      - ${BENCH_DATA_DIR:-/tmp/coltex-compile-bench}/data/projects:/data/projects:ro
+      - ${BENCH_DATA_DIR:-/tmp/coltex-compile-bench}/data/outputs:/data/outputs
+      - compile-cache:/work
+    networks: [backend]
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID, CHOWN, DAC_OVERRIDE, FOWNER, KILL]
+    init: true
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 512
+    cpus: ${BENCH_COMPILER_CPUS:-2}
+    mem_limit: ${BENCH_COMPILER_MEMORY:-4g}
+    depends_on:
+      valkey: { condition: service_healthy }
+
+  server:
+    image: ${BENCH_SERVER_IMAGE:-coltex-compile-bench-server:latest}
+    build:
+      context: ../../..
+      dockerfile: apps/server/Dockerfile
+    restart: "no"
+    user: "${COLTEX_UID:-1000}:${COLTEX_GID:-1000}"
+    environment:
+      REDIS_URL: redis://valkey:6379
+      VALKEY_PASSWORD: ""
+      DATABASE_URL: postgres://coltex:coltex@postgres:5432/coltex
+      COLTEX_URL: http://127.0.0.1:${BENCH_HTTP_PORT:-3791}
+      COMPILE_TIMEOUT: ${BENCH_COMPILE_TIMEOUT:-60}
+    volumes:
+      - ${BENCH_DATA_DIR:-/tmp/coltex-compile-bench}/data:/data
+    networks: [default, backend]
+    ports:
+      - "127.0.0.1:${BENCH_HTTP_PORT:-3791}:3690"
+    depends_on:
+      postgres: { condition: service_healthy }
+      valkey: { condition: service_healthy }
+      compiler: { condition: service_started }
+
+networks:
+  backend:
+    internal: true
+
+volumes:
+  compile-cache:

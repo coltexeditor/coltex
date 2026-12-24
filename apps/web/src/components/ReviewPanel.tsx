@@ -83,7 +83,28 @@ type ThreadEntry = { kind: 'thread'; key: string; from: number; to: number; thre
 type Entry = ChangeEntry | ThreadEntry
 
 /** Changed text for a card: line breaks stay visible as ↵ instead of blank lines. */
-const shown = (s: string) => s.replace(/\n/g, '↵ ')
+// A whole-file change can put megabytes in one narrow card. Let the browser
+// skip layout for off-screen blocks while keeping all text searchable.
+function shown(text: string) {
+  const flat = text.replace(/\n/g, '↵ ')
+  if (flat.length <= 4096) return flat
+  const blocks: ReactNode[] = []
+  for (let start = 0; start < flat.length;) {
+    let end = Math.min(start + 2048, flat.length)
+    if (end < flat.length) {
+      const space = flat.slice(end - 128, end).lastIndexOf(' ')
+      if (space >= 0) end += space - 127
+      else if (flat.charCodeAt(end) >= 0xdc00 && flat.charCodeAt(end) <= 0xdfff) end++
+    }
+    blocks.push(
+      <span key={start} className="block [background-color:inherit] [text-decoration:inherit] [content-visibility:auto] [contain-intrinsic-block-size:auto_90em]">
+        {flat.slice(start, end)}
+      </span>,
+    )
+    start = end
+  }
+  return blocks
+}
 
 export function ReviewPanel(props: Props) {
   const { projectId, state, doc, live, focus, draft, canEdit } = props
@@ -122,18 +143,17 @@ export function ReviewPanel(props: Props) {
   const fileEntries = useMemo<Entry[]>(() => {
     if (!doc) return []
     const changes = changeEntries(live?.changes ?? [])
+    const anchors = new Map(live?.comments.map(c => [c.id, c]))
     const threads: ThreadEntry[] = openThreads
       .filter(th => th.docId === doc.docId)
       .map(th => {
-        const c = live?.comments.find(x => x.id === th.id)
+        const c = anchors.get(th.id)
         return { kind: 'thread', key: th.id, from: c?.from ?? Number.MAX_SAFE_INTEGER, to: c?.to ?? Number.MAX_SAFE_INTEGER, thread: th }
       })
     return [...changes, ...threads].sort((a, b) => a.from - b.from || (a.kind === 'thread' ? 1 : -1))
   }, [doc, live, openThreads])
   const entriesRef = useRef(fileEntries)
-  entriesRef.current = fileEntries
   const propsRef = useRef(props)
-  propsRef.current = props
 
   const focused = new Set([...focus.threadIds, ...focus.changeIds])
   const isFocused = (e: Entry) => (e.kind === 'thread' ? focused.has(e.thread.id) : e.ids.some(id => focused.has(id)))
@@ -186,7 +206,11 @@ export function ReviewPanel(props: Props) {
     await decideChanges(projectId, decision, target, props.reload)
   }
   const decideRef = useRef(decide)
-  decideRef.current = decide
+  useLayoutEffect(() => {
+    entriesRef.current = fileEntries
+    propsRef.current = props
+    decideRef.current = decide
+  })
   const onSelectEntry = useCallback((key: string) => {
     const entry = entriesRef.current.find(e => e.key === key)
     if (!entry || entry.from === Number.MAX_SAFE_INTEGER) return
@@ -401,7 +425,8 @@ function sameEntryRow(prev: EntryRowProps, next: EntryRowProps): boolean {
     return a.inserted === b.inserted && a.deleted === b.deleted && a.userId === b.userId && a.ts === b.ts && a.ids.length === b.ids.length && a.ids.every((id, i) => id === b.ids[i])
   }
   if (prev.entry.kind === 'thread' && next.entry.kind === 'thread') {
-    return prev.entry.thread === next.entry.thread && prev.entry.from === next.entry.from && prev.entry.to === next.entry.to
+    // Only the line is displayed. Selection reads the live range by key.
+    return prev.entry.thread === next.entry.thread
   }
   return false
 }
