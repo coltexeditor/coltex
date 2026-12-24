@@ -27,7 +27,7 @@ import { ConvertService } from './convert/service.ts'
 import { WordExport } from './convert/word.ts'
 import { GroupService } from './groups/service.ts'
 import { CollabServer } from './collab/server.ts'
-import { createDb, runMigrations } from './db/client.ts'
+import { createDb, pendingMigrations, runMigrations, upgradeGuard } from './db/client.ts'
 import { HistoryService } from './history/service.ts'
 import { MonitorHistory } from './monitor-history.ts'
 import { NetworkService } from './network/service.ts'
@@ -50,7 +50,12 @@ for (let attempt = 0; ; attempt++) {
     await new Promise(resolve => setTimeout(resolve, Math.min(1000 * 2 ** attempt, 15_000)))
   }
 }
-await runMigrations(db)
+let maintenance = await upgradeGuard(db)
+if (maintenance !== undefined) {
+  if (await pendingMigrations(db)) throw new Error('Unprepared upgrade database')
+} else {
+  await runMigrations(db)
+}
 
 const store = await createStore(config)
 const snapshots = new SnapshotService(config.historyDir, store)
@@ -80,7 +85,6 @@ const network = new NetworkService({
 const notifications = new NotificationService(db)
 const places = new IpPlaces(config.ip2regionDir)
 const signIns = new SignInGuard({ db, counters: new RedisCounters(new Redis(config.redisUrl)), places, notifications, secret: config.secret })
-setInterval(() => void signIns.prune().catch(err => console.error('[sign-ins] prune failed:', err)), 60 * 60 * 1000).unref()
 const auth = createAuth({
   db,
   secret: config.secret,
@@ -101,7 +105,7 @@ const collab = new CollabServer({
   docs: new DocService(db),
   onEdit: (projectId, userId) => history.noteChange(projectId, userId),
 })
-await collab.recover()
+if (maintenance === undefined) await collab.recover()
 history.setCollab(collab)
 const credentials = new DbCredentialStore(db, box)
 const ai = new AiService(db, credentials)
@@ -111,7 +115,6 @@ const pi = new PiRuntimeManager({
 })
 const monitor = new MonitorHistory(db, () => queue.containers())
 queue.onBuild = (ms, status) => void monitor.recordBuild(ms, status)
-monitor.start()
 const backup = new BackupService(
   { db, store, collab, snapshots, gitBridge: { bundle: (id, file) => gitBridge.bundle(id, file) }, box },
   {
@@ -123,7 +126,6 @@ const backup = new BackupService(
     dumpDatabase: file => dumpDatabase(config.databaseUrl, file, config.pgDump),
   },
 )
-backup.start()
 const skills = new SkillStore(db)
 const skillChats = new SkillWorkshops({ ai, skills, chats: new SkillChatStore(db) })
 const accounts = new AccountService(db, auth, box)
@@ -141,16 +143,11 @@ const linkedFiles = new LinkedFileService({
 const references = new ReferenceService({ db, box, store, collab, history, projects })
 const aiSessions = new AiSessionManager({ ai, store, queue, collab, history, projects, references, linkedFiles, outputsDir: config.outputsDir, conversations: new ConversationStore(db), skills })
 const templates = new TemplateService(db, store, collab)
-// Expire idle state even when the last person using the feature has left.
-const idleSweep = setInterval(() => {
-  ai.pruneLogins()
-  aiSessions.prune()
-  skillChats.prune()
-}, 5 * 60_000).unref()
+let idleSweep: NodeJS.Timeout | undefined
 
 const app = await buildApp(
   { db, auth, accounts, projects, store, outputsDir: config.outputsDir, queue, collab, ai, pi, aiSessions, skills, skillChats, history, review: new ReviewService({ db, collab, history, notifications }), convert: new ConvertService({ store, collab, projects, history, queue, templates }), word: new WordExport({ store, collab, queue, outputsDir: config.outputsDir }), groups: new GroupService(db, notifications, { closeUser: (projectId, userId) => collab.closeUser(projectId, userId) }), notifications, monitor, backup, references, gitBridge, templates, linkedFiles, builds, network, signIns, places },
-  { handleUpgrade: (req, socket, head) => collab.handleUpgrade(req, socket, head) },
+  { maintenance: () => maintenance !== undefined, handleUpgrade: (req, socket, head) => collab.handleUpgrade(req, socket, head) },
 )
 
 let stopping = false
@@ -174,6 +171,24 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
 }
 
 await app.listen({ port: config.port, host: config.host })
+// Only the upgrade controller can release the gate. While waiting, expose
+// health alone and leave collaboration, scheduled work and tunnels dormant.
+while (maintenance !== undefined) {
+  await new Promise(resolve => setTimeout(resolve, 400))
+  const token = await upgradeGuard(db)
+  if (token !== undefined && token !== maintenance) throw new Error('Upgrade identity changed')
+  maintenance = token
+}
+monitor.start()
+backup.start()
+setInterval(() => void signIns.prune().catch(err => console.error('[sign-ins] prune failed:', err)), 60 * 60 * 1000).unref()
+// Expire idle state even when the last person using the feature has left.
+idleSweep = setInterval(() => {
+  ai.pruneLogins()
+  aiSessions.prune()
+  skillChats.prune()
+}, 5 * 60_000).unref()
+
 // Restoring a local AI package must not delay editing or compiling.
 void pi.start()
 

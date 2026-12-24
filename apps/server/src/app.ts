@@ -44,9 +44,14 @@ import { projectRoutes } from './routes/projects.ts'
 
 export async function buildApp(
   deps: Deps,
-  opts: { logger?: boolean; handleUpgrade?: (req: IncomingMessage, socket: Duplex, head: Buffer) => boolean } = {},
+  opts: { maintenance?: () => boolean; logger?: boolean; handleUpgrade?: (req: IncomingMessage, socket: Duplex, head: Buffer) => boolean } = {},
 ) {
   const app = Fastify({ logger: opts.logger ?? true, bodyLimit: config.maxUploadBytes, trustProxy: config.fastifyTrustProxy }).withTypeProvider<ZodTypeProvider>()
+  app.addHook('onRequest', async (req, reply) => {
+    if (!opts.maintenance?.()) return
+    if (req.method === 'GET' && req.url === '/api/health') return reply.send({ ok: true, maintenance: true })
+    return reply.code(503).send({ error: 'Upgrade in progress' })
+  })
   app.setValidatorCompiler(validatorCompiler)
   app.setSerializerCompiler(serializerCompiler)
 
@@ -152,7 +157,7 @@ export async function buildApp(
   const { handleUpgrade } = opts
   if (handleUpgrade) {
     app.server.on('upgrade', (req, socket, head) => {
-      if (!handleUpgrade(req, socket, head)) socket.destroy()
+      if (opts.maintenance?.() || !handleUpgrade(req, socket, head)) socket.destroy()
     })
   }
 

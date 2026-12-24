@@ -62,29 +62,29 @@ export class SaveJournal {
       if (!row || row.projectId !== file.slice(0, 12)) continue
       const bytes = await fs.readFile(path.join(this.dir, file))
       const state = bytes.subarray(32)
-      if (!row.state || !Buffer.from(row.state).equals(state)) {
-        const doc = new Y.Doc()
-        try {
-          Y.applyUpdate(doc, state)
-          const text = doc.getText('content').toString()
-          const disk = await store.readFile(row.projectId, row.path)
-          if (disk.toString('utf8') !== text) {
-            if (contentHash(disk) !== bytes.subarray(0, 32).toString('hex')) {
-              throw new Error(`Pending save conflicts with project storage for document ${id}`)
-            }
-            try {
-              await store.writeFile(row.projectId, row.path, text, { updateOnly: true })
-            } catch (err) {
-              if (!['ENOSPC', 'EDQUOT', 'EROFS'].includes((err as NodeJS.ErrnoException).code ?? '')) throw err
-              // Keep the redo record, but allow the API to start so space can be freed.
-              deferred.set(id, { projectId: row.projectId, state })
-              continue
-            }
+      // Even a committed database row can coexist with the previous
+      // file after a crash. Replay only over the recorded base.
+      const doc = new Y.Doc()
+      try {
+        Y.applyUpdate(doc, state)
+        const text = doc.getText('content').toString()
+        const disk = await store.readFile(row.projectId, row.path)
+        if (disk.toString('utf8') !== text) {
+          if (contentHash(disk) !== bytes.subarray(0, 32).toString('hex')) {
+            throw new Error(`Pending save conflicts with project storage for document ${id}`)
           }
-          await docs.saveState(id, state)
-        } finally {
-          doc.destroy()
+          try {
+            await store.writeFile(row.projectId, row.path, text, { updateOnly: true })
+          } catch (err) {
+            if (!['ENOSPC', 'EDQUOT', 'EROFS'].includes((err as NodeJS.ErrnoException).code ?? '')) throw err
+            // Keep the redo record, but allow the API to start so space can be freed.
+            deferred.set(id, { projectId: row.projectId, state })
+            continue
+          }
         }
+        if (!row.state || !Buffer.from(row.state).equals(state)) await docs.saveState(id, state)
+      } finally {
+        doc.destroy()
       }
       await this.finish(row.projectId, id)
     }

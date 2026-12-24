@@ -2,6 +2,8 @@
 # on the host. Installs don't use this file, so their database and Valkey stay inside Docker.
 services:
   valkey:
+    environment:
+      VALKEY_PASSWORD: ${COLTEX_DEV_VALKEY-${VALKEY_PASSWORD:-}}
     command: ["sh", "-c", 'exec valkey-server --appendonly yes $${VALKEY_PASSWORD:+--requirepass "$$VALKEY_PASSWORD"}']
     ports:
       - "127.0.0.1:6379:6379"
@@ -10,6 +12,10 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-coltex}
     ports:
       - "127.0.0.1:5432:5432"
+  compiler:
+    environment:
+      VALKEY_PASSWORD: ${COLTEX_DEV_VALKEY-${VALKEY_PASSWORD:-}}
   server:
     environment:
+      VALKEY_PASSWORD: ${COLTEX_DEV_VALKEY-${VALKEY_PASSWORD:-}}
       DATABASE_URL: postgres://coltex:${POSTGRES_PASSWORD:-coltex}@postgres:5432/coltex

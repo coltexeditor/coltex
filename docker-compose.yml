@@ -23,7 +23,7 @@ services:
     # which run untrusted code next to it on the backend network, out of the queues.
     command: ["sh", "-c", 'exec valkey-server --appendonly yes --requirepass "$${VALKEY_PASSWORD:?Set VALKEY_PASSWORD in .env}"']
     environment:
-      VALKEY_PASSWORD: ${VALKEY_PASSWORD:-}
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD:?Set VALKEY_PASSWORD in .env}
     volumes:
       - valkey:/data
       - ./services/sample-resources.sh:/sample-resources.sh:ro
@@ -40,7 +40,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: coltex
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: coltex
     volumes:
       - postgres:/var/lib/postgresql
@@ -68,7 +68,7 @@ services:
     user: "0:0"
     environment:
       REDIS_URL: redis://valkey:6379
-      VALKEY_PASSWORD: ${VALKEY_PASSWORD:-}
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD:?Set VALKEY_PASSWORD in .env}
       # The server's user, who owns ./data and is given the outputs.
       COLTEX_UID: ${COLTEX_UID:-1000}
       COLTEX_GID: ${COLTEX_GID:-1000}
@@ -105,8 +105,8 @@ services:
     user: "${COLTEX_UID:-1000}:${COLTEX_GID:-1000}"
     environment:
       REDIS_URL: redis://valkey:6379
-      VALKEY_PASSWORD: ${VALKEY_PASSWORD:-}
-      DATABASE_URL: postgres://coltex:${POSTGRES_PASSWORD:-}@postgres:5432/coltex
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD:?Set VALKEY_PASSWORD in .env}
+      DATABASE_URL: postgres://coltex:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/coltex
       # The address links use. Unset: whatever an administrator sets in Settings → Network,
       # else the address each browser is using.
       COLTEX_URL: ${COLTEX_URL:-}

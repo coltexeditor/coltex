@@ -2,6 +2,7 @@ import { after, before, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as Y from 'yjs'
 import path from 'node:path'
+import fs from 'node:fs/promises'
 import { SaveJournal, contentHash } from '../src/collab/journal.ts'
 import { DocService } from '../src/collab/docs.ts'
 import { TEXT_KEY, commentsMap, relPos } from '@coltex/review'
@@ -78,7 +79,7 @@ describe('collaboration persistence', () => {
   }
 
   test('redo restores the original item ids on either side of the file write', async () => {
-    for (const written of [false, true]) {
+    for (const written of [false, true]) for (const committed of [false, true]) {
       const original = 'initial text'
       const { id, docId, doc, connection } = await openProject('Interrupted save', original)
       const client = new Y.Doc()
@@ -88,6 +89,7 @@ describe('collaboration persistence', () => {
       const journal = new SaveJournal(path.join(t.dataDir, 'pending-saves'))
       const docs = new DocService(t.db)
       await journal.stage(id, docId, contentHash(original), Y.encodeStateAsUpdate(client))
+      if (committed) await docs.saveState(docId, Y.encodeStateAsUpdate(client))
       if (written) await t.store.writeFile(id, 'main.tex', 'new ' + original)
       await journal.recover(docs, t.store)
       await journal.recover(docs, t.store)
@@ -100,6 +102,24 @@ describe('collaboration persistence', () => {
       client.destroy()
       restarted.destroy()
     }
+  })
+
+  test('a committed save cannot retire a redo record over a conflicting external file', async () => {
+    const { id, docId, doc, connection } = await openProject('Conflict', 'original')
+    const state = Y.encodeStateAsUpdate(doc)
+    await connection.disconnect()
+    const dir = path.join(t.dataDir, 'pending-saves')
+    const journal = new SaveJournal(dir)
+    const docs = new DocService(t.db)
+    await docs.saveState(docId, state)
+    await journal.stage(id, docId, contentHash('previous'), state)
+    await t.store.writeFile(id, 'main.tex', 'third party')
+    await assert.rejects(journal.recover(docs, t.store), /conflicts/)
+    assert.ok((await fs.readdir(dir)).includes(id + '-' + docId + '.pending'))
+    assert.equal((await t.store.readFile(id, 'main.tex')).toString(), 'third party')
+    await t.store.writeFile(id, 'main.tex', 'previous')
+    await journal.recover(docs, t.store)
+    assert.equal((await t.store.readFile(id, 'main.tex')).toString(), 'original')
   })
 
   test('text saves skip full disk reads and metadata-only saves use verified storage versions', async () => {

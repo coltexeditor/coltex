@@ -14,8 +14,8 @@
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
     "test:editor": "tsc -p e2e && pnpm --filter @coltex/web build && node --env-file-if-exists=.env --test e2e/*.test.ts",
-    "infra:up": "docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build postgres valkey compiler",
-    "infra:down": "docker compose -f docker-compose.yml -f docker-compose.dev.yml down"
+    "infra:up": "node --env-file-if-exists=.env services/dev-infra.mjs up -d --build postgres valkey compiler",
+    "infra:down": "node --env-file-if-exists=.env services/dev-infra.mjs down"
   },
   "devDependencies": {
     "@types/node": "^26.6.5",

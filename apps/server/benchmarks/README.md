@@ -16,6 +16,59 @@ Database benchmarks create and drop their own randomly named database alongside 
 | `linked-sync.ts` | Concurrent linked-file automatic sync and source-access/version check counts. |
 | `compile-samples.mjs` | Standalone latexmk sample runner (article, math, BibTeX, Chinese XeLaTeX, TikZ, 100/500/1000 files). Run inside an isolated compiler container for `--cpus/--memory` profiles; this is a latexmk microbenchmark, not a ColTex queue/worker benchmark. |
 
+## Installation and release upgrades
+
+Run `bash apps/server/benchmarks/validation/run-install-upgrade.sh` from the
+repository root on a local Docker host with Git tag `v0.0.6` and the two pairs
+of images already available. Set `OLD_SERVER_IMAGE`, `OLD_COMPILER_IMAGE`,
+`VAL_SERVER_IMAGE` and `VAL_COMPILER_IMAGE` to the corresponding local tags.
+The test uses loopback port 3896 (override with `VAL_INSTALL_PORT`), disposable
+Git and Compose projects, and a temporary home directory. It uses cached images,
+simulates an interrupted pull and suppresses deletion of the shared images.
+It checks the CLI handoff, old credentials, failure and retry, retained data,
+fresh installation and reinstallation. The Docker wrapper also reports low
+disk space, fails after staging real migrations, interrupts restoration after
+a guarded restart, and blocks removal of the old database after opening.
+The test compares database and image identities, checks that edits are
+rejected during maintenance and verifies that new writes survive recovery.
+It also checks a stopped release, interrupted checkout, an occupied port
+(using Python 3), deployment locking, service recreation, PostgreSQL
+sampling and a repeat deployment without a database copy.
+Run `validation/run-upgrade.ts`
+separately for the application data, backup, restore and migration checks.
+
+### Hard power cuts
+
+Use a disposable **local** Lima VM named `ctpower` with `mounts: []`,
+an isolated `LIMA_HOME`, and no user data or other Docker workloads.
+Use a fresh guest for each command. The script forcibly powers it off
+without guest shutdown and leaves it running for inspection. Delete the
+disposable VM after collecting results.
+
+The guest needs systemd, Docker Engine with Compose v2, Git, OpenSSL,
+curl and passwordless sudo. Provision the following local image tags
+inside it before running from the repository root on the host.
+
+* `ct-rc-local:old` for the v0.0.6 server
+* `coltex-power-test:server` for the candidate and
+  `coltex-power-test:compiler` for the shared compiler
+* `postgres:18-alpine` and `valkey/valkey:9-alpine`
+
+```bash
+VAL_POWER_CUT=ctpower bash apps/server/benchmarks/validation/run-power-cut.sh
+# On a second clean fixture, test the other forward recovery boundary.
+VAL_POWER_CUT=ctpower bash apps/server/benchmarks/validation/run-power-cut.sh opening
+```
+
+The first run cuts power after blocking connections, on observing an
+active database copy, after the name swap, during guarded startup, during
+restoration and after a new write before cleanup. The second stops the
+server after committing to open but before releasing the guard. Each boot
+must change the Linux boot ID, recover without a manual command and pass
+checks on database identity, project files, rows, image and cleanup.
+The copy can finish between detection and power loss. These tests do not
+simulate loss of the physical host's disk cache.
+
 ## Example commands
 
 Run the Node commands from `apps/server`. In reviewer mode `--editors` and `--reviewers` select separate groups of active writers. Both count toward `--clients`. Other clients observe. Each document starts with `--existing` replacements. See `initialRecords` for the actual change record counts. Each latency sample measures delivery to all other clients of that document. A lone writer has no peer latency samples. These short runs share one process between clients and the test server, with the test suite’s 50/200 ms save timers.

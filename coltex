@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # ColTex on this machine. Run from anywhere (install.sh links it into ~/.local/bin):
 #
+#   coltex check | recover
 #   coltex start | stop | restart | status | logs [service] | version
 #   coltex update [VERSION]           to the latest release (or VERSION, e.g. v0.0.2, or main)
 #   coltex edition [standard | full]  show or switch the TeX Live edition
@@ -36,13 +37,9 @@ current() {
 }
 # A setting in .env, or nothing when it isn't there.
 get() { grep -E "^$1=" .env 2>/dev/null | tail -1 | cut -d= -f2- || true; }
-# A setting in .env: replaced when there, added when not.
-setting() {
-  if grep -q "^$1=" .env 2>/dev/null; then sed -i.bak "s|^$1=.*|$1=$2|" .env && rm -f .env.bak; else echo "$1=$2" >>.env; fi
-}
 port() { get COLTEX_PORT; }
 # The language chosen at install (COLTEX_LANG; zh from before there were more is zh-CN).
-LANGUAGE="$(get COLTEX_LANG)"
+LANGUAGE="${COLTEX_INSTALL_LANG:-$(get COLTEX_LANG)}"
 case "$LANGUAGE" in zh) LANGUAGE=zh-CN ;; en | zh-CN | zh-TW | ja | ko | es | fr | de | pt-BR | it | ru | tr | vi | id) ;; *) LANGUAGE=en ;; esac
 # A message in that language, with a newline: T key [name=value…], each {name} in it replaced
 # by the value. Each language is a function below (msg_en, msg_zh_CN, …) setting M; a missing
@@ -59,6 +56,22 @@ T() {
 # >>> messages (one function per language; keep the keys the same in all of them)
 msg_en() {
   case "$1" in
+    env_missing) M='Restore the existing installation’s .env before continuing.' ;;
+    db_missing) M='Set POSTGRES_PASSWORD in .env to the existing database password.' ;;
+    vk_missing) M='Set VALKEY_PASSWORD in .env and check shell overrides.' ;;
+    db_auth) M='PostgreSQL rejected the password. Check .env and shell overrides.' ;;
+    db_unavailable) M='Cannot verify PostgreSQL authentication. Check the existing database, network and authentication settings.' ;;
+    config_error) M='Check Docker Compose, the project name and .env.' ;;
+    vk_generated) M='Generated a private Valkey password in .env.' ;;
+    config_ok) M='Deployment configuration verified.' ;;
+    service_error) M='Service not ready: {service}. Run coltex logs.' ;;
+    services_ok) M='Services are ready.' ;;
+    upgrade_space) M='Insufficient PostgreSQL space. Need {need} KiB, available {free} KiB.' ;;
+    upgrade_busy) M='Another deployment is running or its lock is unavailable.' ;;
+    upgrade_pause) M='Pausing editing for the upgrade. Pending migrations: {count}.' ;;
+    upgrade_interrupted) M='Upgrade interrupted. If recovery cannot finish, run coltex recover.' ;;
+    upgrade_restored) M='Previous service restored. Retry coltex update.' ;;
+    retry_update) M='Update paused before replacing containers. Fix the issue and retry coltex update.' ;;
     no_prebuilt) M='No prebuilt images for ColTex {version}; building them from the sources (this takes a while)…' ;;
     pull_failed) M='Downloading the images failed. Check the network connection and try again.' ;;
     up) M='ColTex is up: {url}' ;;
@@ -80,6 +93,8 @@ msg_en() {
     help) M='ColTex on this machine. Run from anywhere:
 
   Running it
+    coltex check                      check configuration and services
+    coltex recover                    finish an interrupted upgrade
     coltex status                     is it running, and at which address
     coltex start | stop | restart
     coltex logs [service]             follow a log (the server’s, or postgres, compiler…)
@@ -125,6 +140,22 @@ msg_en() {
 }
 msg_zh_CN() {
   case "$1" in
+    env_missing) M='请先恢复原安装目录中的 .env。' ;;
+    db_missing) M='请在 .env 中将 POSTGRES_PASSWORD 设为现有数据库的密码。' ;;
+    vk_missing) M='请在 .env 中设置 VALKEY_PASSWORD，并检查终端环境变量是否覆盖了它。' ;;
+    db_auth) M='PostgreSQL 密码验证失败。请检查 .env 和终端环境变量。' ;;
+    db_unavailable) M='无法验证 PostgreSQL 认证。请检查原数据库是否运行、网络和认证配置。' ;;
+    config_error) M='请检查 Docker Compose、项目名和 .env。' ;;
+    vk_generated) M='已在 .env 中生成 Valkey 随机密码。' ;;
+    config_ok) M='部署配置检查通过。' ;;
+    service_error) M='服务尚未就绪：{service}。请运行 coltex logs 查看日志。' ;;
+    services_ok) M='服务已就绪。' ;;
+    upgrade_space) M='PostgreSQL 空间不足，需要 {need} KiB，可用 {free} KiB。' ;;
+    upgrade_busy) M='部署正在进行或无法获取部署锁。' ;;
+    upgrade_pause) M='暂时停止编辑以升级，待迁移 {count} 项。' ;;
+    upgrade_interrupted) M='升级中断。如未能完成恢复，请运行 coltex recover。' ;;
+    upgrade_restored) M='原服务已恢复，请重试 coltex update。' ;;
+    retry_update) M='升级已暂停，尚未替换容器。解决问题后请重新运行 coltex update。' ;;
     no_prebuilt) M='ColTex {version} 没有预构建的镜像，改为从源码构建（需要一段时间）…' ;;
     pull_failed) M='下载镜像失败。请检查网络连接后重试。' ;;
     up) M='ColTex 正在运行：{url}' ;;
@@ -146,6 +177,8 @@ msg_zh_CN() {
     help) M='本机上的 ColTex。可以在任何目录运行：
 
   运行
+    coltex check                      检查部署配置和服务
+    coltex recover                    处理上次中断的升级
     coltex status                     是否在运行，以及访问地址
     coltex start | stop | restart     启动 | 停止 | 重启
     coltex logs [服务]                查看日志（默认是 server，也可以是 postgres、compiler…）
@@ -191,6 +224,22 @@ msg_zh_CN() {
 }
 msg_zh_TW() {
   case "$1" in
+    env_missing) M='請先還原原安裝目錄中的 .env。' ;;
+    db_missing) M='請在 .env 將 POSTGRES_PASSWORD 設為現有資料庫的密碼。' ;;
+    vk_missing) M='請在 .env 設定 VALKEY_PASSWORD，並檢查終端機環境變數。' ;;
+    db_auth) M='PostgreSQL 密碼驗證失敗。請檢查 .env 和終端機環境變數。' ;;
+    db_unavailable) M='無法驗證 PostgreSQL 身分。請檢查原資料庫是否執行、網路和驗證設定。' ;;
+    config_error) M='請檢查 Docker Compose、專案名稱和 .env。' ;;
+    vk_generated) M='已在 .env 產生 Valkey 隨機密碼。' ;;
+    config_ok) M='部署設定檢查通過。' ;;
+    service_error) M='服務尚未就緒：{service}。請執行 coltex logs。' ;;
+    services_ok) M='服務已就緒。' ;;
+    upgrade_space) M='PostgreSQL 空間不足，需要 {need} KiB，可用 {free} KiB。' ;;
+    upgrade_busy) M='部署進行中或無法取得部署鎖。' ;;
+    upgrade_pause) M='暫停編輯以升級，待遷移 {count} 項。' ;;
+    upgrade_interrupted) M='升級中斷。若未能完成復原，請執行 coltex recover。' ;;
+    upgrade_restored) M='原服務已復原，請重試 coltex update。' ;;
+    retry_update) M='升級已暫停，尚未替換容器。解決問題後請重新執行 coltex update。' ;;
     no_prebuilt) M='ColTex {version} 沒有預先建置的映像檔，改為從原始碼建置（需要一段時間）…' ;;
     pull_failed) M='下載映像檔失敗。請檢查網路連線後再試一次。' ;;
     up) M='ColTex 正在執行：{url}' ;;
@@ -212,6 +261,8 @@ msg_zh_TW() {
     help) M='本機上的 ColTex。可以在任何目錄執行：
 
   執行
+    coltex check                      檢查部署設定和服務
+    coltex recover                    處理上次中斷的升級
     coltex status                     是否正在執行，以及連線網址
     coltex start | stop | restart     啟動 | 停止 | 重新啟動
     coltex logs [服務]                查看記錄檔（預設為 server，也可以是 postgres、compiler…）
@@ -257,6 +308,22 @@ msg_zh_TW() {
 }
 msg_ja() {
   case "$1" in
+    env_missing) M='元の .env を復元してください。' ;;
+    db_missing) M='.env の POSTGRES_PASSWORD に既存のデータベースのパスワードを設定してください。' ;;
+    vk_missing) M='.env に VALKEY_PASSWORD を設定し、シェルの環境変数を確認してください。' ;;
+    db_auth) M='PostgreSQL のパスワード認証に失敗しました。.env と環境変数を確認してください。' ;;
+    db_unavailable) M='PostgreSQL の認証を確認できません。既存のデータベース、ネットワーク、認証設定を確認してください。' ;;
+    config_error) M='Docker Compose、プロジェクト名、.env を確認してください。' ;;
+    vk_generated) M='.env に Valkey のランダムなパスワードを生成しました。' ;;
+    config_ok) M='設定を確認しました。' ;;
+    service_error) M='{service} の準備ができていません。coltex logs を実行してください。' ;;
+    services_ok) M='サービスの準備ができました。' ;;
+    upgrade_space) M='PostgreSQL の空き容量不足です。必要 {need} KiB、空き {free} KiB。' ;;
+    upgrade_busy) M='別のデプロイ中、またはロックを取得できません。' ;;
+    upgrade_pause) M='更新のため編集を停止します。未適用の移行は {count} 件です。' ;;
+    upgrade_interrupted) M='更新が中断されました。復旧できない場合は coltex recover を実行してください。' ;;
+    upgrade_restored) M='元のサービスを復旧しました。coltex update を再実行してください。' ;;
+    retry_update) M='コンテナを置き換える前に更新を中断しました。修正後に coltex update を再実行してください。' ;;
     no_prebuilt) M='ColTex {version} のビルド済みイメージがないため、ソースからビルドします（しばらくかかります）…' ;;
     pull_failed) M='イメージのダウンロードに失敗しました。ネットワーク接続を確認して、もう一度お試しください。' ;;
     up) M='ColTex は稼働中です：{url}' ;;
@@ -278,6 +345,8 @@ msg_ja() {
     help) M='このマシン上の ColTex。どこからでも実行できます：
 
   実行
+    coltex check                      設定とサービスを確認
+    coltex recover                    中断した更新を復旧
     coltex status                           稼働中かどうかと、そのアドレス
     coltex start | stop | restart
     coltex logs [サービス]                  ログを表示（既定は server。postgres、compiler なども指定可）
@@ -323,6 +392,22 @@ msg_ja() {
 }
 msg_ko() {
   case "$1" in
+    env_missing) M='기존 설치의 .env 파일을 먼저 복원하세요.' ;;
+    db_missing) M='.env의 POSTGRES_PASSWORD에 기존 데이터베이스 암호를 설정하세요.' ;;
+    vk_missing) M='.env에 VALKEY_PASSWORD를 설정하고 셸 환경 변수를 확인하세요.' ;;
+    db_auth) M='PostgreSQL 암호 인증에 실패했습니다. .env와 셸 환경 변수를 확인하세요.' ;;
+    db_unavailable) M='PostgreSQL 인증을 확인할 수 없습니다. 기존 데이터베이스, 네트워크 및 인증 설정을 확인하세요.' ;;
+    config_error) M='Docker Compose, 프로젝트 이름 및 .env를 확인하세요.' ;;
+    vk_generated) M='.env에 Valkey 임의 암호를 생성했습니다.' ;;
+    config_ok) M='배포 설정을 확인했습니다.' ;;
+    service_error) M='{service} 서비스가 준비되지 않았습니다. coltex logs를 실행하세요.' ;;
+    services_ok) M='서비스가 준비되었습니다.' ;;
+    upgrade_space) M='PostgreSQL 공간 부족. 필요 {need} KiB, 사용 가능 {free} KiB.' ;;
+    upgrade_busy) M='배포 중이거나 잠금을 얻을 수 없습니다.' ;;
+    upgrade_pause) M='업데이트를 위해 편집을 중지합니다. 남은 마이그레이션 {count}개.' ;;
+    upgrade_interrupted) M='업데이트가 중단되었습니다. 복구가 완료되지 않으면 coltex recover를 실행하세요.' ;;
+    upgrade_restored) M='이전 서비스를 복구했습니다. coltex update를 다시 실행하세요.' ;;
+    retry_update) M='컨테이너 교체 전에 업데이트를 중단했습니다. 문제를 해결한 후 coltex update를 다시 실행하세요.' ;;
     no_prebuilt) M='ColTex {version}용으로 미리 빌드된 이미지가 없어 소스에서 빌드합니다(시간이 좀 걸립니다)…' ;;
     pull_failed) M='이미지를 내려받지 못했습니다. 네트워크 연결을 확인한 뒤 다시 시도하세요.' ;;
     up) M='ColTex 실행 중: {url}' ;;
@@ -344,6 +429,8 @@ msg_ko() {
     help) M='이 컴퓨터의 ColTex. 어디서나 실행할 수 있습니다:
 
   실행
+    coltex check                      설정 및 서비스 확인
+    coltex recover                    중단된 업데이트 복구
     coltex status                     실행 중인지, 어떤 주소인지 확인
     coltex start | stop | restart     시작 | 중지 | 다시 시작
     coltex logs [서비스]              로그 보기(기본은 server, postgres, compiler 등도 가능)
@@ -389,6 +476,22 @@ msg_ko() {
 }
 msg_es() {
   case "$1" in
+    env_missing) M='Restaura el .env de la instalación anterior.' ;;
+    db_missing) M='Define POSTGRES_PASSWORD en .env con la contraseña actual de la base de datos.' ;;
+    vk_missing) M='Define VALKEY_PASSWORD en .env y revisa las variables del entorno.' ;;
+    db_auth) M='PostgreSQL rechazó la contraseña. Revisa .env y el entorno.' ;;
+    db_unavailable) M='No se pudo verificar la autenticación de PostgreSQL. Revisa la base de datos, la red y la autenticación.' ;;
+    config_error) M='Revisa Docker Compose, el nombre del proyecto y .env.' ;;
+    vk_generated) M='Se generó una contraseña aleatoria de Valkey en .env.' ;;
+    config_ok) M='Configuración verificada.' ;;
+    service_error) M='Servicio no disponible: {service}. Ejecuta coltex logs.' ;;
+    services_ok) M='Servicios listos.' ;;
+    upgrade_space) M='Espacio insuficiente en PostgreSQL. Se necesitan {need} KiB y hay {free} KiB.' ;;
+    upgrade_busy) M='Hay otro despliegue o no se puede obtener el bloqueo.' ;;
+    upgrade_pause) M='Se pausa la edición. Quedan {count} migraciones.' ;;
+    upgrade_interrupted) M='Actualización interrumpida. Si la recuperación falla, ejecute coltex recover.' ;;
+    upgrade_restored) M='Servicio anterior restaurado. Repita coltex update.' ;;
+    retry_update) M='Actualización en pausa antes de reemplazar los contenedores. Corrige el problema y repite coltex update.' ;;
     no_prebuilt) M='No hay imágenes precompiladas para ColTex {version}; se compilarán a partir del código fuente (tarda un rato)…' ;;
     pull_failed) M='No se pudieron descargar las imágenes. Revisa la conexión de red e inténtalo de nuevo.' ;;
     up) M='ColTex está en marcha: {url}' ;;
@@ -410,6 +513,8 @@ msg_es() {
     help) M='ColTex en esta máquina. Se puede ejecutar desde cualquier carpeta:
 
   Uso
+    coltex check                      comprobar configuración y servicios
+    coltex recover                    recuperar una actualización interrumpida
     coltex status                     si está en marcha y en qué dirección
     coltex start | stop | restart
     coltex logs [servicio]            sigue un registro (el del servidor, o postgres, compiler…)
@@ -455,6 +560,22 @@ msg_es() {
 }
 msg_fr() {
   case "$1" in
+    env_missing) M='Restaurez le fichier .env de l’installation existante.' ;;
+    db_missing) M='Dans .env, indiquez le mot de passe actuel de la base dans POSTGRES_PASSWORD.' ;;
+    vk_missing) M='Définissez VALKEY_PASSWORD dans .env et vérifiez les variables du shell.' ;;
+    db_auth) M='PostgreSQL a refusé le mot de passe. Vérifiez .env et les variables du shell.' ;;
+    db_unavailable) M='Impossible de vérifier l’authentification PostgreSQL. Vérifiez la base existante, le réseau et l’authentification.' ;;
+    config_error) M='Vérifiez Docker Compose, le nom du projet et .env.' ;;
+    vk_generated) M='Mot de passe aléatoire de Valkey généré dans .env.' ;;
+    config_ok) M='Configuration vérifiée.' ;;
+    service_error) M='Service indisponible : {service}. Lancez coltex logs.' ;;
+    services_ok) M='Services prêts.' ;;
+    upgrade_space) M='Espace PostgreSQL insuffisant. {need} Kio nécessaires, {free} Kio disponibles.' ;;
+    upgrade_busy) M='Déploiement en cours ou verrou indisponible.' ;;
+    upgrade_pause) M='Édition suspendue. Il reste {count} migrations.' ;;
+    upgrade_interrupted) M='Mise à jour interrompue. Si la reprise échoue, lancez coltex recover.' ;;
+    upgrade_restored) M='Service précédent rétabli. Relancez coltex update.' ;;
+    retry_update) M='Mise à jour suspendue avant le remplacement des conteneurs. Corrigez le problème et relancez coltex update.' ;;
     no_prebuilt) M='Pas d’images précompilées pour ColTex {version} ; construction à partir des sources (cela prend un moment)…' ;;
     pull_failed) M='Le téléchargement des images a échoué. Vérifiez la connexion réseau et réessayez.' ;;
     up) M='ColTex est en marche : {url}' ;;
@@ -476,6 +597,8 @@ msg_fr() {
     help) M='ColTex sur cette machine. À lancer depuis n’importe où :
 
   Fonctionnement
+    coltex check                      vérifier la configuration et les services
+    coltex recover                    reprendre une mise à jour interrompue
     coltex status                     est-il en marche, et à quelle adresse
     coltex start | stop | restart
     coltex logs [service]             suit un journal (celui du serveur, ou postgres, compiler…)
@@ -521,6 +644,22 @@ msg_fr() {
 }
 msg_de() {
   case "$1" in
+    env_missing) M='Stelle die .env der bestehenden Installation wieder her.' ;;
+    db_missing) M='Trage das aktuelle Datenbankpasswort in .env unter POSTGRES_PASSWORD ein.' ;;
+    vk_missing) M='Setze VALKEY_PASSWORD in .env und prüfe die Umgebungsvariablen.' ;;
+    db_auth) M='PostgreSQL hat das Passwort abgelehnt. Prüfe .env und die Umgebungsvariablen.' ;;
+    db_unavailable) M='PostgreSQL-Anmeldung nicht überprüfbar. Prüfe die vorhandene Datenbank, das Netzwerk und die Authentifizierung.' ;;
+    config_error) M='Prüfe Docker Compose, den Projektnamen und .env.' ;;
+    vk_generated) M='Zufälliges Valkey-Passwort in .env erzeugt.' ;;
+    config_ok) M='Konfiguration geprüft.' ;;
+    service_error) M='Dienst nicht bereit: {service}. Führe coltex logs aus.' ;;
+    services_ok) M='Dienste bereit.' ;;
+    upgrade_space) M='Zu wenig PostgreSQL-Speicher. {need} KiB benötigt, {free} KiB frei.' ;;
+    upgrade_busy) M='Bereitstellung läuft oder Sperre nicht verfügbar.' ;;
+    upgrade_pause) M='Bearbeitung pausiert. {count} Migrationen ausstehend.' ;;
+    upgrade_interrupted) M='Update unterbrochen. Falls die Wiederherstellung fehlschlägt, coltex recover ausführen.' ;;
+    upgrade_restored) M='Vorheriger Dienst wiederhergestellt. coltex update erneut ausführen.' ;;
+    retry_update) M='Update vor dem Ersetzen der Container angehalten. Behebe das Problem und wiederhole coltex update.' ;;
     no_prebuilt) M='Keine vorgefertigten Images für ColTex {version}; sie werden aus den Quellen gebaut (das dauert eine Weile)…' ;;
     pull_failed) M='Die Images konnten nicht heruntergeladen werden. Prüfen Sie die Netzwerkverbindung und versuchen Sie es erneut.' ;;
     up) M='ColTex läuft: {url}' ;;
@@ -542,6 +681,8 @@ msg_de() {
     help) M='ColTex auf diesem Rechner. Von überall ausführbar:
 
   Betrieb
+    coltex check                      Konfiguration und Dienste prüfen
+    coltex recover                    unterbrochenes Update abschließen
     coltex status                     läuft es, und unter welcher Adresse
     coltex start | stop | restart
     coltex logs [Dienst]              einem Protokoll folgen (dem des Servers oder postgres, compiler…)
@@ -587,6 +728,22 @@ msg_de() {
 }
 msg_pt_BR() {
   case "$1" in
+    env_missing) M='Restaure o .env da instalação existente.' ;;
+    db_missing) M='Defina POSTGRES_PASSWORD no .env com a senha atual do banco de dados.' ;;
+    vk_missing) M='Defina VALKEY_PASSWORD no .env e confira as variáveis do shell.' ;;
+    db_auth) M='PostgreSQL recusou a senha. Confira o .env e as variáveis do shell.' ;;
+    db_unavailable) M='Não foi possível verificar a autenticação do PostgreSQL. Confira o banco de dados, a rede e a autenticação.' ;;
+    config_error) M='Confira o Docker Compose, o nome do projeto e o .env.' ;;
+    vk_generated) M='Senha aleatória do Valkey gerada no .env.' ;;
+    config_ok) M='Configuração verificada.' ;;
+    service_error) M='Serviço indisponível: {service}. Execute coltex logs.' ;;
+    services_ok) M='Serviços prontos.' ;;
+    upgrade_space) M='Espaço insuficiente no PostgreSQL. Necessários {need} KiB, disponíveis {free} KiB.' ;;
+    upgrade_busy) M='Implantação em andamento ou bloqueio indisponível.' ;;
+    upgrade_pause) M='Edição pausada. Há {count} migrações pendentes.' ;;
+    upgrade_interrupted) M='Atualização interrompida. Se a recuperação falhar, execute coltex recover.' ;;
+    upgrade_restored) M='Serviço anterior restaurado. Repita coltex update.' ;;
+    retry_update) M='Atualização pausada antes de substituir os contêineres. Corrija o problema e execute coltex update novamente.' ;;
     no_prebuilt) M='Não há imagens pré-compiladas para o ColTex {version}; compilando a partir do código-fonte (isso demora um pouco)…' ;;
     pull_failed) M='Não foi possível baixar as imagens. Verifique a conexão de rede e tente de novo.' ;;
     up) M='O ColTex está no ar: {url}' ;;
@@ -608,6 +765,8 @@ msg_pt_BR() {
     help) M='ColTex nesta máquina. Execute de qualquer lugar:
 
   Em execução
+    coltex check                      verificar configuração e serviços
+    coltex recover                    recuperar atualização interrompida
     coltex status                     se está em execução, e em qual endereço
     coltex start | stop | restart
     coltex logs [serviço]             acompanha um log (o do servidor, ou postgres, compiler…)
@@ -653,6 +812,22 @@ msg_pt_BR() {
 }
 msg_it() {
   case "$1" in
+    env_missing) M='Ripristina il file .env dell’installazione esistente.' ;;
+    db_missing) M='Imposta POSTGRES_PASSWORD in .env con la password attuale del database.' ;;
+    vk_missing) M='Imposta VALKEY_PASSWORD in .env e verifica le variabili della shell.' ;;
+    db_auth) M='PostgreSQL ha rifiutato la password. Verifica .env e le variabili della shell.' ;;
+    db_unavailable) M='Impossibile verificare l’autenticazione PostgreSQL. Controlla il database, la rete e l’autenticazione.' ;;
+    config_error) M='Verifica Docker Compose, il nome del progetto e .env.' ;;
+    vk_generated) M='Generata una password casuale per Valkey in .env.' ;;
+    config_ok) M='Configurazione verificata.' ;;
+    service_error) M='Servizio non pronto: {service}. Esegui coltex logs.' ;;
+    services_ok) M='Servizi pronti.' ;;
+    upgrade_space) M='Spazio PostgreSQL insufficiente. Servono {need} KiB, disponibili {free} KiB.' ;;
+    upgrade_busy) M='Distribuzione in corso o blocco non disponibile.' ;;
+    upgrade_pause) M='Modifiche sospese. Restano {count} migrazioni.' ;;
+    upgrade_interrupted) M='Aggiornamento interrotto. Se il ripristino non riesce, eseguire coltex recover.' ;;
+    upgrade_restored) M='Servizio precedente ripristinato. Ripetere coltex update.' ;;
+    retry_update) M='Aggiornamento sospeso prima di sostituire i container. Correggi il problema e ripeti coltex update.' ;;
     no_prebuilt) M='Nessuna immagine precompilata per ColTex {version}; vengono compilate dai sorgenti (ci vuole un po’)…' ;;
     pull_failed) M='Il download delle immagini non è riuscito. Controlla la connessione di rete e riprova.' ;;
     up) M='ColTex è attivo: {url}' ;;
@@ -674,6 +849,8 @@ msg_it() {
     help) M='ColTex su questa macchina. Si può eseguire da qualsiasi cartella:
 
   In esecuzione
+    coltex check                      verifica configurazione e servizi
+    coltex recover                    ripristinare un aggiornamento interrotto
     coltex status                     è in esecuzione, e a quale indirizzo
     coltex start | stop | restart
     coltex logs [servizio]            segue un log (quello del server, o postgres, compiler…)
@@ -719,6 +896,22 @@ msg_it() {
 }
 msg_ru() {
   case "$1" in
+    env_missing) M='Восстановите файл .env прежней установки.' ;;
+    db_missing) M='Укажите действующий пароль базы данных в POSTGRES_PASSWORD в .env.' ;;
+    vk_missing) M='Задайте VALKEY_PASSWORD в .env и проверьте переменные окружения.' ;;
+    db_auth) M='PostgreSQL отклонил пароль. Проверьте .env и переменные окружения.' ;;
+    db_unavailable) M='Не удалось проверить вход в PostgreSQL. Проверьте базу данных, сеть и настройки аутентификации.' ;;
+    config_error) M='Проверьте Docker Compose, имя проекта и .env.' ;;
+    vk_generated) M='Случайный пароль Valkey записан в .env.' ;;
+    config_ok) M='Настройки проверены.' ;;
+    service_error) M='Служба не готова: {service}. Выполните coltex logs.' ;;
+    services_ok) M='Службы готовы.' ;;
+    upgrade_space) M='Недостаточно места для PostgreSQL. Нужно {need} КиБ, свободно {free} КиБ.' ;;
+    upgrade_busy) M='Развёртывание уже запущено или блокировка недоступна.' ;;
+    upgrade_pause) M='Редактирование приостановлено. Осталось миграций: {count}.' ;;
+    upgrade_interrupted) M='Обновление прервано. Если восстановление не завершится, выполните coltex recover.' ;;
+    upgrade_restored) M='Прежняя служба восстановлена. Повторите coltex update.' ;;
+    retry_update) M='Обновление приостановлено до замены контейнеров. Исправьте проблему и повторите coltex update.' ;;
     no_prebuilt) M='Для ColTex {version} нет готовых образов; они собираются из исходного кода (это займёт время)…' ;;
     pull_failed) M='Не удалось загрузить образы. Проверьте подключение к сети и попробуйте снова.' ;;
     up) M='ColTex работает: {url}' ;;
@@ -740,6 +933,8 @@ msg_ru() {
     help) M='ColTex на этой машине. Запускается из любого каталога:
 
   Работа
+    coltex check                      проверить настройки и службы
+    coltex recover                    завершить прерванное обновление
     coltex status                     запущен ли ColTex и по какому адресу
     coltex start | stop | restart
     coltex logs [служба]              следить за журналом (сервера, или postgres, compiler…)
@@ -785,6 +980,22 @@ msg_ru() {
 }
 msg_tr() {
   case "$1" in
+    env_missing) M='Mevcut kurulumun .env dosyasını geri yükleyin.' ;;
+    db_missing) M='.env içinde POSTGRES_PASSWORD için mevcut veritabanı parolasını girin.' ;;
+    vk_missing) M='.env içinde VALKEY_PASSWORD ayarlayın ve ortam değişkenlerini denetleyin.' ;;
+    db_auth) M='PostgreSQL parolayı reddetti. .env ve ortam değişkenlerini denetleyin.' ;;
+    db_unavailable) M='PostgreSQL kimlik doğrulaması denetlenemedi. Veritabanını, ağı ve kimlik doğrulama ayarlarını denetleyin.' ;;
+    config_error) M='Docker Compose, proje adı ve .env dosyasını denetleyin.' ;;
+    vk_generated) M='.env içinde rastgele Valkey parolası oluşturuldu.' ;;
+    config_ok) M='Yapılandırma doğrulandı.' ;;
+    service_error) M='Hizmet hazır değil: {service}. coltex logs çalıştırın.' ;;
+    services_ok) M='Hizmetler hazır.' ;;
+    upgrade_space) M='PostgreSQL alanı yetersiz. Gereken {need} KiB, boş {free} KiB.' ;;
+    upgrade_busy) M='Dağıtım sürüyor veya kilit alınamadı.' ;;
+    upgrade_pause) M='Düzenleme duraklatıldı. Bekleyen geçiş sayısı {count}.' ;;
+    upgrade_interrupted) M='Güncelleme kesildi. Kurtarma tamamlanmazsa coltex recover çalıştırın.' ;;
+    upgrade_restored) M='Önceki hizmet geri yüklendi. coltex update komutunu tekrarlayın.' ;;
+    retry_update) M='Kapsayıcılar değiştirilmeden güncelleme duraklatıldı. Sorunu giderip coltex update komutunu yeniden çalıştırın.' ;;
     no_prebuilt) M='ColTex {version} için hazır imaj yok; kaynaklardan derleniyor (biraz sürer)…' ;;
     pull_failed) M='İmajlar indirilemedi. Ağ bağlantısını kontrol edip yeniden deneyin.' ;;
     up) M='ColTex çalışıyor: {url}' ;;
@@ -806,6 +1017,8 @@ msg_tr() {
     help) M='Bu makinedeki ColTex. Her yerden çalıştırın:
 
   Çalıştırma
+    coltex check                      yapılandırmayı ve hizmetleri denetle
+    coltex recover                    kesilen güncellemeyi kurtar
     coltex status                       çalışıyor mu, hangi adreste
     coltex start | stop | restart
     coltex logs [hizmet]                bir günlüğü izle (sunucunun ya da postgres, compiler…)
@@ -851,6 +1064,22 @@ msg_tr() {
 }
 msg_vi() {
   case "$1" in
+    env_missing) M='Hãy khôi phục .env của bản cài đặt hiện có.' ;;
+    db_missing) M='Đặt POSTGRES_PASSWORD trong .env thành mật khẩu hiện tại của cơ sở dữ liệu.' ;;
+    vk_missing) M='Đặt VALKEY_PASSWORD trong .env và kiểm tra các biến môi trường.' ;;
+    db_auth) M='PostgreSQL từ chối mật khẩu. Kiểm tra .env và các biến môi trường.' ;;
+    db_unavailable) M='Không thể kiểm tra xác thực PostgreSQL. Kiểm tra cơ sở dữ liệu, mạng và cấu hình xác thực.' ;;
+    config_error) M='Kiểm tra Docker Compose, tên dự án và .env.' ;;
+    vk_generated) M='Đã tạo mật khẩu Valkey ngẫu nhiên trong .env.' ;;
+    config_ok) M='Đã xác minh cấu hình.' ;;
+    service_error) M='Dịch vụ chưa sẵn sàng: {service}. Chạy coltex logs.' ;;
+    services_ok) M='Các dịch vụ đã sẵn sàng.' ;;
+    upgrade_space) M='PostgreSQL thiếu dung lượng. Cần {need} KiB, còn {free} KiB.' ;;
+    upgrade_busy) M='Đang triển khai hoặc không thể lấy khóa.' ;;
+    upgrade_pause) M='Tạm dừng chỉnh sửa. Còn {count} bước di chuyển.' ;;
+    upgrade_interrupted) M='Cập nhật bị gián đoạn. Nếu khôi phục không thành công, chạy coltex recover.' ;;
+    upgrade_restored) M='Đã khôi phục dịch vụ cũ. Chạy lại coltex update.' ;;
+    retry_update) M='Đã tạm dừng cập nhật trước khi thay thế các container. Khắc phục sự cố rồi chạy lại coltex update.' ;;
     no_prebuilt) M='Không có image dựng sẵn cho ColTex {version}; đang dựng từ mã nguồn (sẽ mất một lúc)…' ;;
     pull_failed) M='Không tải được các image. Hãy kiểm tra kết nối mạng rồi thử lại.' ;;
     up) M='ColTex đã chạy: {url}' ;;
@@ -872,6 +1101,8 @@ msg_vi() {
     help) M='ColTex trên máy này. Chạy được từ bất kỳ thư mục nào:
 
   Vận hành
+    coltex check                      kiểm tra cấu hình và dịch vụ
+    coltex recover                    khôi phục bản cập nhật bị gián đoạn
     coltex status                     có đang chạy không, và ở địa chỉ nào
     coltex start | stop | restart
     coltex logs [dịch vụ]             theo dõi nhật ký (của máy chủ, hoặc postgres, compiler…)
@@ -917,6 +1148,22 @@ msg_vi() {
 }
 msg_id() {
   case "$1" in
+    env_missing) M='Pulihkan .env dari instalasi yang ada.' ;;
+    db_missing) M='Isi POSTGRES_PASSWORD di .env dengan kata sandi basis data saat ini.' ;;
+    vk_missing) M='Atur VALKEY_PASSWORD di .env dan periksa variabel lingkungan shell.' ;;
+    db_auth) M='PostgreSQL menolak kata sandi. Periksa .env dan variabel lingkungan shell.' ;;
+    db_unavailable) M='Autentikasi PostgreSQL tidak dapat diverifikasi. Periksa basis data, jaringan dan pengaturan autentikasi.' ;;
+    config_error) M='Periksa Docker Compose, nama proyek dan .env.' ;;
+    vk_generated) M='Kata sandi acak Valkey dibuat di .env.' ;;
+    config_ok) M='Konfigurasi terverifikasi.' ;;
+    service_error) M='Layanan belum siap: {service}. Jalankan coltex logs.' ;;
+    services_ok) M='Layanan siap.' ;;
+    upgrade_space) M='Ruang PostgreSQL tidak cukup. Perlu {need} KiB, tersedia {free} KiB.' ;;
+    upgrade_busy) M='Penerapan berlangsung atau kunci tidak tersedia.' ;;
+    upgrade_pause) M='Penyuntingan dijeda. Tersisa {count} migrasi.' ;;
+    upgrade_interrupted) M='Pembaruan terhenti. Jika pemulihan gagal, jalankan coltex recover.' ;;
+    upgrade_restored) M='Layanan sebelumnya dipulihkan. Ulangi coltex update.' ;;
+    retry_update) M='Pembaruan dijeda sebelum mengganti kontainer. Perbaiki masalah lalu jalankan lagi coltex update.' ;;
     no_prebuilt) M='Tidak ada image siap pakai untuk ColTex {version}; membangunnya dari kode sumber (ini butuh waktu)…' ;;
     pull_failed) M='Gagal mengunduh image. Periksa koneksi jaringan lalu coba lagi.' ;;
     up) M='ColTex sudah aktif: {url}' ;;
@@ -938,6 +1185,8 @@ msg_id() {
     help) M='ColTex di mesin ini. Dapat dijalankan dari mana saja:
 
   Menjalankan
+    coltex check                      periksa konfigurasi dan layanan
+    coltex recover                    pulihkan pembaruan yang terhenti
     coltex status                     apakah sedang berjalan, dan di alamat mana
     coltex start | stop | restart
     coltex logs [layanan]             ikuti log (server, atau postgres, compiler…)
@@ -1008,6 +1257,67 @@ trap 'cursor_show; printf "%s\n" "$RESET"; exit 130' INT TERM
 
 # >>> shared (the same in install.sh and coltex, checked by apps/server/test/shell-scripts.test.ts;
 # they need TTY, ESC, the colours, cursor_hide/cursor_show, LOG, T, get, GHCR_IMAGES and ALIYUN_IMAGES)
+# Replace settings in one rename. An in-place edit with a backup can leave
+# .env missing on a hard cut. Keep the temporary copy private and untracked.
+setting() (
+  umask 077
+  base=$(git rev-parse --absolute-git-dir) || exit 1
+  next=$(mktemp "$base/coltex-env.XXXXXXXX") || exit 1
+  trap 'rm -f "$next"' EXIT
+  # Read the value from stdin, keeping generated credentials out of argv.
+  printf '%s\n' "$2" | awk -v key="$1=" '
+    NR==1 { value=$0; next }
+    index($0,key)==1 { print key value; found=1; next }
+    { print }
+    END { if (!found) print key value }
+  ' - .env >"$next" || exit 1
+  mv -f "$next" .env
+)
+
+# Keep fd 9 open through checkout, exec and installer children. The OS
+# releases the lock even on SIGKILL. A leftover file has no authority.
+deployment_lock() {
+  local base lock
+  base=$(git -C "$DIR" rev-parse --absolute-git-dir) || return 1
+  lock="$base/coltex-deployment.lock"
+  if [ "${COLTEX_LOCK_FILE:-}" != "$lock" ]; then
+    exec 9>>"$lock" || return 1
+    export COLTEX_LOCK_FILE="$lock"
+  fi
+  if command -v flock >/dev/null; then
+    [ /dev/fd/9 -ef "$lock" ] && flock -n 9
+  else
+    # macOS ships Perl with BSD flock, but no flock executable.
+    perl -e 'open(my $fh, ">&=9") or die; my @a=stat($fh); my @b=stat($ARGV[0]);
+      exit 1 unless @a && @b && $a[0]==$b[0] && $a[1]==$b[1] && flock($fh,6)' "$lock"
+  fi
+}
+
+# Durable intent precedes checkout. Retain the first source on retries.
+deployment_intent() {
+  local base
+  base=$(git -C "$DIR" rev-parse --absolute-git-dir) || return 1
+  (
+    set -e
+    umask 077
+    mkdir -p "$base/coltex-upgrade"
+    if [ ! -s "$base/coltex-upgrade/from" ]; then
+      local source=HEAD
+      if [[ "${2:-}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]] &&
+         git -C "$DIR" rev-parse --verify -q "$2^{commit}" >/dev/null; then source=$2; fi
+      git -C "$DIR" rev-parse "$source^{commit}" >"$base/coltex-upgrade/from.next"
+      mv "$base/coltex-upgrade/from.next" "$base/coltex-upgrade/from"
+    fi
+    printf '%s\n' "$1" >"$base/coltex-update-pending.next"
+    mv "$base/coltex-update-pending.next" "$base/coltex-update-pending"
+    if [ -n "${3:-}" ]; then
+      git -C "$DIR" rev-parse "$3^{commit}" >"$base/coltex-upgrade/to.next"
+      mv "$base/coltex-upgrade/to.next" "$base/coltex-upgrade/to"
+    fi
+    sync
+  )
+}
+
 SPIN=(⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏)
 # Columns a string takes: one per character (UTF-8 continuation bytes don't count), two for
 # CJK and Hangul (lead bytes E3-ED) and full-width forms (EF BC/BD).
@@ -1235,6 +1545,9 @@ add_to_path() {
 }
 # <<< shared
 
+. "$DIR/services/deployment.sh"
+. "$DIR/services/upgrade.sh"
+
 # The images ColTex's own containers run now.
 running_images() {
   local id
@@ -1250,29 +1563,42 @@ up() {
 # built here with COLTEX_BUILD=1 or when there are none for this version. Afterwards the
 # images the containers ran before are removed (TeX Live is several GB per version).
 deploy() {
-  local before after old
+  local before after old build=0 pg_id
   before="$(running_images)"
   quiet_bind
   if [ "$(get COLTEX_BUILD)" = 1 ]; then
-    ensure_data
-    up --build "$@"
+    build=1
   elif pull_images "$@"; then
-    ensure_data
-    up "$@"
+    :
   elif images_missing && from_github "$@"; then
-    ensure_data
-    up "$@"
+    :
   elif images_missing; then
     # Only when there are none for this version; a network or registry error is not a reason
     # to build TeX Live here.
     T no_prebuilt version="$(get COLTEX_IMAGE_TAG)"
-    ensure_data
-    up --build "$@"
+    build=1
   else
     printf '\n%s\n\n' "${DIM}$(tail -n 15 "$LOG" | sed 's/^/    /')${RESET}" >&2
     T pull_failed >&2
     T pull_hint >&2
     exit 1
+  fi
+  pg_id=$(docker compose ps -aq postgres)
+  if [ "$#" = 0 ]; then
+    if [ -n "$pg_id" ] || [ -e "$upgrade_dir/previous.env" ]; then
+      deployment_preflight update
+    else
+      # An absent container alone does not prove a fresh installation.
+      deployment_preflight install
+    fi
+  fi
+  ensure_data
+  if [ "$#" = 0 ] && [ -n "$pg_id" ]; then
+    if [ "$build" = 1 ]; then docker compose build; fi
+    protected_upgrade apply
+  else
+    if [ "$build" = 1 ]; then up --build "$@"; else up "$@"; fi
+    if [ "$#" = 0 ]; then wait_for_deployment 180; fi
   fi
   after=" $(running_images | tr '\n' ' ') "
   for old in $before; do
@@ -1306,7 +1632,9 @@ texlive_note() {
   year="$(sed -n 's/^ARG TEXLIVE_YEAR=//p' "$DIR/services/compiler/Dockerfile" | head -1)"
   want="$(sed -n "s/^ARG TEXLIVE_$(echo "$edition" | tr a-z A-Z)=//p" "$DIR/services/compiler/Dockerfile" | head -1)"
   [ -n "$year" ] && [ -n "$want" ] || return 0
-  image="$(docker compose config --images compiler 2>/dev/null | head -1)"
+  # Some Compose versions also print dependency images. Drain the pipe
+  # before returning so the producer cannot fail on a broken pipe.
+  image="$(docker compose config --images compiler | sed -n '1p')"
   have=""
   [ -n "$image" ] && have="$(docker image inspect -f "{{ index .Config.Labels \"org.coltex.texlive.$edition\" }}" "$image" 2>/dev/null || true)"
   [ "$have" = "$want" ] || note "$(T texlive_update year="$year")"
@@ -1334,7 +1662,7 @@ ensure_data() {
   fi
 }
 # Present though empty, so a Compose that reads the port's ${COLTEX_BIND:+…} doesn't warn.
-quiet_bind() { [ ! -f .env ] || grep -q '^COLTEX_BIND=' .env || echo 'COLTEX_BIND=' >>.env; }
+quiet_bind() { [ ! -f .env ] || grep -q '^COLTEX_BIND=' .env || setting COLTEX_BIND ''; }
 # `docker compose exec` with a terminal when there is one (the cloudflare token prompt needs it).
 exec_server() {
   if [ -t 0 ] && [ -t 1 ]; then compose exec server node src/cli.ts "$@"; else compose exec -T server node src/cli.ts "$@"; fi
@@ -1353,33 +1681,118 @@ net() {
 
 # After the update's checkout: the new image tag, then the images and the containers.
 finish_update() {
+  # The checkout already points at the target, even when an old client
+  # handed off to us. Persist a retry marker without creating a lost .env.
+  deployment_intent "$2" "$1" HEAD
+  local previous
+  previous=$(get COLTEX_IMAGE_TAG)
+  T updating from="${previous:-$1}" to="$(current)"
+  deployment_preflight update || { T retry_update >&2; return 1; }
+  upgrade_source
   moved_home
-  valkey_password
   # Installs whose PATH line went only into ~/.bashrc, which SSH logins don't read.
   if [ -L "$HOME/.local/bin/coltex" ] && [ ! -e /usr/local/bin/coltex ] && path_started; then add_to_path || true; fi
-  T updating from="$1" to="$(current)"
   texlive_note
   setting COLTEX_IMAGE_TAG "$2"
   # Until the new images run: an update that stopped half way (no images, a broken download) is
   # finished by running it again, though the checkout already says the new version.
   setting COLTEX_UPDATING "$2"
+  docker compose config -q >/dev/null 2>&1 || { T config_error >&2; T retry_update >&2; return 1; }
   deploy
-  setting COLTEX_UPDATING ""
 }
 
+# Check the writer lock only briefly, in a subshell. An active update
+# should not tell an operator to interrupt it or start another one.
+upgrade_status() {
+  if ! (deployment_lock) 2>/dev/null; then T upgrade_busy
+  elif [ -f "$upgrade_dir/state" ]; then T upgrade_interrupted
+  else T retry_update; fi
+}
+
+# Recover before checkout, container replacement or configuration changes.
 case "${1:-help}" in
-  start) quiet_bind; ensure_data; compose up -d ;;
-  stop) compose down ;;
+  status|logs|check|help|version) ;;
+  *)
+    deployment_lock || { T upgrade_busy >&2; exit 1; }
+    if [ -f "$upgrade_dir/state" ]; then
+      case "${1:-}" in start|update|recover) ;; *) T upgrade_interrupted >&2; exit 1 ;; esac
+      protected_upgrade recover
+      exit
+    fi
+    ;;
+esac
+
+case "${1:-help}" in
+  recover)
+    if [ -f "$(git rev-parse --git-path coltex-update-pending)" ]; then
+      T retry_update >&2
+      exit 1
+    fi
+    deployment_preflight check
+    wait_for_deployment 0
+    ;;
+  check)
+    deployment_preflight check
+    wait_for_deployment 0
+    ;;
+  prepare-install)
+    # Called after install.sh checks out its requested version.
+    deployment_preflight install
+    if [ -f .env ] && [ -n "$(docker compose ps -q postgres)" ] &&
+       [ -f "$(git rev-parse --git-path coltex-update-pending)" ]; then upgrade_source; fi
+    ;;
+  start)
+    pending=$(git rev-parse --git-path coltex-update-pending)
+    if [ -f "$pending" ]; then
+      # A deferred installer update must still go through staging. After
+      # a failed update restart only the existing containers, by identity.
+      if [ -z "$(get COLTEX_UPDATING)" ] && [ "$(get COLTEX_IMAGE_TAG)" = "$(cat "$pending")" ]; then
+        deploy
+      else
+        upgrade_start_previous
+      fi
+    else
+      quiet_bind; ensure_data; compose up -d
+    fi
+    ;;
+  stop)
+    if [ -f "$(git rev-parse --git-path coltex-update-pending)" ]; then
+      # Keep the exact original images and containers available for start.
+      diagnostic_compose stop
+    else
+      diagnostic_compose down
+    fi
+    ;;
   restart) ensure_data; compose restart server ;;
   status)
-    compose ps
-    p="$(port)"; p="${p:-3690}"
-    if curl -fsS "http://localhost:$p/api/health" >/dev/null 2>&1; then T up url="http://localhost:$p"
-    else T not_answering port="$p"; fi
+    diagnostic_compose ps
+    if [ -f "$upgrade_dir/state" ]; then upgrade_status; exit 1; fi
+    if [ -f "$(git rev-parse --git-path coltex-update-pending)" ]; then upgrade_status; fi
+    # When .env is lost or edited the configured port may belong to another instance.
+    published="$(diagnostic_compose port server 3690 2>/dev/null || true)"
+    p="${published##*:}"
+    if [ -n "$p" ] && curl --noproxy localhost --max-time 5 -fsS "http://localhost:$p/api/health" >/dev/null 2>&1; then
+      T up url="http://localhost:$p"
+    else
+      [ -n "$p" ] || p="$(port)"
+      T not_answering port="${p:-3690}"
+    fi
     ;;
-  logs) compose logs -f --tail 100 "${2:-server}" ;;
+  logs) diagnostic_compose logs -f --tail 100 "${2:-server}" ;;
   version)
     echo "ColTex $(current)"
+    if [ -f "$(git rev-parse --git-path coltex-update-pending)" ]; then
+      previous=$(get COLTEX_IMAGE_TAG)
+      if [ -f "$upgrade_dir/previous.env" ]; then
+        previous=$(sed -n 's/^COLTEX_IMAGE_TAG=//p' "$upgrade_dir/previous.env" | tail -1)
+      fi
+      T updating from="$previous" to="$(cat "$(git rev-parse --git-path coltex-update-pending)")"
+    fi
+    if [ -f "$upgrade_dir/state" ] || [ -f "$(git rev-parse --git-path coltex-update-pending)" ]; then
+      running=$(diagnostic_compose ps -q server)
+      if [ -n "$running" ]; then docker inspect -f 'server {{.Config.Image}} {{.Image}}' "$running"; fi
+      upgrade_status
+    fi
     ;;
   update)
     from="$(current)"
@@ -1391,10 +1804,22 @@ case "${1:-help}" in
     fi
     [ -n "$to" ] || { T no_release >&2; exit 1; }
     if [ "$to" = main ]; then
-      net git fetch -q --depth 1 origin main && git checkout -q -B main FETCH_HEAD
+      deployment_preflight update
+      deployment_intent "$to"
+      net git fetch -q --depth 1 origin main
+      deployment_intent "$to" "" FETCH_HEAD
+      git checkout -q -B main FETCH_HEAD
     else
-      if [ "$to" = "$from" ] && [ "$(get COLTEX_UPDATING)" != "$to" ]; then T latest version="$from"; exit 0; fi
-      net git fetch -q --depth 1 --force origin tag "$to" && git -c advice.detachedHead=false checkout -q "$to"
+      if [ "$to" = "$from" ] && [ "$(get COLTEX_IMAGE_TAG)" = "$to" ] && [ -z "$(get COLTEX_UPDATING)" ] &&
+         [ ! -f "$(git rev-parse --git-path coltex-update-pending)" ]; then
+        T latest version="$from"
+        exit 0
+      fi
+      deployment_preflight update
+      deployment_intent "$to"
+      net git fetch -q --depth 1 --force origin tag "$to"
+      deployment_intent "$to" "" "$to"
+      git -c advice.detachedHead=false checkout -q "$to"
     fi
     # The rest is done by the version just checked out, so whatever it needs on the way (a
     # setting to add, an image address that moved) is done by its own code. One that can't (an
@@ -1412,9 +1837,11 @@ case "${1:-help}" in
   deploy)
     # Used by install.sh.
     shift
-    deploy "$@"
+    [ "$#" = 0 ] || exit 2
+    deploy
     ;;
   set-port)
+    if [ -f "$(git rev-parse --git-path coltex-update-pending)" ]; then T retry_update >&2; exit 1; fi
     # A wrong or missing port only shows usage; the running port stays as it is.
     old="$(get COLTEX_PORT)"; old="${old:-3690}"
     new="${2:-}"
@@ -1441,6 +1868,7 @@ case "${1:-help}" in
     case "${2:-}" in
       "") T edition_show edition="$current" ;;
       standard | full)
+        if [ -f "$(git rev-parse --git-path coltex-update-pending)" ]; then T retry_update >&2; exit 1; fi
         if [ "$2" = "$current" ]; then T edition_already edition="$2"; exit 0; fi
         setting COLTEX_EDITION "$2"
         T edition_switching edition="$2"

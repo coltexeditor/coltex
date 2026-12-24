@@ -1,7 +1,8 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 
 // install.sh runs on its own (curl … | bash), before there is a checkout, so it can't load code
@@ -29,6 +30,9 @@ function messageKeys(text: string) {
 describe('install.sh and coltex', () => {
   test('parse with bash', () => {
     for (const { name } of scripts) execFileSync('bash', ['-n', path.join(root, name)])
+    for (const file of ['services/deployment.sh', 'services/upgrade.sh', 'apps/server/benchmarks/validation/run-install-upgrade.sh', 'apps/server/benchmarks/validation/run-power-cut.sh']) {
+      execFileSync('bash', ['-n', path.join(root, file)])
+    }
   })
 
   test('carry the same shared block', () => {
@@ -54,6 +58,140 @@ describe('install.sh and coltex', () => {
     for (const { name, text } of scripts) {
       const english = messageKeys(text).get('en')!
       for (const key of used) assert.ok(english.has(key), `${name}: ${key}`)
+    }
+  })
+
+  test('all deployment checks have messages and help entries', () => {
+    const cli = scripts[1]!.text
+    const helper = ['deployment', 'upgrade'].map(name =>
+      fs.readFileSync(path.join(root, 'services', name + '.sh'), 'utf8')).join('\n')
+    const keys = messageKeys(cli).get('en')!
+    for (const match of helper.matchAll(/(?:^|\s)T ([a-z_]+)/gm)) assert.ok(keys.has(match[1]!), match[1])
+    assert.equal(cli.match(/^    coltex check +/gm)?.length, 14)
+    assert.equal(cli.match(/^    coltex recover +/gm)?.length, 14)
+  })
+
+  test('recovery stops before changes on a different cluster, database or guard', t => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'coltex-recover-'))
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+    const image = 'sha256:' + 'a'.repeat(64)
+    const state = `installing 1234567890abcdef 10 20 30 ${image} ${image} ${image}\n`
+    fs.writeFileSync(path.join(dir, 'state'), state)
+    for (const [cluster, oid, guard, old] of [
+      [11, 30, '1234567890abcdef', 20], [10, 31, '1234567890abcdef', 20],
+      [10, 30, 'wrong', 20], [10, 30, '', 20], [10, 30, '1234567890abcdef', 21],
+    ]) {
+      const result = spawnSync('bash', ['-euc', `
+        source services/upgrade.sh
+        upgrade_dir="$1"
+        docker() {
+          case "$*" in
+            "compose ps -aq postgres") echo db ;;
+            "inspect -f {{.State.Running}} db") echo true ;;
+            *) echo unexpected; exit 2 ;;
+          esac
+        }
+        upgrade_sql() { if [ "$1" = 'SELECT system_identifier FROM pg_control_system()' ]; then echo ${cluster}; else echo unexpected; exit 2; fi; }
+        database_id() { if [ "$1" = coltex ]; then echo ${oid}; else echo ${old}; fi; }
+        database_guard() { echo '${guard}'; }
+        T() { :; }
+        protected_upgrade recover
+      `, 'test', dir], { cwd: root, encoding: 'utf8' })
+      assert.equal(result.status, 1, result.stderr)
+      assert.equal(result.stdout, '')
+      assert.equal(fs.readFileSync(path.join(dir, 'state'), 'utf8'), state)
+    }
+  })
+
+  test('the TeX Live check drains dependency images even with pipefail enabled', () => {
+    const check = between(scripts[1]!.text, 'texlive_note() {', '# The user id owning')
+    const result = spawnSync('bash', ['-ec', `
+      set -o pipefail
+      get() { echo standard; }
+      docker() {
+        case "$1" in
+          compose) awk 'BEGIN {print "compiler"; for (i=0; i<30000; i++) print "dependency"}' ;;
+          image) echo "$4" ;;
+        esac
+      }
+      T() { echo "$1"; }
+      note() { echo "$1"; }
+      ${check}
+      texlive_note
+    `], { env: { ...process.env, DIR: root }, encoding: 'utf8' })
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(result.stdout.trim(), 'texlive_update')
+  })
+
+  test('settings survive a failed replacement, preserve literal values and stay private', t => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'coltex-settings-'))
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+    execFileSync('git', ['init', '-q', dir])
+    const shared = between(scripts[1]!.text, '# >>> shared', '# <<< shared')
+    const file = path.join(dir, '.env')
+    fs.writeFileSync(file, '# comment\nA=old')
+    const run = (body: string) => spawnSync('bash', ['-ec', shared + '\n' + body], { cwd: dir })
+    assert.notEqual(run('mv() { return 1; }; setting A interrupted').status, 0)
+    assert.equal(fs.readFileSync(file, 'utf8'), '# comment\nA=old')
+    assert.equal(run("setting B ''; setting A 'x&y|z'").status, 0)
+    assert.equal(fs.readFileSync(file, 'utf8'), '# comment\nA=x&y|z\nB=\n')
+    assert.equal(fs.statSync(file).mode & 0o777, 0o600)
+    assert.ok(!fs.readdirSync(path.join(dir, '.git')).some(f => f.startsWith('coltex-env.')))
+  })
+
+  test('a deployment lock survives exec, rejects another writer and expires with its owner', t => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'coltex-lock-'))
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+    execFileSync('git', ['init', '-q', dir])
+    const shared = between(scripts[1]!.text, '# >>> shared', '# <<< shared')
+    const run = (body: string) => spawnSync('bash', ['-ec', shared + '\n' + body],
+      { env: { ...process.env, DIR: dir }, encoding: 'utf8' })
+    const owner = run(`
+      deployment_lock
+      deployment_lock
+      if (unset COLTEX_LOCK_FILE; deployment_lock); then exit 7; fi
+      exec bash -ec 'test -e /dev/fd/9'
+    `)
+    assert.equal(owner.status, 0, owner.stderr)
+    assert.equal(run('deployment_lock').status, 0)
+  })
+
+  test('failed readiness checks name the unavailable component', () => {
+    for (const [code, service] of [[1, 'server'], [21, 'PostgreSQL'], [22, 'Valkey'], [23, 'compiler']] as const) {
+      const result = spawnSync('bash', ['-ec', `
+        source services/deployment.sh
+        docker() { return ${code}; }
+        T() { echo "$@"; }
+        wait_for_deployment 0
+      `], { cwd: root, encoding: 'utf8' })
+      assert.equal(result.status, 1)
+      assert.equal(result.stderr.trim(), 'service_error service=' + service)
+      assert.equal(result.stdout, '')
+    }
+  })
+
+  test('check never writes credentials or starts services when inputs are missing', t => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'coltex-check-'))
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+    fs.mkdirSync(path.join(dir, 'services'))
+    for (const file of ['coltex', 'services/deployment.sh', 'services/upgrade.sh']) fs.copyFileSync(path.join(root, file), path.join(dir, file))
+    fs.writeFileSync(path.join(dir, 'docker'), `#!/bin/sh
+case "$1 $2" in
+  'compose --project-directory') echo COMPOSE_PROJECT_NAME=coltex; cat .env ;;
+  'ps -aq'|'volume ls') ;;
+  *) touch unexpected; exit 1 ;;
+esac
+`, { mode: 0o700 })
+    for (const input of ['', 'POSTGRES_PASSWORD=sensitive']) {
+      fs.writeFileSync(path.join(dir, '.env'), input)
+      const result = spawnSync('bash', ['coltex', 'check'], {
+        cwd: dir, encoding: 'utf8', env: { PATH: dir + ':' + process.env.PATH, HOME: dir },
+      })
+      assert.equal(result.status, 1)
+      assert.match(result.stderr, input ? /VALKEY_PASSWORD/ : /POSTGRES_PASSWORD/)
+      assert.doesNotMatch(result.stdout + result.stderr, /sensitive/)
+      assert.equal(fs.readFileSync(path.join(dir, '.env'), 'utf8'), input)
+      assert.equal(fs.existsSync(path.join(dir, 'unexpected')), false)
     }
   })
 })

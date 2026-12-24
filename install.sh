@@ -126,6 +126,67 @@ trap 'cursor_show' EXIT
 
 # >>> shared (the same in install.sh and coltex, checked by apps/server/test/shell-scripts.test.ts;
 # they need TTY, ESC, the colours, cursor_hide/cursor_show, LOG, T, get, GHCR_IMAGES and ALIYUN_IMAGES)
+# Replace settings in one rename. An in-place edit with a backup can leave
+# .env missing on a hard cut. Keep the temporary copy private and untracked.
+setting() (
+  umask 077
+  base=$(git rev-parse --absolute-git-dir) || exit 1
+  next=$(mktemp "$base/coltex-env.XXXXXXXX") || exit 1
+  trap 'rm -f "$next"' EXIT
+  # Read the value from stdin, keeping generated credentials out of argv.
+  printf '%s\n' "$2" | awk -v key="$1=" '
+    NR==1 { value=$0; next }
+    index($0,key)==1 { print key value; found=1; next }
+    { print }
+    END { if (!found) print key value }
+  ' - .env >"$next" || exit 1
+  mv -f "$next" .env
+)
+
+# Keep fd 9 open through checkout, exec and installer children. The OS
+# releases the lock even on SIGKILL. A leftover file has no authority.
+deployment_lock() {
+  local base lock
+  base=$(git -C "$DIR" rev-parse --absolute-git-dir) || return 1
+  lock="$base/coltex-deployment.lock"
+  if [ "${COLTEX_LOCK_FILE:-}" != "$lock" ]; then
+    exec 9>>"$lock" || return 1
+    export COLTEX_LOCK_FILE="$lock"
+  fi
+  if command -v flock >/dev/null; then
+    [ /dev/fd/9 -ef "$lock" ] && flock -n 9
+  else
+    # macOS ships Perl with BSD flock, but no flock executable.
+    perl -e 'open(my $fh, ">&=9") or die; my @a=stat($fh); my @b=stat($ARGV[0]);
+      exit 1 unless @a && @b && $a[0]==$b[0] && $a[1]==$b[1] && flock($fh,6)' "$lock"
+  fi
+}
+
+# Durable intent precedes checkout. Retain the first source on retries.
+deployment_intent() {
+  local base
+  base=$(git -C "$DIR" rev-parse --absolute-git-dir) || return 1
+  (
+    set -e
+    umask 077
+    mkdir -p "$base/coltex-upgrade"
+    if [ ! -s "$base/coltex-upgrade/from" ]; then
+      local source=HEAD
+      if [[ "${2:-}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]] &&
+         git -C "$DIR" rev-parse --verify -q "$2^{commit}" >/dev/null; then source=$2; fi
+      git -C "$DIR" rev-parse "$source^{commit}" >"$base/coltex-upgrade/from.next"
+      mv "$base/coltex-upgrade/from.next" "$base/coltex-upgrade/from"
+    fi
+    printf '%s\n' "$1" >"$base/coltex-update-pending.next"
+    mv "$base/coltex-update-pending.next" "$base/coltex-update-pending"
+    if [ -n "${3:-}" ]; then
+      git -C "$DIR" rev-parse "$3^{commit}" >"$base/coltex-upgrade/to.next"
+      mv "$base/coltex-upgrade/to.next" "$base/coltex-upgrade/to"
+    fi
+    sync
+  )
+}
+
 SPIN=(⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏)
 # Columns a string takes: one per character (UTF-8 continuation bytes don't count), two for
 # CJK and Hangul (lead bytes E3-ED) and full-width forms (EF BC/BD).
@@ -1309,8 +1370,15 @@ net() {
 latest_release() { net git ls-remote --tags --refs "$1" 'v*' | sed 's|.*refs/tags/||' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1; }
 
 FRESH=1
+PREVIOUS_HEAD=""
 [ -f "$DIR/.env" ] && FRESH=0
 if [ -d "$DIR/.git" ]; then
+  deployment_lock || die "$(T updating_to version="$VERSION")"
+  if [ -e "$DIR/.git/coltex-upgrade/state" ]; then
+    bash "$DIR/coltex" recover
+    exit
+  fi
+  PREVIOUS_HEAD=$(git -C "$DIR" rev-parse HEAD)
   REPO="$(git -C "$DIR" remote get-url origin)"
 fi
 [ -n "$REPO" ] || die "Which repository? Pass --repo URL (or set COLTEX_REPO)"
@@ -1340,6 +1408,14 @@ get_code() {
     net git -c advice.detachedHead=false clone -q --depth 1 --branch "$VERSION" "$REPO" "$DIR"
   fi
 }
+if [ -d "$DIR/.git" ]; then
+  if [ -f "$DIR/services/upgrade.sh" ] && [ -f "$DIR/.env" ]; then
+    bash "$DIR/coltex" prepare-install
+  fi
+  if [ "$VERSION" = main ] || [ "$(git -C "$DIR" describe --tags --exact-match 2>/dev/null || true)" != "$VERSION" ]; then
+    deployment_intent "$VERSION"
+  fi
+fi
 if [ -d "$DIR/.git" ]; then step "$(T updating_to version="$VERSION")" get_code
 else step "$(T getting version="$VERSION")" get_code; fi
 cd "$DIR"
@@ -1354,10 +1430,14 @@ OWNER_GID="$(id -g)"
 if [ "$OWNER_UID" = 0 ]; then OWNER_UID=1000; OWNER_GID=1000; fi
 # A setting in .env, or nothing when it isn't there.
 get() { grep -E "^$1=" .env 2>/dev/null | tail -1 | cut -d= -f2- || true; }
-# A setting in .env: replaced when there, added when not.
-setting() {
-  if grep -q "^$1=" .env; then sed -i.bak "s|^$1=.*|$1=$2|" .env && rm -f .env.bak; else echo "$1=$2" >>.env; fi
-}
+# Run the checked-out version's checks before writing any settings. Older
+# tags without the helper keep their original install procedure.
+if [ -f services/deployment.sh ]; then
+  if [ -n "$PREVIOUS_HEAD" ] && [ "$PREVIOUS_HEAD" != "$(git rev-parse HEAD)" ]; then
+    deployment_intent "$VERSION" "" HEAD
+  fi
+  COLTEX_INSTALL_LANG="$LANGUAGE" bash ./coltex prepare-install
+fi
 [ ! -f .env ] || moved_home
 # Where the images come from when neither --images nor an earlier install said: whichever of
 # ghcr.io and Alibaba Cloud answers faster from here (Alibaba Cloud in mainland China, where
@@ -1381,6 +1461,7 @@ fi
 write_settings() {
   if [ ! -f .env ]; then
     secret() { head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
+    (umask 077 && touch .env) || return 1
     cat >.env <<EOF
 # ColTex settings for docker compose (see docs/operations/operations.md). Created by install.sh.
 COLTEX_PORT=${PORT:-3690}
@@ -1397,7 +1478,7 @@ EOF
   fi
   [ -n "$PORT" ] && setting COLTEX_PORT "$PORT"
   [ -n "$EDITION" ] && setting COLTEX_EDITION "$EDITION"
-  valkey_password
+  if [ ! -f services/deployment.sh ] || [ "$FRESH" = 1 ]; then valkey_password; fi
   # The language of `coltex` and of the setup page (until someone picks one there).
   setting COLTEX_LANG "$LANGUAGE"
   # The images of the version just checked out (ghcr.io; see docker-compose.yml).
@@ -1427,7 +1508,7 @@ EOF
   if [ "$(id -u)" = 0 ]; then
     chown -R "$(get COLTEX_UID):$(get COLTEX_GID)" data
   fi
-  docker compose config -q
+  docker compose config -q 2>/dev/null || { echo "Check .env, POSTGRES_PASSWORD and VALKEY_PASSWORD"; return 1; }
 }
 step "$(T writing_settings)" write_settings
 PORT="$(get COLTEX_PORT)"
@@ -1502,6 +1583,10 @@ wait_ready() {
   return 1
 }
 step "$(T waiting)" wait_ready
+if [ -f services/deployment.sh ]; then
+  [ -z "$(get COLTEX_UPDATING)" ] || setting COLTEX_UPDATING ""
+  rm -f "$(git rev-parse --git-path coltex-update-pending)"
+fi
 
 # ---- Remote access, if asked for (these print links and codes, so they show) -----------
 if [ "$TAILSCALE" = 1 ]; then

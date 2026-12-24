@@ -166,6 +166,10 @@ export class LocalProjectStore implements ProjectStore {
     try {
       await fs.writeFile(tmp, content, { flush: true })
       await fs.rename(tmp, full)
+      // A synced temporary file does not make its new directory entry
+      // durable. Do this before the collaboration redo record can retire.
+      const dir = await fs.open(path.dirname(full), 'r')
+      try { await dir.sync() } finally { await dir.close() }
     } finally {
       await fs.rm(tmp, { force: true })
     }
