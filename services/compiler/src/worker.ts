@@ -28,14 +28,14 @@ import {
 import { parseBibLog, parseLatexLog } from '@coltex/log-parser'
 import { config } from './config.ts'
 import { syncProject } from './sync.ts'
-import { runLatexmk } from './latexmk.ts'
+import { compileMessage, runLatexmk } from './latexmk.ts'
 import { collectOutputs, outputTimes } from './outputs.ts'
 import { synctex } from './synctex.ts'
 import { renderPage } from './page.ts'
 import { texLookup } from './texlive.ts'
 import { reportResources } from './resources.ts'
 import { writeOverlay } from './overlay.ts'
-import { killUser, ownWorkDir, parTmp, prepare, projectUser, shareBuild, type User } from './sandbox.ts'
+import { killUser, ownWorkDir, prepare, projectUser, shareBuild, type User } from './sandbox.ts'
 import { toWord } from './word.ts'
 import { Slots } from './slots.ts'
 
@@ -128,14 +128,15 @@ async function build(job: CompileJob, workDir: string, outDir: string, started: 
   // Switching engine, draft mode or error handling must rebuild even if no source changed.
   const options = JSON.stringify({ rootFile: job.rootFile, engine: job.engine, draft: job.draft, stopOnFirstError: job.stopOnFirstError })
   const optionsFile = path.join(workDir, OPTIONS_FILE)
-  const force = previous !== options
   const before = await outputTimes(workDir)
+  // latexmk remembers a failed Biber invocation across worker upgrades.
+  const force = previous !== options || (!before.has(OUTPUT.blg) &&
+    await fs.access(path.join(workDir, 'output.bcf')).then(() => true, () => false))
   const run = await runLatexmk(workDir, job.rootFile, job.engine, config.timeoutMs, {
     draft: job.draft,
     stopOnFirstError: job.stopOnFirstError,
     force,
     user,
-    parTmp: await parTmp(workDir, user),
   })
   await fs.writeFile(optionsFile, options)
 
@@ -159,11 +160,7 @@ async function build(job: CompileJob, workDir: string, outDir: string, started: 
     outputFiles,
     diagnostics,
     durationMs: Date.now() - started,
-    message: run.timedOut
-      ? `Compile exceeded ${config.timeoutMs / 1000}s and was stopped`
-      : !log
-        ? run.output.slice(-2000)
-        : undefined,
+    message: compileMessage(run, status, config.timeoutMs, !!log, workDir),
   }
 }
 

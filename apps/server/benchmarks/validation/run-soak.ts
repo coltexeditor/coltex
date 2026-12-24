@@ -12,7 +12,7 @@ import * as Y from 'yjs'
 import yazl from 'yazl'
 import { applyTrackedEdits, relPos, TEXT_KEY } from '@coltex/review'
 import {
-  addMember, api, compile, compose, connectCollab, containerName, inspectBudget, createCommentFromDoc, createProject, docker,
+  addMember, api, compile, verifyCompile, compose, connectCollab, containerName, inspectBudget, createCommentFromDoc, createProject, docker,
   getFile, inviteUser, jarCookie, json, newJar, parseFlags, putFile, readSource, resolveDoc, round, setupAdmin, sleep,
   stats, openPg, storedDocText, readDiskFile, valEnv, waitFor, waitHealthy, type CookieJar, type User,
 } from './lib.ts'
@@ -506,13 +506,16 @@ async function main() {
         const c = await compile(env, owner.jar, pid, {})
         counters.compiles++
         if (c.ok && c.body?.status === 'success' && c.body?.buildId) {
-          const log = await api(env, owner.jar, 'GET', `/projects/${pid}/builds/${c.body.buildId}/output.log`)
-          const verified = log.ok && (await log.text()).includes(marker)
+          const verified = await verifyCompile(env, owner.jar, pid, c, marker, useB ? 3 : 0)
+          if (!verified && useB) clientErrors.push(`Biber artifact check failed for ${marker}`)
           if (verified) counters.compilesVerified++; else counters.compileFailures++
           const pdf = await api(env, owner.jar, 'GET', `/projects/${pid}/builds/${c.body.buildId}/output.pdf`)
           if (!pdf.ok) counters.httpErrors++
           await pdf.arrayBuffer().catch(() => {})
-        } else counters.compileFailures++
+        } else {
+          counters.compileFailures++
+          if (useB) clientErrors.push(`Biber: ${String(c.body?.message ?? c.error ?? c.status).slice(0, 500)}`)
+        }
         addAgg(compileAgg, performance.now() - t)
       } catch (err) { counters.compileFailures++; clientErrors.push(`compile job: ${String(err)}`) }
       n++

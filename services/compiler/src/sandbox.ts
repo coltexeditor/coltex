@@ -121,42 +121,6 @@ export async function killUser(user: User): Promise<void> {
   }
 }
 
-/** biber unpacks itself (PAR) into a cache; the image has a read-only one all projects share. */
-const BIBER_CACHE = '/opt/biber-par'
-let biberCache: string | null | undefined
-
-async function sharedBiber(): Promise<string | null> {
-  if (biberCache !== undefined) return biberCache
-  const top = await fs.readdir(BIBER_CACHE).catch(() => [])
-  for (const user of top.filter(n => n.startsWith('par-'))) {
-    const caches = (await fs.readdir(path.join(BIBER_CACHE, user)).catch(() => [])).filter(n => n.startsWith('cache-'))
-    if (caches[0]) return (biberCache = path.join(BIBER_CACHE, user, caches[0]))
-  }
-  return (biberCache = null)
-}
-
-/**
- * PAR_GLOBAL_TMPDIR for a build in `cwd`: its own folder (PAR wants a private
- * one), holding a link to the shared cache, so biber isn't unpacked (160 MB)
- * once per project. Without the shared cache it unpacks into the folder.
- */
-export async function parTmp(cwd: string, user: User): Promise<string> {
-  const dir = path.join(cwd, '.par')
-  const shared = await sharedBiber()
-  if (shared) {
-    // PAR names the folder after the user; one without a name (ours) is "SYSTEM".
-    const own = path.join(dir, path.basename(path.dirname(shared)))
-    await fs.mkdir(own, { recursive: true, mode: 0o700 })
-    const link = path.join(own, path.basename(shared))
-    if (!(await fs.lstat(link).catch(() => undefined))) await fs.symlink(shared, link)
-    await fs.chmod(own, 0o700)
-  } else {
-    await fs.mkdir(dir, { recursive: true })
-  }
-  await ownTree(dir, user)
-  return dir
-}
-
 /**
  * At start: /work and the outputs closed to builds, compile directories left
  * by earlier versions (owned by the worker's old user) made private.
@@ -195,7 +159,7 @@ export async function prepare(dirs: { workDir: string; outputsDir: string }): Pr
   }
 }
 
-export type RunResult = { exitCode: number | null; timedOut: boolean; output: string }
+export type RunResult = { exitCode: number | null; timedOut: boolean; output: string; stderr: string }
 
 /**
  * Run a build's program (latexmk, pandoc) as `user`, in its own process
@@ -209,11 +173,17 @@ export function runProcess(command: string, args: string[], o: { cwd: string; en
     const [cmd, cmdArgs] = o.user ? limited(command, args) : [command, args]
     const child = spawn(cmd, cmdArgs, { cwd: o.cwd, detached: true, env: o.env, stdio: ['ignore', 'pipe', 'pipe'], ...(o.user ? runAs(o.user) : {}) })
     let output = ''
+    let stderr = ''
     const append = (chunk: Buffer) => {
       output = (output + chunk.toString()).slice(-20_000)
     }
     child.stdout.on('data', append)
-    child.stderr.on('data', append)
+    // Keep stderr separately: later TeX passes can push a tool failure out
+    // of the combined tail before latexmk exits.
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr = (stderr + chunk.toString()).slice(-20_000)
+      append(chunk)
+    })
     const killGroup = () => {
       try {
         process.kill(-child.pid!, 'SIGKILL')
@@ -233,7 +203,7 @@ export function runProcess(command: string, args: string[], o: { cwd: string; en
       child.stdout.destroy()
       child.stderr.destroy()
       killGroup()
-      resolve({ exitCode, timedOut, output })
+      resolve({ exitCode, timedOut, output, stderr })
     }
     child.on('exit', code => {
       // What is still buffered arrives with 'close'; a leftover process holding the pipes

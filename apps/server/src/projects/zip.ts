@@ -1,5 +1,6 @@
 import yauzl, { type Entry, type ZipFile } from 'yauzl'
 import yazl from 'yazl'
+import { parseTexSource, texGraph } from '@coltex/shared/tex-roots'
 import { BadRequestError } from '../errors.ts'
 import { cleanPath } from '../storage/paths.ts'
 
@@ -136,19 +137,18 @@ export async function readProjectZip(
   return archive
 }
 
-const DOCUMENTCLASS = /^[^%\n]*\\documentclass\b/m
-
-/**
- * Pick the main document: a .tex file with an uncommented \documentclass,
- * preferring main.tex, then the shallowest path, then names containing "main".
- */
+/** Use the editor's entry detection, keeping the importer's stable ordering
+ * and bounded per-file scan. A wrapper may set options before loading the body. */
 export function detectMainFile(files: Map<string, Buffer>): string | undefined {
-  const tex = [...files.keys()].filter(p => p.toLowerCase().endsWith('.tex'))
-  const candidates = tex.filter(p => DOCUMENTCLASS.test(files.get(p)!.subarray(0, 64 * 1024).toString('utf8')))
-  const pool = candidates.length ? candidates : tex
+  const paths = [...files.keys()]
+  const tex = paths.filter(p => /\.(tex|ltx)$/i.test(p))
+  const entries = new Map(tex.map(p => [p, parseTexSource(files.get(p)!.subarray(0, 64 * 1024).toString('utf8'))]))
+  const { roots, rank } = texGraph(paths, entries)
+  const pool = roots.length ? roots : tex
   const depth = (p: string) => p.split('/').length
   const score = (p: string) => [
     p === 'main.tex' ? 0 : 1,
+    rank(p),
     depth(p),
     /main/i.test(p.slice(p.lastIndexOf('/') + 1)) ? 0 : 1,
     p,

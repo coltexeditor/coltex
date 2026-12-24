@@ -1053,6 +1053,15 @@ test('the build status opens diagnostics and distinguishes success, warnings and
   await summary.waitFor({ state: 'hidden' })
   await failed.click()
   await summary.waitFor()
+  // A backend can fail before writing its own log, leaving only TeX warnings.
+  const message = 'Biber: cannot open inc.lock: Read-only file system'
+  host.compiler.result = job => ({ ...original(job), status: 'failure', message })
+  await button(page, 'Recompile').click()
+  await summary.getByText(message, { exact: true }).waitFor()
+  host.compiler.result = original
+  await button(page, 'Recompile').click()
+  await compiled.waitFor()
+  await summary.getByText(message, { exact: true }).waitFor({ state: 'detached' })
 })
 
 test('the project name and save status are centered together without hiding header actions', async t => {
@@ -1662,15 +1671,22 @@ test('Review keeps resolved comments at the bottom with separate scrolling and i
 })
 
 test('settings center the page spinner below the header and any tabs while a page downloads', async t => {
-  for (const [route, asset] of [['settings', 'account'], ['admin/users', 'users']] as const) {
+  for (const [route, asset, component] of [['settings', 'account', 'AccountSettingsPage'], ['admin/users', 'users', 'AdminUsersPage']] as const) {
     const page = await context.newPage()
     t.after(() => page.close())
     await page.emulateMedia({ reducedMotion: 'reduce' })
     let resume!: () => void
     const pending = new Promise<void>(resolve => { resume = resolve })
-    await page.route(`**/assets/${asset}-*.js`, async request => {
-      await pending
-      await request.continue()
+    let intercepted = false
+    await page.route(`**/assets/${asset}-*.js`, async route => {
+      // A startup icon can share the users- prefix. Only delay the lazy page.
+      const file = path.basename(new URL(route.request().url()).pathname)
+      const code = await fs.readFile(path.join('apps/web/dist/assets', file), 'utf8')
+      if (code.includes(component)) {
+        intercepted = true
+        await pending
+      }
+      await route.continue()
     })
     const spinner = page.locator('main [data-page-loading] [data-slot=spinner]')
     try {
@@ -1691,6 +1707,7 @@ test('settings center the page spinner below the header and any tabs while a pag
       resume()
     }
     await spinner.waitFor({ state: 'hidden' })
+    assert.ok(intercepted, `Delayed ${component}`)
   }
 })
 
@@ -3851,6 +3868,43 @@ test('Font size accepts typed integers and steps within the safe range without a
   await open()
   assert.equal(await input.inputValue(), '10')
   await enter(initial)
+})
+
+test('a submission wrapper stays selected on open, body edits, explicit pinning and reload', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  const base = new URL(url).origin
+  const { id } = await (await page.request.post(base + '/api/projects', { data: { name: 'Anonymous' } })).json()
+  const api = base + '/api/projects/' + id
+  const write = async (name: string, data: string) => {
+    const response = await page.request.put(api + '/files/' + name, { data, headers: { 'content-type': 'text/plain' } })
+    assert.equal(response.status(), 204)
+  }
+  const body = '\\documentclass{article}\n\\begin{document}\n\\ifdefined\\blind Anonymous\\else Author\\fi\n\\end{document}'
+  await write('main.tex', '\\def\\blind{1}\n\\input{paper.tex}')
+  await write('paper.tex', body)
+  await write('other.tex', '\\input{paper.inc}')
+  await write('paper.inc', body)
+  const expectBuild = async (root: string, action: () => Promise<unknown>) => {
+    const response = page.waitForResponse(r => r.url() === api + '/compile')
+    await action()
+    assert.equal((await (await response).json()).rootFile, root)
+  }
+  await expectBuild('main.tex', () => page.goto(base + '/#/project/' + id))
+  await page.getByRole('treeitem').filter({ hasText: 'paper.tex' }).click()
+  await active(page, 'paper.tex').waitFor()
+  await page.locator('.cm-content').first().click()
+  await page.keyboard.press('ControlOrMeta+End')
+  await page.keyboard.insertText(' % edited')
+  await expectBuild('main.tex', () => button(page, 'Recompile').click())
+  await button(page, 'Settings').click()
+  const main = page.getByRole('combobox', { name: 'Main document' })
+  await main.click()
+  assert.deepEqual(await page.getByRole('option').allTextContents(), ['Automatic', 'main.tex', 'paper.tex', 'other.tex'])
+  await expectBuild('other.tex', () => page.getByRole('option', { name: 'other.tex' }).click())
+  await expectBuild('other.tex', () => page.reload())
+  await button(page, 'Settings').click()
+  assert.equal(await main.innerText(), 'other.tex')
 })
 
 test('Main document filters fragments, resolves shared chapters and persists a fixed selection', async t => {

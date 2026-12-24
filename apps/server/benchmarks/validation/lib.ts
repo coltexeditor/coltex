@@ -403,6 +403,27 @@ export async function compile(env: ValEnv, jar: CookieJar, projectId: string, bo
   }
 }
 
+/** The TeX marker is printed even when Biber fails before writing its log. */
+export async function verifyCompile(
+  env: ValEnv, jar: CookieJar, id: string, result: Awaited<ReturnType<typeof compile>>, marker: string, biberCitations = 0,
+): Promise<boolean> {
+  if (!result.ok || result.body?.status !== 'success' || !result.body.buildId) return false
+  const read = async (name: string) => {
+    const res = await api(env, jar, 'GET', `/projects/${id}/builds/${result.body.buildId}/${name}`, { signal: AbortSignal.timeout(30_000) })
+    const text = await res.text()
+    return res.ok ? text : ''
+  }
+  const log = await read('output.log')
+  if (!log.includes(marker)) return false
+  if (!biberCitations) return true
+  const [blg, bbl] = await Promise.all([read('output.blg'), read('output.bbl')])
+  if (!blg.includes('This is Biber') || /ERROR -|FATAL -/.test(blg)) return false
+  for (let i = 0; i < biberCitations; i++) {
+    if (!bbl.includes(`\\entry{ref${i}}`)) return false
+  }
+  return !/Empty bibliography|There were undefined references|Please \(re\)run Biber/.test(log)
+}
+
 export async function historyVersions(env: ValEnv, jar: CookieJar, projectId: string) {
   return json<{ versions: Array<{ id: string; kind: string; message: string }>; more: boolean }>(env, jar, 'GET', `/projects/${projectId}/history?limit=200`)
 }

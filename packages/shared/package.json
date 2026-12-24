@@ -6,7 +6,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./cgroup": "./src/cgroup.ts"
+    "./cgroup": "./src/cgroup.ts",
+    "./tex-roots": "./src/tex-roots.ts"
   },
   "scripts": {
     "typecheck": "tsc -p ."

@@ -9,7 +9,7 @@ import * as Y from 'yjs'
 import yazl from 'yazl'
 import { applyTrackedEdits, relPos, TEXT_KEY } from '@coltex/review'
 import {
-  addMember, api, compile, compose, connectCollab, containerName, inspectBudget, createCommentFromDoc, createProject, docker,
+  addMember, api, compile, verifyCompile, compose, connectCollab, containerName, inspectBudget, createCommentFromDoc, createProject, docker,
   getFile, inviteUser, json, openPg, storedDocText, openRedis, parseFlags, putFile, readSource, resolveDoc, round, setupAdmin, sleep, stats,
   valEnv, waitFor, waitHealthy,
 } from './lib.ts'
@@ -260,11 +260,7 @@ async function main() {
       const addMatrix = async (name: string, id: string, marker: string) => {
         await samplePeak()
         const c = await compile(env, owner.jar, id, {})
-        let verified = false
-        if (c.ok && c.body?.buildId) {
-          const log = await api(env, owner.jar, 'GET', `/projects/${id}/builds/${c.body.buildId}/output.log`)
-          verified = log.ok && (await log.text()).includes(marker)
-        }
+        const verified = await verifyCompile(env, owner.jar, id, c, marker, name === 'biber' ? 20 : 0)
         projects[name] = { id, compile: c, verified }
         await samplePeak()
       }
@@ -334,11 +330,7 @@ async function main() {
         const results = await Promise.all(waveProjects.map(async (pid, i) => {
           const marker = `${markerBase}_${i}`
           const c = await compile(env, owner.jar, pid, {})
-          let verified = false
-          if (c.ok && c.body?.buildId) {
-            const log = await api(env, owner.jar, 'GET', `/projects/${pid}/builds/${c.body.buildId}/output.log`)
-            verified = log.ok && (await log.text()).includes(marker)
-          }
+          const verified = await verifyCompile(env, owner.jar, pid, c, marker)
           return { ok: c.ok, status: c.body?.status, verified, elapsedMs: c.elapsedMs }
         }))
         clearInterval(sampler)
@@ -445,11 +437,7 @@ async function main() {
           try {
             await putFile(env, owner.jar, editorProject, 'main.tex', article(marker, 2))
             const c = await compile(env, owner.jar, editorProject, {})
-            let verified = false
-            if (c.ok && c.body?.buildId) {
-              const log = await api(env, owner.jar, 'GET', `/projects/${editorProject}/builds/${c.body.buildId}/output.log`)
-              verified = log.ok && (await log.text()).includes(marker)
-            }
+            const verified = await verifyCompile(env, owner.jar, editorProject, c, marker)
             compileMarkers.push({ marker, ok: c.ok, status: c.body?.status, verified, elapsedMs: c.elapsedMs })
           } catch (err) { compileMarkers.push({ marker, error: String(err) }) }
           await sleep(1500)
@@ -493,7 +481,7 @@ async function main() {
         guest: vmName ? { cpus: profile.cpus, memoryTotal: Number(idle.memoryMax), peakUsed: peakMemory, finalUsed: finalSlice.memoryCurrent } : null, coldStartMs,
         idle: { memoryCurrentBytes: idle.memoryCurrent, memoryPeakBytes: idle.memoryPeak, swapCurrent: idle.swapCurrent, swapMax: idle.swapMax, cpuUsec: idle.cpuUsec, pids: idle.pids },
         compilerReadyLine: readyLine.trim(),
-        compileMatrix: Object.fromEntries(Object.entries(projects).map(([k, v]) => [k, { ok: v.compile.ok, status: v.compile.body?.status, elapsedMs: v.compile.elapsedMs, verified: v.verified }])),
+        compileMatrix: Object.fromEntries(Object.entries(projects).map(([k, v]) => [k, { ok: v.compile.ok, status: v.compile.body?.status, elapsedMs: v.compile.elapsedMs, verified: v.verified, message: v.compile.body?.message?.slice(0, 500) }])),
         compileMatrixMs: matrixMs,
         failureRecovery: { failedStatus: failedCompile.body?.status, recoveredStatus: recoveredCompile.body?.status, recoveredVerified: recoveredLog },
         timeout: timeoutResult,

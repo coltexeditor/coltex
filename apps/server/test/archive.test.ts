@@ -120,6 +120,15 @@ describe('readProjectZip', () => {
 })
 
 describe('detection', () => {
+  test('import keeps a submission wrapper ahead of the document it loads', () => {
+    const body = '\\documentclass{article}\\begin{document}Paper\\end{document}'
+    assert.equal(detectMainFile(text({ 'main.tex': '\\def\\blind{1}\\input{paper}', 'paper.tex': body })), 'main.tex')
+    assert.equal(detectMainFile(text({ 'submission.tex': '\\input{body.tex}', 'body.tex': body })), 'submission.tex')
+    assert.equal(detectMainFile(text({ 'main.tex': '\\input{paper.inc}', 'paper.inc': body, 'other.tex': body })), 'main.tex')
+    assert.equal(detectMainFile(text({ 'art.tex': '\\input{plot.pgf}', 'plot.pgf': 'figure', 'paper.tex': body })), 'paper.tex')
+    assert.equal(detectMainFile(text({ 'main.tex': '\\input{missing.inc}', 'paper.tex': body })), 'paper.tex')
+  })
+
   test('main file prefers main.tex, then real \\documentclass at the shallowest level', () => {
     assert.equal(detectMainFile(text({ 'main.tex': '\\documentclass{article}', 'thesis.tex': '\\documentclass{book}' })), 'main.tex')
     assert.equal(

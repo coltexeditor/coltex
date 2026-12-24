@@ -249,10 +249,16 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
   // stays off while neither shows it (collapsed outline, no breadcrumbs).
   const outlineEnabled = latexDoc && (editorPrefs.breadcrumbs || (navigation === 'files' && outlineOpen))
   const outlineState = useEditorOutline(outlineEnabled ? editorHandle : null)
-  const texFiles = useMemo(() => files.filter(f => !f.binary && /\.(tex|ltx)$/i.test(f.path)).map(f => f.path), [files])
-  const mainDocuments = useMemo(() => targets.candidates(texFiles), [targets, texFiles, targetRevision])
-  const detect = useCallback((meta = project) => meta && targets.resolve(doc?.path, meta.rootFile, texFiles, meta.autoRoot),
-    [targets, doc?.path, project, texFiles])
+  // Keep names of opaque inputs (.inc, etc.) without fetching their contents.
+  const sourcePaths = useMemo(() => files.filter(f => !f.binary || !/\.(tex|ltx)$/i.test(f.path)).map(f => f.path), [files])
+  const mainDocuments = useMemo(() => {
+    const roots = targets.candidates(sourcePaths)
+    const pinned = project?.autoRoot === false && project.rootFile
+    return pinned && /\.(tex|ltx)$/i.test(pinned) && sourcePaths.includes(pinned) && !roots.includes(pinned)
+      ? [pinned, ...roots] : roots
+  }, [targets, sourcePaths, targetRevision, project?.autoRoot, project?.rootFile])
+  const detect = useCallback((meta = project) => meta && targets.resolve(doc?.path, meta.rootFile, sourcePaths, meta.autoRoot),
+    [targets, doc?.path, project, sourcePaths])
   const target = useMemo(() => detect(), [detect, targetRevision])
   resolveTarget.current = () => {
     syncTargets()
@@ -318,10 +324,10 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
   useEffect(() => {
     if (opened.current || !project || !targetsReady) return
     opened.current = true
-    const initial = targets.resolve(project.rootFile, project.rootFile, texFiles, project.autoRoot)
-    if (!texFiles.includes(project.rootFile) && initial) void run(() => open(initial))
+    const initial = targets.resolve(project.rootFile, project.rootFile, sourcePaths, project.autoRoot)
+    if (!sourcePaths.includes(project.rootFile) && initial) void run(() => open(initial))
     if (initial) void compile({ auto: true, rootFile: initial })
-  }, [project, targetsReady, targets, texFiles, open, run, compile])
+  }, [project, targetsReady, targets, sourcePaths, open, run, compile])
 
   // Someone changed the file tree (create, rename, move, delete, upload): reload it.
   useEffect(() => {

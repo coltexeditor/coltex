@@ -28,6 +28,7 @@ RUN pnpm install --frozen-lockfile --prod --filter @coltex/compiler...
 COPY packages/shared packages/shared
 COPY packages/log-parser packages/log-parser
 COPY services/compiler services/compiler
+RUN chmod 0755 services/compiler/bin/biber
 
 # ---- TeX Live (per edition) + fonts ----
 FROM ${TEXLIVE_STANDARD} AS tex-standard
@@ -53,7 +54,7 @@ RUN rm -rf /usr/local/texlive/*/texmf-dist/scripts/tlcockpit /usr/local/texlive/
 RUN mkdir -p /work /data && chown texlive:texlive /work /data
 # biber is a PAR-packed program that unpacks itself (160 MB) before it runs. Unpacked here once,
 # read-only, as a user without a name (PAR's "SYSTEM" folder, like the projects' users), and
-# shared by every build through a link in its own folder (src/sandbox.ts).
+# shared by bin/biber through links that leave inc.lock private to each invocation.
 RUN mkdir -m 777 /opt/biber-par \
  && setpriv --reuid=12345678 --regid=12345678 --clear-groups env PAR_GLOBAL_TMPDIR=/opt/biber-par biber --version \
  && chown -R root:root /opt/biber-par && chmod -R a-w,a+rX /opt/biber-par

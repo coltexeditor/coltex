@@ -105,3 +105,46 @@ test('depends on immutable Text snapshots and sync reports only target changes',
   assert.equal(index.sync(), true)
   assert.equal(index.resolve('chapter.tex', 'main.tex', paths), 'main.tex')
 })
+
+test('the project wrapper keeps its options when opening the body or shared chapters', () => {
+  const index = new CompileTargets()
+  const paths = ['blind.tex', 'paper.tex', 'chapter.tex', 'other.tex', 'inner.tex']
+  index.update('blind.tex', '\\def\\blind{1}\\input{inner}')
+  index.update('inner.tex', '\\input paper.tex')
+  index.update('paper.tex', '\\documentclass{article}\\input{chapter}')
+  index.update('chapter.tex', 'Shared')
+  index.update('other.tex', '\\documentclass{article}\\input{chapter}')
+  assert.deepEqual(index.candidates(paths), ['blind.tex', 'other.tex', 'paper.tex'])
+  for (const active of paths.filter(p => p !== 'other.tex')) {
+    assert.equal(index.resolve(active, 'blind.tex', paths), 'blind.tex')
+  }
+  assert.equal(index.resolve('other.tex', 'blind.tex', paths), 'other.tex')
+  index.update('chapter.tex', '% !TeX root = other.tex')
+  assert.equal(index.resolve('chapter.tex', 'blind.tex', paths), 'other.tex')
+  assert.equal(index.resolve('chapter.tex', 'blind.tex', paths, false), 'blind.tex')
+  index.update('inner.tex', '\\include{paper}')
+  assert.ok(!index.candidates(paths).includes('blind.tex'))
+})
+
+test('opaque inputs require a real file, and explicit pins survive incomplete source detection', () => {
+  const index = new CompileTargets()
+  const paths = ['sub/main.tex', 'sub/paper.inc', 'other.tex']
+  index.update('sub/main.tex', '\\input{paper.inc}')
+  index.update('other.tex', '\\documentclass{article}')
+  assert.equal(index.resolve('sub/main.tex', 'sub/main.tex', paths), 'sub/main.tex')
+  assert.deepEqual(index.candidates(paths.filter(p => !p.endsWith('.inc'))), ['other.tex'])
+  index.update('sub/main.tex', '\\buildpaper')
+  assert.equal(index.resolve('other.tex', 'sub/main.tex', paths, false), 'sub/main.tex')
+  assert.equal(index.resolve('other.tex', 'gone.tex', paths, false), 'other.tex')
+  assert.equal(index.resolve('other.tex', 'sub/paper.inc', paths, false), 'other.tex')
+})
+
+test('cyclic input fragments, comments and example code do not create wrapper roots', () => {
+  const index = new CompileTargets()
+  const paths = ['main.tex', 'a.tex', 'b.tex', 'body.tex']
+  index.update('body.tex', '\\documentclass{article}')
+  index.update('main.tex', '% \\input{body}\n\\begin{verbatim}\\input{body}\\end{verbatim}\\input{a}')
+  index.update('a.tex', '\\input{b}')
+  index.update('b.tex', '\\input{a}')
+  assert.deepEqual(index.candidates(paths), ['body.tex'])
+})

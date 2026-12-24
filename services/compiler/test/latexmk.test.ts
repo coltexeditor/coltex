@@ -5,7 +5,8 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { renderPage } from '../src/page.ts'
-import { runLatexmk } from '../src/latexmk.ts'
+import { ownWorkDir, projectUser } from '../src/sandbox.ts'
+import { compileMessage, runLatexmk } from '../src/latexmk.ts'
 import { collectOutputs, outputTimes } from '../src/outputs.ts'
 
 // Needs TeX Live: runs in the compiler image, skipped elsewhere.
@@ -103,4 +104,72 @@ test('projects without a latexmkrc build as before', { skip: !hasLatexmk }, asyn
     await fs.rm(build, { recursive: true })
     assert.deepEqual(await preview(1), { pages: 0, png: null })
   })
+})
+
+test('Biber uses private writable locks with an immutable cache, including on incremental builds', { skip: !hasLatexmk }, async t => {
+  const dir = await project({
+    'main.tex': String.raw`\documentclass{article}
+\usepackage[backend=biber]{biblatex}
+\addbibresource{refs.bib}
+\begin{document}
+\cite{first,second}
+\printbibliography
+\end{document}`,
+    'refs.bib': '@book{first, author={Ada Author}, title={FirstProof}, year={2025}}\n@book{second, author={Ben Book}, title={SecondProof}, year={2026}}',
+  })
+  t.after(() => fs.rm(dir, { recursive: true, force: true }))
+  const user = projectUser(path.basename(dir))
+  await fs.symlink('/opt/biber-par', path.join(dir, '.par'))
+  await ownWorkDir(dir, user)
+  for (const round of ['cold', 'cached', 'changed']) {
+    if (round === 'changed') {
+      const bib = path.join(dir, 'refs.bib')
+      await fs.writeFile(bib, (await fs.readFile(bib, 'utf8')).replace('FirstProof', 'UpdatedProof'))
+    }
+    const before = await outputTimes(dir)
+    const run = await runLatexmk(dir, 'main.tex', 'pdflatex', 60_000, { user })
+    assert.equal(run.exitCode, 0, run.output)
+    const dest = await fs.mkdtemp(path.join(dir, 'build-'))
+    const files = await collectOutputs(dir, dest, before, true)
+    for (const name of ['output.pdf', 'output.blg', 'output.bbl']) assert.ok(files.includes(name), round + ': ' + name)
+    const bibliography = await fs.readFile(path.join(dest, 'output.bbl'), 'utf8')
+    assert.match(bibliography, /\\entry\{first\}/)
+    assert.match(bibliography, /\\entry\{second\}/)
+    assert.match(await fs.readFile(path.join(dest, 'output.blg'), 'utf8'), /This is Biber/)
+    const pdf = execFileSync('pdftotext', [path.join(dest, 'output.pdf'), '-'], { encoding: 'utf8' })
+    assert.ok(pdf.includes(round === 'changed' ? 'UpdatedProof' : 'FirstProof'), pdf)
+    assert.ok(pdf.includes('SecondProof'), pdf)
+    assert.equal((await fs.readdir(dir)).some(name => name.startsWith('.coltex-par-')), false)
+  }
+})
+
+test('failed tool diagnostics survive a TeX log and later output, without polluting successful builds', () => {
+  const run = {
+    exitCode: 30, timedOut: false, output: 'warnings\n'.repeat(2000),
+    stderr: "can't open /work/doc/.par/inc.lock: Read-only file system at /loader/PAR.pm line 693.\n",
+  }
+  const message = compileMessage(run, 'failure', 5000, true, '/work/doc')!
+  assert.match(message, /Biber: .*inc\.lock.*Read-only/)
+  assert.ok(!message.includes('/work/doc'))
+  assert.equal(compileMessage(run, 'timeout', 5000, true, '/work/doc'), 'Compile exceeded 5s and was stopped')
+  assert.equal(compileMessage(run, 'success', 5000, true, '/work/doc'), undefined)
+  assert.equal(compileMessage({ ...run, stderr: 'Collected error summary (may duplicate other messages):\n  pdflatex: gave an error' }, 'failure', 5000, true, '/work/doc'), undefined)
+  assert.equal(compileMessage({ ...run, stderr: '' }, 'failure', 5000, false, '/work/doc')!.length, 2000)
+})
+
+test('a failed backend can leave output.log without output.blg', { skip: !hasLatexmk }, async t => {
+  const dir = await project({
+    'main.tex': '\\documentclass{article}\n\\usepackage[backend=biber]{biblatex}\n\\addbibresource{refs.bib}\n\\begin{document}\\cite{a}\\printbibliography\\end{document}',
+    'refs.bib': '@book{a, title={One},year={2026}}',
+    latexmkrc: "$biber = 'sh failed-backend.sh %O %S';",
+    'failed-backend.sh': 'echo "Biber failed to open inc.lock: Read-only file system" >&2\nexit 30\n',
+  })
+  t.after(() => fs.rm(dir, { recursive: true, force: true }))
+  const user = projectUser(path.basename(dir))
+  await ownWorkDir(dir, user)
+  const run = await runLatexmk(dir, 'main.tex', 'pdflatex', 60_000, { user })
+  assert.notEqual(run.exitCode, 0)
+  await fs.access(path.join(dir, 'output.log'))
+  await assert.rejects(fs.access(path.join(dir, 'output.blg')), { code: 'ENOENT' })
+  assert.match(compileMessage(run, 'failure', 60_000, true, dir) ?? '', /^Biber failed to open inc\.lock.*Read-only/)
 })

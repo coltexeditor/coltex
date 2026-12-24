@@ -1,0 +1,16 @@
+#!/bin/sh
+# Only latexmk launches this wrapper, as the project's unprivileged user.
+# PAR may open inc.lock even for a fully unpacked cache. Give each invocation
+# a writable cache directory, linking only the image's immutable payload.
+set -eu
+umask 077
+for shared in /opt/biber-par/par-*/cache-*; do
+  [ -d "$shared/inc" ] || continue
+  PAR_GLOBAL_TMPDIR=$(mktemp -d "$PAR_GLOBAL_TMPDIR/biber-XXXXXXXX")
+  export PAR_GLOBAL_TMPDIR
+  cache="$PAR_GLOBAL_TMPDIR/${shared#/opt/biber-par/}"
+  mkdir -p "$cache"
+  find "$shared" -mindepth 1 -maxdepth 1 ! -name inc.lock -exec ln -s -t "$cache" -- {} +
+  break
+done
+exec /usr/bin/biber "$@"
