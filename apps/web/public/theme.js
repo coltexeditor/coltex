@@ -1,10 +1,17 @@
-// Apply the signed-in person's theme before the first paint (see src/lib/theme.ts). A file of
-// its own, not inline in index.html: the Content Security Policy allows no inline scripts.
-try {
-  var c = (localStorage.getItem('coltex:theme') || '').split(':').pop()
-  if (c === 'dark' || c === 'moss' || c === 'plum') document.documentElement.classList.add('dark')
-  if (c === 'forest' || c === 'moss' || c === 'lavender' || c === 'plum') document.documentElement.dataset.theme = c
-} catch (e) {}
+// Match src/lib/theme.ts before the first paint, including when storage is blocked.
+// The Content Security Policy allows no inline scripts.
+;(function () {
+  var theme
+  try {
+    theme = (localStorage.getItem('coltex:theme') || '').split(':').pop()
+  } catch (e) {}
+  if (!['light', 'dark', 'forest', 'moss', 'lavender', 'plum'].includes(theme)) {
+    theme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+  }
+  var root = document.documentElement
+  if (theme === 'dark' || theme === 'moss' || theme === 'plum') root.classList.add('dark')
+  if (theme !== 'light' && theme !== 'dark') root.dataset.theme = theme
+})()
 
 // The first screen is available before React and its dictionaries.
 // A slow download can still succeed. Only offer retry on failure.

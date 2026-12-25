@@ -372,9 +372,40 @@ async function main() {
       textHasPrefix: finalText.includes('PREFIX '), proposalOk, commentPersist,
     }
     // Note: rejected deletion may not be in text; accepted suggestion remains in text until undo. Verify at least accept/reject counts.
-    check('comment anchor shifts and tracked change accept/reject/undo stay consistent', reviewMatches && accept.count === 1 && reject.count === 1 && undo?.count === 1 && finalText.includes('PREFIX '), report.sections.reviewFlow)
+    check('comment anchor shifts and tracked change accept/reject/undo stay consistent', reviewMatches && accept.count === 1 && reject.count === 1 && undo?.count === 1 && proposalOk && commentPersist && afterUndoReview.changes.length === 1, report.sections.reviewFlow)
     await ownerClient.close()
     await reviewerClient.close()
+    // Reject a merged insertion that straddles a hidden deletion. A matching
+    // visible proposal after undo alone does not establish the original order.
+    for (const all of [true, false]) {
+      const id = await createProject(env, owner.jar, 'Decision order ' + all, { 'main.tex': 'a' })
+      await addMember(env, owner, id, reviewer, 'reviewer')
+      const file = await resolveDoc(env, owner.jar, id, 'main.tex')
+      const peer = await connectCollab(env, reviewer.cookie(), id, file)
+      try {
+        const decide = (action: string, body: object) =>
+          json<any>(env, owner.jar, 'POST', `/projects/${id}/review/changes/${action}`, body)
+        for (const [fromA, toA, insert] of [[0, 0, 'Y'], [1, 2, 'Z']] as const) {
+          applyTrackedEdits(peer.doc, [{ fromA, toA, insert }], reviewer.id, Date.now())
+          await waitUnsynced(peer.provider)
+        }
+        const before = resolveReview(peer.doc).changes
+        const insertion = before.find(c => c.type === 'insert')!
+        const deletion = before.find(c => c.type === 'delete')!
+        const rejected = await decide('reject', all ? { docId: file } : { docId: file, ids: [insertion.id] })
+        const undone = await decide('undo', { undoId: rejected.undoId })
+        await waitFor(() => peer.text.toString() === 'YZ' && changesMap(peer.doc).has(insertion.id), 'proposal returns')
+        const offset = resolveReview(peer.doc).changes.find(c => c.id === deletion.id)?.from
+        const last = await decide('reject', { docId: file, ids: [deletion.id] })
+        await waitFor(async () => peer.text.toString() === 'YaZ' && await storedDocText(pg, file) === 'YaZ' &&
+          (await readDiskFile(env, id, 'main.tex')).toString() === 'YaZ', 'undo order on peer, disk and DB')
+        const fromApi = await readSource(env, owner.jar, id, 'main.tex')
+        check(all ? 'bulk rejection undo preserves hidden deletion order' : 'single rejection undo preserves hidden deletion order',
+          deletion.from === 1 && offset === 1 && rejected.count === (all ? 2 : 1) && undone.count === rejected.count &&
+          last.count === 1 && fromApi === 'YaZ', { offset, restored: undone.count })
+      } finally { await peer.close() }
+    }
+
 
     // History: multiple snapshots during edits, restore old/latest/selected file, binary, git fsck.
     const histProject = await createProject(env, owner.jar, 'Reliability history', { 'main.tex': 'VERSION_ONE\n', 'notes.tex': 'NOTE_ONE\n', 'blob.bin': Buffer.from([1, 2, 3, 4, 5]) })

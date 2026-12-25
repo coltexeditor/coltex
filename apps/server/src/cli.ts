@@ -47,16 +47,16 @@
  */
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import crypto from 'node:crypto'
+import { resetAccountPassword } from './auth/reset-password.ts'
 import { hash } from '@node-rs/argon2'
-import { and, eq, sql } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { passwordProblem } from '@coltex/shared'
 import { renderUnicodeCompact } from 'uqr'
 import { decryptArchive, isEncrypted, MANIFEST, readArchive, type BackupManifest } from './backup/archive.ts'
 import { runSqlFile } from './backup/postgres.ts'
 import { config } from './config.ts'
 import { createDb } from './db/client.ts'
-import { account, gitTokens, projects, session, twoFactor, user } from './db/schema.ts'
+import { projects, twoFactor, user } from './db/schema.ts'
 import { Redis } from 'ioredis'
 import net from 'node:net'
 import { IpPlaces } from './auth/ip-place.ts'
@@ -469,17 +469,7 @@ async function resetPassword(email: string | undefined): Promise<void> {
     const problem = passwordProblem(password)
     if (problem) throw new Error(problem)
     const hashed = await hash(password)
-    await db.transaction(async tx => {
-      const updated = await tx
-        .update(account)
-        .set({ password: hashed, updatedAt: new Date() })
-        .where(and(eq(account.userId, target.id), eq(account.providerId, 'credential')))
-        .returning({ id: account.id })
-      // Not expected (every account here signs in with a password), but then it can from now on.
-      if (!updated.length) await tx.insert(account).values({ id: crypto.randomUUID(), accountId: target.id, providerId: 'credential', userId: target.id, password: hashed })
-      await tx.delete(session).where(eq(session.userId, target.id))
-      await tx.delete(gitTokens).where(eq(gitTokens.userId, target.id))
-    })
+    await resetAccountPassword(db, target.id, hashed)
     // Traces anyone can find afterwards: a notification for the account's owner, and a line in
     // the server's log (`coltex logs`).
     await new NotificationService(db).passwordReset(target.id)

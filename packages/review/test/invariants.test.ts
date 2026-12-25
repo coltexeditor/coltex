@@ -77,6 +77,12 @@ test('seeded edits agree with the original and a plain string model after reload
       assert.equal(doc.getText(TEXT_KEY).toString(), model)
     }
     const copy = reload(doc)
+    const ids = resolveReview(copy).changes.filter(() => pick(2)).map(c => c.id)
+    const undo: DecisionUndo[] = []
+    rejectChanges(copy, seed % 2 ? ids : 'all', null, undo)
+    assert.equal(undoDecision(copy, undo), undo.length, 'seed ' + seed)
+    const ordered = (d: Y.Doc) => resolveReview(d).changes.sort((a, b) => a.id.localeCompare(b.id))
+    assert.deepEqual(ordered(copy), ordered(doc), 'seed ' + seed)
     assert.equal(baseText(doc), initial, 'seed ' + seed)
     rejectChanges(copy, 'all')
     assert.equal(copy.getText(TEXT_KEY).toString(), initial, 'seed ' + seed)
@@ -84,5 +90,32 @@ test('seeded edits agree with the original and a plain string model after reload
     assert.equal(doc.getText(TEXT_KEY).toString(), model)
     doc.destroy()
     copy.destroy()
+  }
+})
+
+test('undo restores the hidden order inside merged suggestions, including after reload', () => {
+  for (const all of [false, true]) for (const nested of [false, true]) {
+    const doc = new Y.Doc()
+    doc.getText(TEXT_KEY).insert(0, nested ? 'abcde' : 'a')
+    if (nested) propose(doc, 1, 5, '', 'first')
+    propose(doc, 0, 0, 'Y', 'author')
+    if (nested) propose(doc, 1, 1, 'X', 'other')
+    propose(doc, 1, nested ? 3 : 2, '中🙂', 'author')
+    const before = resolveReview(doc).changes
+    const undo: DecisionUndo[] = []
+    rejectChanges(doc, all ? 'all' : before.filter(c => c.type === 'insert').map(c => c.id), null, undo)
+    const next = reload(doc)
+    assert.equal(undoDecision(next, JSON.parse(JSON.stringify(undo))), undo.length)
+    const byId = (d: Y.Doc) => resolveReview(d).changes.sort((a, b) => a.id.localeCompare(b.id))
+    assert.deepEqual(byId(next), before.sort((a, b) => a.id.localeCompare(b.id)))
+    for (const c of before.filter(c => c.type === 'delete')) {
+      const copy = reload(next)
+      rejectChanges(copy, [c.id])
+      assert.equal(copy.getText(TEXT_KEY).toString(), 'Y' + c.text + '中🙂')
+      assert.equal(baseText(copy), nested ? 'abcde' : 'a')
+      copy.destroy()
+    }
+    doc.destroy()
+    next.destroy()
   }
 })

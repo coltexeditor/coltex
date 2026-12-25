@@ -243,6 +243,7 @@ const messages: Record<string, string> = {
   'No users match': '没有匹配的用户',
   'Password changed for {email}': '已修改 {email} 的密码',
   'Set a new password for {email}. Tell them through a channel you trust.': '为 {email} 设置新密码，并通过你信任的渠道告知对方。',
+  'This signs them out on all devices and revokes their Git and MCP tokens.': '此操作会让对方在所有设备上退出登录，并撤销其所有 Git 和 MCP 令牌。',
   'Set password': '设置密码',
   // Storage & backups
   'Storage & backups': '存储与备份',

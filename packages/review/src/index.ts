@@ -219,9 +219,10 @@ export class LineIndex {
  * - `redelete`: a rejected deletion: the restored text (starting at `start`) removed again, tracked again.
  */
 type SplitInsertion = { id: string; rightId: string; original: InsertRecord; left: InsertRecord; right: InsertRecord }
+type InsertPart = { at: RelPos; text: string }
 export type DecisionUndo =
   | { kind: 'record'; id: string; rec: ChangeRecord }
-  | { kind: 'reinsert'; id: string; rec: InsertRecord; text: string }
+  | { kind: 'reinsert'; id: string; rec: InsertRecord; parts: InsertPart[] }
   | { kind: 'redelete'; id: string; rec: DeleteRecord; start: RelPos; splits: SplitInsertion[] }
 
 /** Keep the change: drop its record. Returns the ids that existed; `undo` collects how to take it back. */
@@ -343,11 +344,37 @@ function rejectionOrder(map: Y.Map<ChangeRecord>, ids: string[]) {
   })
 }
 
+// A single visible suggestion can span hidden deletions. Capture the first
+// visible character on each side before any rejection collapses the offsets.
+// The projection is ordered, with disjoint insertion ranges.
+function insertionParts(doc: Y.Doc, targets: Set<string>) {
+  const text = doc.getText(TEXT_KEY)
+  const parts = new Map<string, InsertPart[]>()
+  const changes = resolveReview(doc).changes
+  for (const [i, c] of changes.entries()) {
+    if (c.type !== 'insert' || !targets.has(c.id)) continue
+    const runs: InsertPart[] = []
+    let start = c.from
+    const append = (end: number) => {
+      if (start >= end) return
+      runs.push({ at: relPos(text, start, 0), text: c.text.slice(start - c.from, end - c.from) })
+      start = end
+    }
+    for (let j = i + 1; j < changes.length && changes[j]!.from < c.to; j++) {
+      if (changes[j]!.type === 'delete') append(changes[j]!.from)
+    }
+    append(c.to)
+    parts.set(c.id, runs)
+  }
+  return parts
+}
+
 /** Undo the change in the text (remove an insertion, restore a deletion) and drop its record. `undo` collects how to take it back. */
 export function rejectChanges(doc: Y.Doc, ids: readonly string[] | 'all', origin?: unknown, undo?: DecisionUndo[]): string[] {
   const map = changesMap(doc)
   const ytext = doc.getText(TEXT_KEY)
   const targets = ids === 'all' ? [...map.keys()] : [...new Set(ids)].filter(id => map.has(id))
+  const parts = undo && targets.some(id => map.get(id)?.type === 'insert') ? insertionParts(doc, new Set(targets)) : undefined
   doc.transact(transaction => {
     const partial = targets.length < map.size
     for (const id of rejectionOrder(map, targets)) {
@@ -357,7 +384,8 @@ export function rejectChanges(doc: Y.Doc, ids: readonly string[] | 'all', origin
         const from = resolvePos(ytext, rec.start)
         const to = resolvePos(ytext, rec.end)
         if (from !== null && to !== null && to > from) {
-          undo?.push({ kind: 'reinsert', id, rec, text: ytext.toString().slice(from, to) })
+          const runs = parts?.get(id)
+          if (runs) undo?.push({ kind: 'reinsert', id, rec, parts: runs })
           ytext.delete(from, to - from)
         }
       } else {
@@ -389,15 +417,22 @@ export function undoDecision(doc: Y.Doc, undo: readonly DecisionUndo[], origin?:
       if (u.kind === 'record') {
         map.set(u.id, u.rec)
       } else if (u.kind === 'reinsert') {
-        const from = restoreAt(transaction, ytext, u.rec.start, u.text)
-        if (from === null) continue
-        map.set(u.id, { ...u.rec, start: relPos(ytext, from, 0), end: relPos(ytext, from + u.text.length, -1) })
+        // Never fold intervening edits into another author's suggestion.
+        const anchors = u.parts.map(part => part.at)
+        const batch = positions(ytext, anchors)
+        const from = batch.at(anchors[0]!)
+        if (from === null || anchors.some(at => batch.at(at) !== from || !tombstoneAt(transaction, ytext, at))) continue
+        let end = from
+        for (const part of u.parts) {
+          restoreAt(transaction, ytext, part.at, part.text, false)
+          end += part.text.length
+        }
+        map.set(u.id, { ...u.rec, start: relPos(ytext, from, 0), end: relPos(ytext, end, -1) })
       } else {
         const from = resolvePos(ytext, u.start)
         if (from === null || ytext.toString().slice(from, from + u.rec.text.length) !== u.rec.text) continue
-        const at = relPos(ytext, from, 0)
         ytext.delete(from, u.rec.text.length)
-        map.set(u.id, { ...u.rec, at })
+        map.set(u.id, u.rec)
         for (const split of u.splits) {
           if (JSON.stringify(map.get(split.id)) !== JSON.stringify(split.left) ||
               JSON.stringify(map.get(split.rightId)) !== JSON.stringify(split.right)) continue

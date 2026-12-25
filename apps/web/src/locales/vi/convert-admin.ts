@@ -243,6 +243,7 @@ const messages: Record<string, string> = {
   'No users match': 'Không có người dùng nào phù hợp',
   'Password changed for {email}': 'Đã đổi mật khẩu cho {email}',
   'Set a new password for {email}. Tell them through a channel you trust.': 'Đặt mật khẩu mới cho {email}. Hãy báo cho họ qua một kênh bạn tin cậy.',
+  'This signs them out on all devices and revokes their Git and MCP tokens.': 'Người dùng sẽ bị đăng xuất trên mọi thiết bị và tất cả mã thông báo Git và MCP sẽ bị thu hồi.',
   'Set password': 'Đặt mật khẩu',
   // Storage & backups
   'Storage & backups': 'Lưu trữ & sao lưu',

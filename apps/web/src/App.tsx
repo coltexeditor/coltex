@@ -12,6 +12,7 @@ import { NotificationsPage } from '@/pages/notifications'
 import { ProjectsPage } from '@/pages/projects'
 import { isSettingsRoute } from '@/pages/settings/nav'
 import { AcceptInvitePage } from './components/auth/AcceptInvitePage.tsx'
+import { AuthLoading } from './components/auth/AuthLayout.tsx'
 import { LoginPage } from './components/auth/LoginPage.tsx'
 import { SetupPage } from './components/auth/SetupPage.tsx'
 import { UNAUTHORIZED_EVENT, api } from './lib/api.ts'
@@ -164,7 +165,7 @@ export function App() {
     retry.onclick = () => window.location.reload()
   }, [connecting, failed])
   if (failed) return null
-  if (connecting) return <Loading />
+  if (connecting) return document.getElementById('startup') ? null : <AuthLoading />
 
   // Only the translated UI remounts. Session, setup and preferences stay loaded.
   return (
@@ -190,7 +191,7 @@ export function App() {
 
 function Routes({ route, user, signedIn }: { route: string; user?: SessionUser; signedIn: () => void }) {
   const invite = route.match(/^\/invite\/([\w-]+)/)
-  if (invite && !user) return <AcceptInvitePage token={invite[1]!} onDone={signedIn} />
+  if (invite && !user) return <AcceptInvitePage key={invite[1]} token={invite[1]!} onDone={signedIn} />
   if (!user) return <LoginPage onSignedIn={signedIn} />
 
   const pdfWindow = route.match(/^\/project\/([\w-]+)\/pdf$/)

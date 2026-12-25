@@ -395,6 +395,43 @@ async function main() {
     const user = await inviteUser(env, admin, email, password, { name: tag })
     return { user, email, password }
   }
+  // Check both protocols with a valid disposable credential before revocation.
+  for (const mode of ['suspend', 'admin', 'cli'] as const) {
+    const who = await freshAccount('revoke-' + mode)
+    const pid = await createProject(env, who.user.jar, 'Credential lifetime', { 'main.tex': 'original' })
+    const file = await resolveDoc(env, who.user.jar, pid, 'main.tex')
+    const key = await json<any>(env, who.user.jar, 'POST', '/me/git-tokens', { name: 'validation', uses: ['git', 'mcp'] })
+    const statuses = async () => {
+      const git = await fetch(env.base + '/api/git/' + pid + '.git/info/refs?service=git-upload-pack',
+        { headers: { authorization: basic('git', key.token) } })
+      await git.arrayBuffer()
+      const mcp = await fetch(env.base + '/api/mcp', { method: 'POST', headers: { 'content-type': 'application/json',
+        authorization: 'Bearer ' + key.token }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) })
+      await mcp.arrayBuffer()
+      return [git.status, mcp.status, (await statusOf(who.user, 'GET', '/projects')).status]
+    }
+    const before = await statuses()
+    let closed = false
+    const live = await connectCollab(env, who.user.cookie(), pid, file, { onClose: () => { closed = true } })
+    try {
+      if (mode === 'cli') {
+        await docker(['exec', '-e', 'COLTEX_NEW_PASSWORD=Updated-test-42', server, 'node', 'src/cli.ts', 'reset-password', who.email])
+        live.text.insert(0, 'STALE')
+      } else if (mode === 'admin') {
+        await json(env, admin.jar, 'POST', '/admin/users/' + who.user.id + '/password', { password: 'Updated-test-42' })
+      } else {
+        await json(env, admin.jar, 'PUT', '/admin/users/' + who.user.id + '/suspended', { suspended: true })
+      }
+      await waitFor(() => closed, 'end old collaboration session', { timeoutMs: 10000, intervalMs: 50 })
+    } finally { await live.close() }
+    const after = await statuses()
+    if (mode === 'suspend') await json(env, admin.jar, 'PUT', '/admin/users/' + who.user.id + '/suspended', { suspended: false })
+    const reopened = await statuses()
+    const fresh = await signIn(env, who.email, mode === 'suspend' ? who.password : 'Updated-test-42')
+    const unchanged = await readSource(env, fresh.jar, pid, 'main.tex') === 'original'
+    check('session and token revocation ' + mode, before.every(n => n === 200) && after.every(n => n === 401) &&
+      reopened.every(n => n === 401) && closed && unchanged, { before, after, reopened, closed, unchanged })
+  }
   const logoutAcc = await freshAccount('logout')
   await api(env, logoutAcc.user.jar, 'POST', '/auth/sign-out', { json: {} })
   const afterLogout = await statusOf(logoutAcc.user, 'GET', '/projects')

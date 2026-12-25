@@ -1,0 +1,73 @@
+import assert from 'node:assert/strict'
+
+const routes = [
+  'GET /history', 'POST /history/commit', 'GET /review', 'POST /review/threads',
+  'POST /review/changes/accept', 'POST /review/changes/reject',
+]
+type ClientRoute = { total: number; ok: number; errors: number }
+
+/** Match the client's measured routes only. Keep requests finishing after
+ * the deadline in their start hour. Count late starts separately for totals. */
+export async function serverHours(lines: AsyncIterable<string> | string[], start: number, seconds: number) {
+  const pending = new Map<string, { hour: number; route: string }>()
+  const samples = new Map<string, number[]>()
+  const tail: Record<string, number> = {}
+  let rejected = 0, incomplete = 0, count = 0
+  for await (const line of lines) {
+    let event
+    try { event = JSON.parse(line) } catch { continue }
+    const { reqId, req, res, responseTime, time } = event ?? {}
+    if (!reqId) continue
+    if (req?.url && req.method) {
+      const path = req.url.split('?')[0].replace(/^\/api\/projects\/[^/]+\//, '/')
+      const route = req.method + ' ' + path
+      if (!routes.includes(route) || time < start) continue
+      if (!Number.isFinite(time) || pending.has(reqId)) { incomplete++; continue }
+      pending.set(reqId, { route, hour: time >= start + seconds * 1000 ? 0 : Math.floor((time - start) / 3600000) + 1 })
+    } else if (res && pending.has(reqId)) {
+      const { route, hour } = pending.get(reqId)!
+      pending.delete(reqId)
+      if (!Number.isFinite(responseTime) || responseTime < 0 || !Number.isInteger(res.statusCode)) { incomplete++; continue }
+      if (res.statusCode < 200 || res.statusCode >= 300) rejected++
+      if (!hour) { tail[route] = (tail[route] ?? 0) + 1; continue }
+      const key = hour + ' ' + route
+      const values = samples.get(key) ?? []
+      values.push(responseTime)
+      samples.set(key, values)
+      count++
+    }
+  }
+  const rows = Array.from(samples, ([key, values]) => {
+    values.sort((a, b) => a - b)
+    const p = (q: number) => Math.round(100 * values[Math.ceil(q * values.length) - 1]!) / 100
+    return { hour: Number(key.split(' ')[0]), route: key.slice(key.indexOf(' ') + 1), n: values.length,
+      p50: p(.50), p95: p(.95), p99: p(.99), max: p(1) }
+  })
+  return { start, seconds, count, rejected, incomplete, pending: pending.size, rows, tail }
+}
+
+export function verifyServerHours(report: Awaited<ReturnType<typeof serverHours>>, start: number, seconds: number,
+  client: Record<string, ClientRoute>) {
+  assert.equal(report.start, start)
+  assert.equal(report.seconds, seconds)
+  for (const field of ['rejected', 'incomplete', 'pending'] as const) assert.equal(report[field], 0, field)
+  const hours = Math.ceil(seconds / 3600)
+  assert.equal(report.rows.length, hours * routes.length)
+  assert.equal(report.count, report.rows.reduce((sum, row) => sum + row.n, 0))
+  for (const route of routes) {
+    const key = route.replace(' /', ' /projects/:project/')
+    const stats = client[key]
+    assert(stats && stats.ok === stats.total && stats.errors === 0, 'Missing or failed client route ' + key)
+    let total = report.tail[route] ?? 0
+    assert(Number.isSafeInteger(total) && total >= 0)
+    for (let hour = 1; hour <= hours; hour++) {
+      const row = report.rows.find(r => r.route === route && r.hour === hour)
+      // Even the slowest scheduled job (45 seconds) has ample margin.
+      const minimum = Math.min(30, Math.max(1, Math.floor((seconds - (hour - 1) * 3600) / 120)))
+      assert(row && Number.isSafeInteger(row.n) && row.n >= minimum, 'Missing or sparse ' + route + ' hour ' + hour)
+      assert([row.p50, row.p95, row.p99, row.max].every((n, i, a) => Number.isFinite(n) && n >= (i ? a[i - 1]! : 0)))
+      total += row.n
+    }
+    assert.equal(total, stats.total, 'Client/server count mismatch for ' + route)
+  }
+}

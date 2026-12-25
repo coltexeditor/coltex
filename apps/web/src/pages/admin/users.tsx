@@ -330,7 +330,7 @@ function ResetPasswordDialog({ user, onClose, onSubmit }: { user?: ManagedUser; 
         <form onSubmit={submit} className="grid gap-5">
           <DialogHeader>
             <DialogTitle>{t('Reset password')}</DialogTitle>
-            <DialogDescription>{t('Set a new password for {email}. Tell them through a channel you trust.', { email: user?.email ?? '' })}</DialogDescription>
+            <DialogDescription>{t('Set a new password for {email}. Tell them through a channel you trust.', { email: user?.email ?? '' })} {t('This signs them out on all devices and revokes their Git and MCP tokens.')}</DialogDescription>
           </DialogHeader>
           <Field>
             <FieldLabel htmlFor="new-password">{t('New password')}</FieldLabel>

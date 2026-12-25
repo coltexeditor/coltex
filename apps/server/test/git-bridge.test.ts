@@ -189,6 +189,20 @@ describe('Git bridge', () => {
     assert.match((await gitCli(['ls-remote', remote(expired.token)], tmp)).out, /401|Authentication failed|could not read/)
   })
 
+  test('an admin password reset revokes only that user’s sessions and Git/MCP tokens', async () => {
+    const bobId = (await api('GET', '/auth/get-session', undefined, bob)).json().user.id
+    const reset = (password: string) => api('POST', '/admin/users/' + bobId + '/password', { password })
+    const valid = async (key: string) => Promise.all((['git', 'mcp'] as const).map(async use =>
+      !!await t.gitBridge.authenticate('Bearer ' + key, use)))
+    assert.equal((await reset('short')).statusCode, 400)
+    assert.deepEqual(await valid(bobToken), [true, true])
+    assert.equal((await reset('New-password-234')).statusCode, 204)
+    assert.deepEqual(await valid(bobToken), [false, false])
+    assert.deepEqual(await valid(token), [true, true])
+    assert.equal((await api('GET', '/projects', undefined, bob)).statusCode, 401)
+    assert.equal((await api('GET', '/projects')).statusCode, 200)
+  })
+
   test('deleting the project removes its repository', async () => {
     const repo = path.join(t.dataDir, 'git-bridge', `${id}.git`)
     await fs.access(repo)

@@ -348,6 +348,11 @@ export class ReviewService {
     this.pruneUndos()
     const pending = this.undos.get(undoId)
     if (!pending || pending.projectId !== projectId || pending.userId !== actor.userId) throw new NotFoundError('This can no longer be undone')
+    // A decision may outlive the editor role that authorized it.
+    if (!canModerate(actor.role) && (pending.decision !== 'reject' ||
+        pending.docs.some(d => d.undo.some(u => u.rec.userId !== actor.userId)))) {
+      throw new ForbiddenError('Reviewers can only undo their own withdrawals')
+    }
     this.undos.delete(undoId)
     const docs = new Set((await this.collab.listDocs(projectId)).map(d => d.id))
     let count = 0

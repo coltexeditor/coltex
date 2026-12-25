@@ -3,7 +3,7 @@ import type { InviteInfo } from '@coltex/shared'
 import { api } from '../../lib/api.ts'
 import { authErrorText } from '../../lib/auth-errors.ts'
 import { intlLocale, t } from '../../lib/i18n.ts'
-import { AuthLayout } from './AuthLayout.tsx'
+import { AuthLayout, AuthLoading } from './AuthLayout.tsx'
 import { AccountForm } from './AccountForm.tsx'
 
 export function AcceptInvitePage({ token, onDone }: { token: string; onDone: () => void }) {
@@ -24,7 +24,7 @@ export function AcceptInvitePage({ token, onDone }: { token: string; onDone: () 
       </AuthLayout>
     )
   }
-  if (!info) return null
+  if (!info) return <AuthLoading />
 
   return (
     <AuthLayout

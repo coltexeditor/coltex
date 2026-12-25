@@ -144,7 +144,7 @@ test('the editor starts without probing for eval under the page CSP', async t =>
 })
 
 test('a phone can retry only after a module or startup request fails', async t => {
-  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, locale: 'zh-CN', isMobile: true })
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, locale: 'zh-CN', isMobile: true, colorScheme: 'dark' })
   t.after(() => page.close())
   page.on('pageerror', e => errors.push(e.message))
   await page.addInitScript(() => localStorage.setItem('coltex:locale', 'en'))
@@ -159,6 +159,7 @@ test('a phone can retry only after a module or startup request fails', async t =
   const retry = button(page, '重试')
   const brand = page.locator('#startup strong')
   await page.getByText('加载中…', { exact: true }).waitFor()
+  assert.ok(await page.locator('html.dark #startup.auth-surface').isVisible())
   await page.clock.fastForward(30_000)
   assert.equal(await page.locator('#startup-retry').isVisible(), false)
   dropModule()
@@ -223,6 +224,33 @@ test('startup session failure offers retry while a signed-out response opens sig
   assert.equal(await page.locator('#startup').count(), 0)
 })
 
+test('public appearance follows the browser without resetting sign-in, setup or invitation forms', async t => {
+  const page = await browser.newPage({ colorScheme: 'dark', locale: 'en-US' })
+  t.after(() => page.close())
+  const base = new URL(url).origin
+  const email = 'member@example.test'
+  await page.goto(base)
+  await page.locator('html.dark .auth-card #email').fill(email)
+  await page.emulateMedia({ colorScheme: 'light' })
+  await page.locator('html:not(.dark) .auth-card #email').waitFor()
+  assert.equal(await page.locator('#email').inputValue(), email)
+
+  await page.route('**/api/invites/example', route => route.fulfill({
+    json: { email, role: 'user', expiresAt: new Date(Date.now() + 86400000).toISOString() },
+  }))
+  await page.goto(base + '/#/invite/example')
+  await page.locator('.auth-card #confirm').waitFor()
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.locator('html.dark .auth-card #email[readonly]').waitFor()
+  assert.equal(await page.locator('#email').inputValue(), email)
+
+  await page.route('**/api/setup', route => route.fulfill({ json: { needsSetup: true, language: null } }))
+  await page.reload()
+  await page.locator('html.dark .auth-card #confirm').waitFor()
+  await button(page, 'Create administrator').waitFor()
+  assert.equal(await page.evaluate(() => localStorage.getItem('coltex:theme')), null)
+})
+
 test('account language follows sign-in across browsers and stays out of the public page', async t => {
   const base = new URL(url).origin
   const preferences = base + '/api/me/preferences'
@@ -230,7 +258,7 @@ test('account language follows sign-in across browsers and stays out of the publ
   const password = 'Testing-only-003'
   const invite = await (await context.request.post(base + '/api/admin/invites', { data: { email } })).json()
   const first = await browser.newPage({ locale: 'en-US' })
-  const other = await browser.newPage({ locale: 'ja-JP' })
+  const other = await browser.newPage({ locale: 'ja-JP', colorScheme: 'dark' })
   for (const page of [first, other]) {
     t.after(() => page.close())
     page.setDefaultTimeout(6000)
@@ -269,7 +297,9 @@ test('account language follows sign-in across browsers and stays out of the publ
   await other.locator('#email').waitFor()
   assert.equal(await language(other), 'ja')
   assert.equal(publicReads, 0)
+  assert.ok(await other.locator('html.dark #email').isVisible())
   await signIn(other, email, password)
+  assert.equal(await other.locator('html.dark').count(), 0)
   assert.equal(await language(other), 'zh-CN')
   await other.reload()
   await other.getByText(email, { exact: true }).waitFor()
@@ -277,7 +307,7 @@ test('account language follows sign-in across browsers and stays out of the publ
 
   await other.getByText(email, { exact: true }).click()
   await other.getByRole('menuitem', { name: '退出登录' }).click()
-  await other.locator('#email').waitFor()
+  await other.locator('html.dark #email').waitFor()
   assert.equal(await language(other), 'ja')
   await button(other, '言語').click()
   await other.getByRole('menuitem', { name: 'English' }).click()
@@ -1436,6 +1466,94 @@ test('Partial outline parsing keeps the last valid highlight and scrolling until
   await held(afterUndoScroll)
   const redoneLine = await section5Line()
   assert.equal(redoneLine, pastedLine)
+})
+
+test('the editor and PDF recover their split after phone and tablet widths', async t => {
+  const page = await editor()
+  t.after(() => page.close())
+  const resize = async (width: number) => {
+    await page.setViewportSize({ width, height: 900 })
+    await page.locator('#workspace').evaluate(el => new Promise<void>(resolve => {
+      const view = el.ownerDocument.defaultView!
+      view.requestAnimationFrame(() => view.requestAnimationFrame(() => resolve()))
+    }))
+  }
+  const widths = () => page.locator('#workspace').evaluate(el => {
+    const width = (id: string) => el.ownerDocument.getElementById(id)?.offsetWidth ?? 0
+    return { sidebar: width('sidebar'), workspace: width('workspace'), editor: width('editor'), preview: width('preview') }
+  })
+  await resize(1440)
+  const source = await page.locator('.cm-content').first().elementHandle()
+  const preview = await page.locator('.pdfViewer').first().elementHandle()
+  const divider = (await page.locator('#editor').boundingBox())!
+  const edge = divider.x + divider.width
+  await page.mouse.move(edge, 360)
+  await page.mouse.down()
+  await page.mouse.move(edge + 90, 360, { steps: 5 })
+  await page.mouse.up()
+  const initial = await widths()
+  assert.ok(initial.editor > initial.preview + 150, JSON.stringify(initial))
+  for (const narrow of [390, 768, 959, 320]) {
+    await resize(narrow)
+    const phone = await widths()
+    assert.ok(phone.workspace > 0 && phone.editor === phone.workspace && phone.preview === 0, JSON.stringify(phone))
+    if (narrow === 959) {
+      await resize(960)
+      const tight = await widths()
+      assert.ok(tight.editor >= 280 && tight.preview >= 280, JSON.stringify(tight))
+    }
+    await resize(1440)
+    const restored = await widths()
+    assert.ok(Math.abs(restored.editor - initial.editor) <= 1 &&
+      Math.abs(restored.preview - initial.preview) <= 1 && restored.sidebar === initial.sidebar, JSON.stringify(restored))
+  }
+  assert.ok(await source!.evaluate(node => node.isConnected))
+  assert.ok(await preview!.evaluate(node => node.isConnected))
+})
+
+test('single-pane and detached PDF views survive switching between phone and desktop', async t => {
+  const isolated = await browser.newContext({
+    storageState: { cookies: await context.cookies(), origins: [] }, viewport: { width: 390, height: 844 }, locale: 'en-US',
+  })
+  t.after(() => isolated.close())
+  const page = await isolated.newPage()
+  page.setDefaultTimeout(8000)
+  await page.goto(url)
+  await page.locator('.cm-content').first().waitFor()
+  const resize = (width: number) => page.setViewportSize({ width, height: 844 })
+  const view = async (label: string) => {
+    await button(page, 'View').click()
+    await page.getByRole('menuitemradio', { name: label, exact: true }).click()
+  }
+  const single = async (visible: 'editor' | 'preview') => {
+    const hidden = visible === 'editor' ? 'preview' : 'editor'
+    await page.locator('#' + hidden).waitFor({ state: 'hidden' })
+    await page.locator('#' + visible).waitFor()
+    const width = (await page.locator('#' + visible).boundingBox())!.width
+    assert.ok(width >= (await page.locator('#workspace').boundingBox())!.width - 2)
+  }
+  await single('editor')
+  await resize(1440)
+  await button(page, 'Find in PDF').waitFor()
+  for (const mode of ['preview', 'editor'] as const) {
+    await view(mode === 'preview' ? 'PDF only' : 'Editor only')
+    await single(mode)
+    await resize(390)
+    await single(mode)
+    await resize(1440)
+    await single(mode)
+  }
+  await view('Editor & PDF')
+  await button(page, 'Find in PDF').waitFor()
+  const pdf = await detach(page)
+  await resize(390)
+  await single('editor')
+  await resize(1440)
+  await single('editor')
+  await button(pdf, 'Find in PDF').waitFor()
+  await button(page, 'Show the PDF here').click()
+  await button(page, 'Find in PDF').waitFor()
+  await page.locator('#editor').waitFor()
 })
 
 test('left tools keep the editor and PDF in place after resizing and all three history headers line up', async t => {
@@ -4312,6 +4430,47 @@ test('an upgrade warns both editors, freezes input and resumes with the last edi
     await pending?.catch(() => {})
     await Promise.all(pages.map(tab => tab.close()))
   }
+})
+
+test('a frozen editor cannot silently confirm the upgrade barrier', { timeout: 15000 }, async () => {
+  const tab = await editor()
+  const cdp = await context.newCDPSession(tab)
+  try {
+    await tab.getByText('Saved', { exact: true }).waitFor()
+    // A lifecycle freeze can still dispatch socket events in Chromium.
+    // Suspend JS itself and wait for a confirmed stop before requesting the pause.
+    await cdp.send('Debugger.enable')
+    const paused = new Promise<void>(resolve => cdp.once('Debugger.paused', () => resolve()))
+    const probe = cdp.send('Runtime.evaluate', { expression: 'debugger' })
+    await paused
+    try {
+      await assert.rejects(host.upgrade.command('freeze', 1200, 0), /Unconfirmed edits/)
+      assert.equal(host.upgrade.phase, 'ready')
+      assert.equal(host.upgrade.status.confirmed, undefined)
+    } finally {
+      await cdp.send('Debugger.resume')
+      await probe
+    }
+  } finally {
+    if (host.upgrade.phase !== 'ready') await host.upgrade.command('cancel')
+    await tab.close()
+  }
+})
+
+test('a new tab opened during maintenance automatically resumes its original project', async t => {
+  const tab = await context.newPage()
+  t.after(async () => {
+    if (host.upgrade.phase !== 'ready') await host.upgrade.command('cancel')
+    await tab.close()
+  })
+  await host.upgrade.command('freeze', 8000, 0)
+  const response = await tab.goto(url)
+  assert.equal(response?.status(), 503)
+  await tab.getByRole('heading', { name: 'System upgrade in progress' }).waitFor()
+  assert.equal(await tab.locator('.cm-content').count(), 0)
+  await host.upgrade.command('cancel')
+  await tab.locator('.cm-content').first().waitFor({ timeout: 16000 })
+  assert.equal(tab.url(), url)
 })
 
 test('an interrupted edit survives closing the tab as a download only', async () => {

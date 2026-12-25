@@ -416,9 +416,10 @@ describe('review: comments and tracked changes', () => {
     await waitFor(async () => (await state()).changes.length === 2, 'owner suggestion on the server')
     const theirs = (await state()).changes.find(ch => ch.userId === 'owner-id')!
     assert.equal((await api(reviewer, 'POST', '/review/changes/reject', { docId, ids: [theirs.id] })).statusCode, 403)
-    assert.equal((await api(reviewer, 'POST', '/review/changes/reject', { docId, ids: [mine.id] })).json().count, 1)
+    const withdrawal = (await api(reviewer, 'POST', '/review/changes/reject', { docId, ids: [mine.id] })).json()
+    assert.equal(withdrawal.count, 1)
     await waitFor(() => watcher.text.toString() === `${start}End.`, 'withdrawn suggestion leaves the text')
-    applyTrackedEdits(c.doc, [{ fromA: 0, toA: 0, insert: 'Note: ' }], revId, Date.now())
+    assert.equal((await api(reviewer, 'POST', '/review/changes/undo', { undoId: withdrawal.undoId })).json().count, 1)
     await waitFor(() => watcher.text.toString() === `Note: ${start}End.`, 'suggestion again')
 
     // Plain typing is refused and the connection is reset.
@@ -428,6 +429,11 @@ describe('review: comments and tracked changes', () => {
     assert.equal(watcher.text.toString(), `Note: ${start}End.`)
     // Reviewers can't decide on changes either.
     assert.equal((await api(reviewer, 'POST', '/review/changes/accept', {})).statusCode, 403)
+    assert.equal((await api(owner, 'PATCH', `/members/${revId}`, { role: 'editor' })).statusCode, 204)
+    const decision = (await api(reviewer, 'POST', '/review/changes/reject', { ids: [theirs.id] })).json()
+    assert.equal(decision.count, 1)
+    assert.equal((await api(owner, 'PATCH', `/members/${revId}`, { role: 'reviewer' })).statusCode, 204)
+    assert.equal((await api(reviewer, 'POST', '/review/changes/undo', { undoId: decision.undoId })).statusCode, 403)
     // Clean up: drop the suggestion so later tests start from the plain text.
     await api(owner, 'POST', '/review/changes/reject', {})
   })

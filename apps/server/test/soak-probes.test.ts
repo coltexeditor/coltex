@@ -59,3 +59,24 @@ test('a sampled save requires an ACK followed by its own durable receipt and nev
   await assert.rejects(start(5, 5), /ack timeout/)
   assert.deepEqual(client.eventNames(), [])
 })
+
+test('hourly evidence rejects HTTP failures, sparse samples, lost pairs and mismatched totals', async () => {
+  const { serverHours, verifyServerHours } = await import('../benchmarks/validation/soak-evidence.ts')
+  const routes = ['GET /history', 'POST /history/commit', 'GET /review', 'POST /review/threads',
+    'POST /review/changes/accept', 'POST /review/changes/reject']
+  const lines: string[] = []
+  const client = Object.fromEntries(routes.map(route => [route.replace(' /', ' /projects/:project/'), { total: 240, ok: 240, errors: 0 }]))
+  for (let h = 0; h < 8; h++) for (const route of routes) for (let i = 0; i < 30; i++) {
+    const [method, path] = route.split(' ')
+    const reqId = 'req-' + lines.length
+    lines.push(JSON.stringify({ reqId, time: 1000 + h * 3600000 + i, req: { method, url: '/api/projects/example' + path + '?limit=5' } }),
+      JSON.stringify({ reqId, res: { statusCode: 200 }, responseTime: i }))
+  }
+  const verify = async (input: string[]) => verifyServerHours(await serverHours(input, 1000, 28800), 1000, 28800, client)
+  await verify(lines)
+  await assert.rejects(verify([...lines.slice(0, -1)]), /pending/)
+  await assert.rejects(verify([lines[0]!, '{"reqId":"req-0","res":{"statusCode":200}}', ...lines.slice(2)]), /incomplete/)
+  await assert.rejects(verify([lines[0]!, lines[1]!.replace('200', '503'), ...lines.slice(2)]), /rejected/)
+  await assert.rejects(verify(lines.slice(2)), /sparse/)
+  await assert.rejects(verify([...lines, ...lines.slice(0, 2)]), /count mismatch/)
+})

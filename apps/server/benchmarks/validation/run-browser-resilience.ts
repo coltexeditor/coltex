@@ -130,10 +130,14 @@ async function main() {
         file.suggestedFilename() === 'unsaved-main.tex' && text === expected && await disk() === saved &&
         saved === await persisted() && !await probe.getByText('Saved', { exact: true }).isVisible())
       const sent = receipts.length
-      host.store.writeFile = write
+      // Keep the fault active until the user requests a flush. Otherwise
+      // automatic retry can dismiss the button while Playwright is clicking it.
       await probe.getByRole('button', { name: 'Try again', exact: true }).click()
+      await waitFor(() => receipts.slice(sent).some(v => v.startsWith('framesent coltex/flush:')),
+        'manual flush sent', { timeoutMs: 5000, intervalMs: 10 })
+      host.store.writeFile = write
       await probe.getByText('Saved', { exact: true }).waitFor()
-      check('manual retry flushes the current revision and clears the warning',
+      check('manual retry requests a flush and recovery clears the warning',
         receipts.slice(sent).some(v => v.includes('coltex/flush:')) && await disk() === expected &&
         expected === await persisted() && !await probe.getByText('Server storage is full.').isVisible())
     } finally {

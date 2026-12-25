@@ -8,25 +8,39 @@
     <script src="/theme.js"></script>
     <!-- Keep the startup view usable even if the app bundle fails to arrive. -->
     <style>
-      #startup {
-        --ink: var(--foreground, CanvasText);
+      /* Shared with AuthLayout before the application stylesheet arrives. */
+      .auth-surface {
         --accent-ink: var(--primary, #0075f7);
-        position: fixed; inset: 0; z-index: 1;
-        display: grid; place-items: center; overflow: auto;
-        background-color: var(--background, Canvas);
-        background-image: radial-gradient(
-          ellipse min(440px, 86vw) min(315px, 54vh) at 50% calc(50% - 42px),
-          color-mix(in srgb, var(--accent-ink) 11%, transparent), transparent
-        );
+        --glow: var(--chart-3, #926bdb);
+        --surface: var(--background, #f8f9fb);
+        --ink: var(--foreground, #141a24);
+        --secondary-ink: var(--muted-foreground, #586575);
+        background-color: var(--surface);
+        background-image:
+          radial-gradient(ellipse 54% 48% at 50% 4%, color-mix(in srgb, var(--accent-ink) 8%, transparent), transparent 78%),
+          radial-gradient(ellipse 64% 70% at 13% 20%, color-mix(in srgb, var(--accent-ink) 14%, transparent), transparent 75%),
+          radial-gradient(ellipse 60% 72% at 88% 19%, color-mix(in srgb, var(--glow) 13%, transparent), transparent 76%),
+          radial-gradient(ellipse 60% 48% at 54% 95%, color-mix(in srgb, var(--accent-ink) 3%, transparent), transparent 82%);
         color: var(--ink);
+      }
+      .dark .auth-surface {
+        color-scheme: dark;
+        --surface: var(--background, #1b1e25);
+        --ink: var(--foreground, #eef1f6);
+        --secondary-ink: var(--muted-foreground, #a8b3c3);
+        --accent-ink: var(--primary, #4995ff);
+        --glow: var(--chart-3, #9580ef);
+      }
+      #startup { position: fixed; inset: 0; z-index: 1; overflow: auto }
+      .auth-loading {
+        display: grid; place-items: center; min-height: 100%;
         font: 14px/1.5 system-ui, sans-serif; text-align: center;
       }
-      .dark #startup { color-scheme: dark }
-      #startup main {
-        position: relative; display: grid; justify-items: center;
-        box-sizing: border-box; padding: 24px; width: min(100%, 360px);
+      .auth-loading main {
+        display: grid; justify-items: center;
+        box-sizing: border-box; padding: 24px 24px 88px; width: min(100%, 360px);
       }
-      #startup strong {
+      .auth-loading strong {
         display: flex; align-items: center; gap: 12px;
         font: 650 30px/1.2 system-ui, sans-serif; letter-spacing: -.045em;
       }
@@ -34,28 +48,29 @@
         width: 44px; height: 44px; padding: 8px; box-sizing: border-box;
         background: var(--accent-ink); color: var(--primary-foreground, white); border-radius: 10px;
       }
-      #startup-track {
+      .startup-track {
         height: 3px; width: min(184px, 100%); margin: 26px 0 16px;
         background: color-mix(in srgb, var(--accent-ink) 14%, transparent);
         border-radius: 3px; overflow: hidden;
       }
-      #startup-track::after {
+      .startup-track::after {
         content: ""; display: block; width: 40%; height: 100%; border-radius: inherit;
         background: var(--accent-ink); animation: startup-sweep 1.5s ease-in-out infinite alternate;
       }
       @keyframes startup-sweep { from { transform: translateX(0) } to { transform: translateX(150%) } }
       @media (prefers-reduced-motion: reduce) {
-        #startup-track::after { animation: none; margin: auto }
+        .startup-track::after { animation: none; margin: auto }
       }
-      #startup[data-failed] #startup-track { visibility: hidden }
-      #startup[data-failed] #startup-track::after { animation: none }
-      #startup-status { color: var(--muted-foreground, GrayText); text-wrap: balance }
-      #startup-actions { min-height: 44px; margin-top: 20px }
+      #startup[data-failed] .startup-track { visibility: hidden }
+      #startup[data-failed] .startup-track::after { animation: none }
+      .startup-status { color: var(--secondary-ink); text-wrap: balance }
+      #startup[data-failed] main { padding-bottom: 24px }
+      #startup[data-failed] #startup-actions { margin-top: 20px }
       #startup-retry:not([hidden]) {
         display: inline-flex; align-items: center; justify-content: center; gap: 8px;
         min-width: 116px; min-height: 44px; padding: 0 20px; box-sizing: border-box;
         border: 1px solid var(--border, ButtonBorder); border-radius: var(--radius, 10px);
-        color: var(--ink); background: var(--card, Canvas);
+        color: var(--ink); background: var(--card, var(--surface));
         font: 500 14px/1.5 system-ui, sans-serif; cursor: pointer;
         box-shadow: 0 2px 4px color-mix(in srgb, var(--ink) 5%, transparent);
       }
@@ -66,7 +81,7 @@
     </style>
   </head>
   <body>
-    <div id="startup">
+    <div id="startup" class="auth-surface auth-loading">
       <main>
         <strong>
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
@@ -74,8 +89,8 @@
           </svg>
           ColTex
         </strong>
-        <div id="startup-track" aria-hidden="true"></div>
-        <span id="startup-status" role="status">Loading…</span>
+        <div id="startup-track" class="startup-track" aria-hidden="true"></div>
+        <span id="startup-status" class="startup-status" role="status">Loading…</span>
         <div id="startup-actions">
           <button id="startup-retry" hidden type="button">
             <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">

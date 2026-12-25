@@ -4,6 +4,9 @@ import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from './ui/resiz
 
 type Tool = 'files' | 'references' | 'search' | 'ai' | 'review' | 'chat'
 
+export const PANE_MIN_WIDTH = 280
+export const SPLIT_MIN_WIDTH = PANE_MIN_WIDTH * 2 + 1 // Include the separator.
+
 export function useEditorPanels() {
   const compact = useMediaQuery(COMPACT_QUERY)
   const [navigation, openPanel] = useState<Tool | null>(() => window.matchMedia(COMPACT_QUERY).matches ? null : 'files')
@@ -47,7 +50,7 @@ export function EditorWorkspace({ tool, panel, compact, agentOnly, children }: W
           </ResizablePanel>
         )}
         {!overlay && sidebar && <ResizableHandle withHandle />}
-        <ResizablePanel id="workspace" minSize={single ? 0 : 561}>
+        <ResizablePanel id="workspace" minSize={single ? 0 : SPLIT_MIN_WIDTH}>
           {children}
         </ResizablePanel>
       </ResizablePanelGroup>

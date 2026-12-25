@@ -13,6 +13,7 @@ import {
   type ZodTypeProvider,
 } from 'fastify-type-provider-zod'
 import { registerAuth, requireUser } from './auth/fastify.ts'
+import { maintenancePage, maintenancePolicy } from './maintenance-page.ts'
 import { config } from './config.ts'
 import type { Deps } from './deps.ts'
 import { HttpError } from './errors.ts'
@@ -66,7 +67,12 @@ export async function buildApp(
       return
     }
     if (req.method === 'GET' && req.url === '/api/health') return reply.send({ ok: true, maintenance: true })
-    return reply.code(503).send({ error: 'Upgrade in progress' })
+    reply.code(503).header('retry-after', '3').header('cache-control', 'no-store')
+    if (req.method === 'GET' && /^\/(?:index\.html)?(?:\?|$)/.test(req.url) && req.headers.accept?.includes('text/html')) {
+      return reply.type('text/html; charset=utf-8').header('content-security-policy', maintenancePolicy)
+        .header('vary', 'Accept, Accept-Language').send(maintenancePage(req.headers['accept-language'] ?? ''))
+    }
+    return reply.send({ error: 'Upgrade in progress' })
   })
   app.get('/api/maintenance', () => ({ phase: 'ready' }))
   app.setValidatorCompiler(validatorCompiler)

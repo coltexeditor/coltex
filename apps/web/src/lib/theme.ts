@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react'
 import { toast } from 'sonner'
 import type { ThemeChoice } from '@coltex/shared'
 import { api } from './api.ts'
@@ -14,7 +14,7 @@ export type { ThemeChoice }
  *
  * The theme is the account's (user's decision 2026-10-24), kept on the server
  * (`/api/me/preferences`); pages nobody is signed in to (sign-in, setup,
- * invitations) always use the default. This browser remembers the signed-in
+ * invitations) follow the browser's light/dark preference. This browser remembers the signed-in
  * person's theme so `public/theme.js` can apply it before the first paint (keep
  * its storage key and lists in sync with this file); signing out forgets it.
  */
@@ -30,6 +30,8 @@ export const THEME_IS_DARK: Record<ThemeChoice, boolean> = {
 }
 
 const DEFAULT_THEME: ThemeChoice = 'light'
+const prefersDark = window.matchMedia('(prefers-color-scheme: dark)')
+const publicTheme = (): ThemeChoice => prefersDark.matches ? 'dark' : 'light'
 /** `<user id>:<theme>`; a bare theme is what this browser chose before themes followed accounts. */
 const STORAGE_KEY = 'coltex:theme'
 const listeners = new Set<() => void>()
@@ -54,13 +56,13 @@ function remember(user: string | null, theme: ThemeChoice | null) {
     if (user && theme) localStorage.setItem(STORAGE_KEY, `${user}:${theme}`)
     else localStorage.removeItem(STORAGE_KEY)
   } catch {
-    // Not remembered: the next load paints the default first.
+    // The next load uses the browser preference until the account is known.
   }
 }
 
 /** The signed-in person, whose account setTheme saves to. */
 let owner: string | null = null
-let choice: ThemeChoice = cached()?.theme ?? DEFAULT_THEME
+let choice: ThemeChoice = cached()?.theme ?? publicTheme()
 let state = snapshot()
 
 function snapshot() {
@@ -90,7 +92,7 @@ export function setTheme(next: ThemeChoice): void {
   api.setPreferences({ theme: next }).catch((err: unknown) => toast.error(err instanceof Error ? err.message : String(err)))
 }
 
-/** Signing out: the next page (the sign-in page) starts from the default. */
+/** Let the next public page use the browser preference after sign-out. */
 export function forgetTheme(): void {
   owner = null
   remember(null, null)
@@ -108,6 +110,15 @@ export async function setAccountLocale(locale: Locale) {
  * A late language change would otherwise remount an already active editor. */
 export function useAccountAppearance(userId: string | null | undefined): boolean {
   const [readyFor, setReadyFor] = useState<string | null>(null)
+  // Resolve a stale first-paint hint before a signed-out form becomes visible.
+  // Browser changes must never write to account preferences or reset a form.
+  useLayoutEffect(() => {
+    if (userId !== null) return
+    const sync = () => show(publicTheme())
+    sync()
+    prefersDark.addEventListener('change', sync)
+    return () => prefersDark.removeEventListener('change', sync)
+  }, [userId])
   useEffect(() => {
     if (userId === undefined) return
     const controller = new AbortController()
@@ -123,13 +134,14 @@ export function useAccountAppearance(userId: string | null | undefined): boolean
     const previous = owner
     owner = userId
     if (userId === null) {
-      show(DEFAULT_THEME)
       if (previous) void finish(browserLocale)
       return () => controller.abort()
     }
 
     const local = cached()
-    show(local?.user === userId ? local.theme : DEFAULT_THEME)
+    // Keep the public loading surface steady until the account theme is known.
+    const accountHint = local?.user === userId ? local.theme : null
+    if (accountHint) show(accountHint)
     const sync = (event: StorageEvent) => {
       if (event.key !== STORAGE_KEY || event.storageArea !== localStorage) return
       const latest = cached()
@@ -143,8 +155,10 @@ export function useAccountAppearance(userId: string | null | undefined): boolean
     void api.preferences(request.signal).catch(() => null).then(prefs => {
       clearTimeout(timeout)
       if (signal.aborted) return
-      if (prefs && initial === state) {
-        if (prefs.theme) {
+      if (initial === state) {
+        if (!prefs) {
+          show(accountHint ?? DEFAULT_THEME)
+        } else if (prefs.theme) {
           remember(userId, prefs.theme)
           show(prefs.theme)
         } else if (local && local.user === null) {

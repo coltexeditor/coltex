@@ -274,7 +274,22 @@ status_url="http://127.0.0.1:${VAL_INSTALL_PORT:-3896}/api/maintenance"
 control() { docker compose exec -T server node src/maintenance-command.ts "$1"; }
 control announce
 curl -fs "$status_url" | grep -q '"phase":"preparing"'
-control freeze
+control freeze &
+freeze_pid=$!
+for i in {1..15}; do
+  if curl -fs "$status_url" | grep -q '"remainingMs"'; then break; fi
+  sleep 1
+done
+curl -fs "$status_url" | grep -q '"remainingMs"'
+wait "$freeze_pid"
+maintenance_page() {
+  local status
+  status=$(curl -sS -H 'Accept: text/html' -H 'Accept-Language: zh-CN' -o "$scratch/maintenance.html" -w '%{http_code}' "http://127.0.0.1:${VAL_INSTALL_PORT:-3896}/")
+  test "$status" = 503
+  grep -q 'lang="zh"' "$scratch/maintenance.html"
+  grep -q '/api/maintenance' "$scratch/maintenance.html"
+}
+maintenance_page
 curl -fs "$status_url" | grep -q '"phase":"maintenance"'
 docker compose restart server
 for i in {1..60}; do
@@ -282,6 +297,7 @@ for i in {1..60}; do
   sleep 1
 done
 curl -fs "$status_url" | grep -q '"phase":"maintenance"'
+maintenance_page
 control cancel
 curl -fs "$status_url" | grep -q '"phase":"ready"'
 must_fail 'Downloading the images failed' env SIMULATE_PULL_FAILURE=1 ./coltex deploy

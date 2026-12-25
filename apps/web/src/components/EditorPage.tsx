@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   ChevronDown,
   CircleAlert,
@@ -105,7 +105,7 @@ import {
   DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from './ui/dropdown-menu.tsx'
-import { EditorWorkspace, useEditorPanels } from './editor-workspace.tsx'
+import { EditorWorkspace, PANE_MIN_WIDTH, SPLIT_MIN_WIDTH, useEditorPanels } from './editor-workspace.tsx'
 import { useGroupRef } from 'react-resizable-panels'
 import { toast } from 'sonner'
 import { useRouteGuard } from '../lib/router.ts'
@@ -604,11 +604,27 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
   const layoutRef = useRef(layout)
   layoutRef.current = layout
   const splitGroup = useGroupRef()
+  const splitElement = useRef<HTMLDivElement>(null)
   const splitRatio = useRef(50)
-  useEffect(() => {
-    const editor = layout === 'editor' ? 100 : layout === 'pdf' ? 0 : splitRatio.current
-    splitGroup.current?.setLayout({ editor, preview: 100 - editor })
-  }, [layout, splitGroup])
+  useLayoutEffect(() => {
+    const element = splitElement.current
+    if (!element) return
+    // A breakpoint can change both the sidebar and the pane constraints. Apply
+    // the view to the measured workspace, not the intermediate sidebar layout.
+    const observer = new ResizeObserver(([entry]) => {
+      if (!entry || !entry.contentRect.width) return
+      let editor = layout === 'editor' ? 100 : 0
+      if (layout === 'split') {
+        // Clamp only the displayed ratio. The user's choice still applies when
+        // the sidebar closes or the workspace grows past its minimum again.
+        const min = PANE_MIN_WIDTH * 100 / (entry.contentRect.width - 1)
+        editor = Math.max(min, Math.min(100 - min, splitRatio.current))
+      }
+      splitGroup.current?.setLayout({ editor, preview: 100 - editor })
+    })
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [layout, narrow, splitGroup])
   // Keep the tree independent of keystrokes, save acknowledgements and compilation.
   const openEntry = useCallback((path: string, binary: boolean) => {
     if (compact) openPanel(null)
@@ -1524,7 +1540,10 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
           ]}
         />}
         <EditorWorkspace agentOnly={agentOnly} compact={compact} tool={navigation} panel={panel}>
-          <ResizablePanelGroup orientation="horizontal" groupRef={splitGroup}
+          {/* The outer group can shrink before the narrow layout commits. Keep the desktop
+              constraints measurable so both collapsible panes never snap to zero together. */}
+          <ResizablePanelGroup orientation="horizontal" groupRef={splitGroup} elementRef={splitElement}
+            style={{ minWidth: narrow ? 0 : SPLIT_MIN_WIDTH }}
             onLayoutChanged={(sizes, { isUserInteraction }) => {
               // A dock, breakpoint or separate PDF window must not change the saved layout.
               if (!isUserInteraction || narrow || pdfDetached) return
@@ -1532,7 +1551,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
               if (next === 'split') splitRatio.current = sizes.editor!
               if (next !== layout) changeLayout(next)
             }}>
-            <ResizablePanel id="editor" minSize={narrow ? 0 : 280} collapsible collapsedSize={0}>
+            <ResizablePanel id="editor" minSize={narrow ? 0 : PANE_MIN_WIDTH} collapsible collapsedSize={0}>
               {/* A collapsed pane stays mounted (state kept) but out of reach of keyboard and screen readers. */}
               <div className="h-full" inert={layout === 'pdf'}>
                 {editorPane}
@@ -1540,7 +1559,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
             </ResizablePanel>
             {/* Preserve the PDF viewer across layout changes and detaching. */}
             <ResizableHandle withHandle disabled={narrow || pdfDetached} className={narrow || pdfDetached ? 'hidden' : undefined} />
-            <ResizablePanel id="preview" minSize={narrow ? 0 : 280} collapsible collapsedSize={0}>
+            <ResizablePanel id="preview" minSize={narrow ? 0 : PANE_MIN_WIDTH} collapsible collapsedSize={0}>
               <div className="h-full" inert={layout === 'editor'}>
                 {previewPane}
               </div>

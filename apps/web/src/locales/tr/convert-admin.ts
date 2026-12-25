@@ -243,6 +243,7 @@ const messages: Record<string, string> = {
   'No users match': 'Eşleşen kullanıcı yok',
   'Password changed for {email}': 'Parola değiştirildi: {email}',
   'Set a new password for {email}. Tell them through a channel you trust.': '{email} için yeni bir parola belirleyin. Parolayı güvendiğiniz bir kanaldan iletin.',
+  'This signs them out on all devices and revokes their Git and MCP tokens.': 'Tüm cihazlardaki oturumları kapatılır ve Git ile MCP belirteçleri iptal edilir.',
   'Set password': 'Parolayı belirle',
   // Storage & backups
   'Storage & backups': 'Depolama ve yedekler',

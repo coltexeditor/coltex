@@ -243,6 +243,7 @@ const messages: Record<string, string> = {
   'No users match': '일치하는 사용자가 없습니다',
   'Password changed for {email}': '{email}의 비밀번호가 변경되었습니다',
   'Set a new password for {email}. Tell them through a channel you trust.': '{email}의 새 비밀번호를 설정하고, 신뢰할 수 있는 경로로 알려 주세요.',
+  'This signs them out on all devices and revokes their Git and MCP tokens.': '모든 기기에서 로그아웃되며 Git 및 MCP 토큰이 모두 취소됩니다.',
   'Set password': '비밀번호 설정',
   // Storage & backups
   'Storage & backups': '저장소 및 백업',

@@ -243,6 +243,7 @@ const messages: Record<string, string> = {
   'No users match': 'Keine passenden Benutzer',
   'Password changed for {email}': 'Passwort für {email} geändert',
   'Set a new password for {email}. Tell them through a channel you trust.': 'Legen Sie ein neues Passwort für {email} fest. Teilen Sie es über einen vertrauenswürdigen Kanal mit.',
+  'This signs them out on all devices and revokes their Git and MCP tokens.': 'Die Person wird auf allen Geräten abgemeldet und alle Git- und MCP-Tokens werden widerrufen.',
   'Set password': 'Passwort festlegen',
   // Storage & backups
   'Storage & backups': 'Speicher & Backups',

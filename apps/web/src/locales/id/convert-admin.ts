@@ -243,6 +243,7 @@ const messages: Record<string, string> = {
   'No users match': 'Tidak ada pengguna yang cocok',
   'Password changed for {email}': 'Kata sandi {email} diubah',
   'Set a new password for {email}. Tell them through a channel you trust.': 'Atur kata sandi baru untuk {email}. Beri tahu mereka melalui saluran yang Anda percaya.',
+  'This signs them out on all devices and revokes their Git and MCP tokens.': 'Pengguna akan keluar dari semua perangkat dan semua token Git serta MCP miliknya akan dicabut.',
   'Set password': 'Atur kata sandi',
   // Storage & backups
   'Storage & backups': 'Penyimpanan & cadangan',

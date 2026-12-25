@@ -7,6 +7,7 @@ import { passwordProblem, type InviteRole, type Invite, type InviteInfo, type Ma
 import type { Db } from '../db/client.ts'
 import { aiUserGroups, gitTokens, invites, signInLocks, teamMembers, user } from '../db/schema.ts'
 import { BadRequestError, ConflictError, ForbiddenError, GoneError, NotFoundError } from '../errors.ts'
+import { resetAccountPassword } from './reset-password.ts'
 import type { Auth } from './auth.ts'
 
 const newInviteId = customAlphabet('0123456789abcdefghijklmnopqrstuvwxyz', 16)
@@ -178,8 +179,7 @@ export class AccountService {
     const problem = passwordProblem(password)
     if (problem) throw new BadRequestError(problem)
     const ctx = await this.auth.$context
-    await ctx.internalAdapter.updatePassword(userId, await ctx.password.hash(password))
-    await ctx.internalAdapter.deleteUserSessions(userId)
+    await resetAccountPassword(this.db, userId, await ctx.password.hash(password))
   }
 
   /** Suspend (signed out, can't sign in) or reactivate. */

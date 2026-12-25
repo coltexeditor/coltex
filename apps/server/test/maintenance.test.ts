@@ -156,6 +156,18 @@ describe('coordinated maintenance', () => {
     await waitFor(() => messages.includes('coltex/confirmed'), 'confirmed after persistence')
     assert.equal(t.upgrade.status.confirmed, true)
     assert.equal((await t.app.inject({ method: 'POST', url: '/api/projects', headers: { cookie: ownerCookie }, payload: { name: 'Extra' } })).statusCode, 503)
+    for (const language of ['zh-CN', 'en']) {
+      const headers = { accept: 'text/html', 'accept-language': language }
+      const page = await t.app.inject({ url: '/?source=link', headers })
+      assert.equal(page.statusCode, 503)
+      assert.equal(page.headers['retry-after'], '3')
+      assert.equal(page.headers['cache-control'], 'no-store')
+      assert.match(String(page.headers['content-security-policy']), /script-src 'sha256-/)
+      assert.ok(page.body.includes(language === 'en' ? 'System upgrade in progress' : '系统正在升级'))
+      const api = await t.app.inject({ url: '/api/projects', headers })
+      assert.equal(api.statusCode, 503)
+      assert.equal(api.json().error, 'Upgrade in progress')
+    }
     c.text.insert(0, 'blocked')
     await new Promise(resolve => setTimeout(resolve, 200))
     c.provider.destroy()

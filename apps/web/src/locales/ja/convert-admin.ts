@@ -243,6 +243,7 @@ const messages: Record<string, string> = {
   'No users match': '一致するユーザーはいません',
   'Password changed for {email}': '{email} のパスワードを変更しました',
   'Set a new password for {email}. Tell them through a channel you trust.': '{email} の新しいパスワードを設定します。信頼できる方法で本人に伝えてください。',
+  'This signs them out on all devices and revokes their Git and MCP tokens.': 'すべての端末からログアウトし、Git と MCP のトークンがすべて無効になります。',
   'Set password': 'パスワードを設定',
   // Storage & backups
   'Storage & backups': 'ストレージとバックアップ',
