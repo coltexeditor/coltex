@@ -104,6 +104,31 @@ describe('collaboration persistence', () => {
     }
   })
 
+  test('an interrupted review batch recovers all or none of its files', async () => {
+    const { id, docId, connection } = await openProject('Review batch', 'a')
+    await connection.disconnect()
+    await t.store.writeFile(id, 'two.tex', 'b')
+    const other = await t.collab.resolveDoc(id, 'two.tex')
+    const dir = path.join(t.dataDir, 'pending-saves')
+    const docs = new DocService(t.db)
+    const journal = new SaveJournal(dir)
+    const entries = [docId, other].map((key, i) => {
+      const doc = new Y.Doc()
+      doc.getText(TEXT_KEY).insert(0, i ? 'B' : 'A')
+      return { id: key, previous: contentHash(i ? 'b' : 'a'), state: Y.encodeStateAsUpdate(doc) }
+    })
+    await assert.rejects(journal.batch(id, entries, async () => { throw new Error('conflict') }, assert.fail), /conflict/)
+    await new SaveJournal(dir).recover(docs, t.store)
+    assert.equal((await t.store.readFile(id, 'main.tex')).toString(), 'a')
+    assert.equal((await t.store.readFile(id, 'two.tex')).toString(), 'b')
+    await journal.batch(id, entries, async () => {}, () => {})
+    await t.store.writeFile(id, 'main.tex', 'A')
+    for (let n = 0; n < 2; n++) await new SaveJournal(dir).recover(docs, t.store)
+    assert.equal((await t.store.readFile(id, 'main.tex')).toString(), 'A')
+    assert.equal((await t.store.readFile(id, 'two.tex')).toString(), 'B')
+    for (const entry of entries) assert.deepEqual(Buffer.from((await docs.get(entry.id))!.state!), Buffer.from(entry.state))
+  })
+
   test('orphaned redo records remain recoverable without blocking upgrades', async () => {
     const dir = path.join(t.dataDir, 'pending-saves')
     const journal = new SaveJournal(dir)

@@ -1,0 +1,251 @@
+--- apps/server/benchmarks/validation/run-low-config.ts
++++ apps/server/benchmarks/validation/capacity-cloud.ts
+@@ -17,7 +17,7 @@
+ const execFileAsync = promisify(execFile)
+ const { flags } = parseFlags()
+ const selected = (flags.profiles ?? 'A,B,C,D,E,F,G').split(',').filter(Boolean)
+-if (!selected.length || selected.some(id => !/^[A-G]$/.test(id))) throw new Error('Invalid validation profile')
++if (!selected.length || selected.some(id => !/^(?:[A-G]|G[234])$/.test(id))) throw new Error('Invalid validation profile')
+ const outFile = flags.out ?? '/tmp/coltex-validation-low-config.json'
+ const mixedSeconds = Number(flags['mixed-seconds'] ?? 1800)
+ if (!Number.isSafeInteger(mixedSeconds) || mixedSeconds < 10) throw new Error('Invalid duration')
+@@ -26,12 +26,69 @@
+     process.env.DOCKER_CONTEXT || process.env.VAL_CGROUP_PARENT || !process.env.POSTGRES_PASSWORD || !process.env.VALKEY_PASSWORD)) {
+   throw new Error('Dedicated Linux runs require local Docker and separate test credentials')
+ }
+-const vmName = linuxHost ? os.hostname() : flags['vm-name']
++
++// Linux-only handoff. Require a fresh stage created by the local wrapper.
++const stageId = process.env.CT_STAGE_ID ?? ''
++if (!linuxHost || !/^ct[a-f0-9]{12}$/.test(stageId)) throw Error('Use the dedicated Linux stage wrapper')
++const role = process.env.CT_ROLE
++if (role !== 'small' && role !== 'large') throw Error('Missing host role')
++const small = role === 'small'
++const dataPath = process.env.VAL_DATA_DIR ?? ''
++if (!path.isAbsolute(dataPath) || !dataPath.endsWith('/' + stageId + '/stack')) throw Error('Unexpected data location')
++const parent = process.env.CT_PARENT || ''
++if (parent && ![stageId + '.slice', '/' + stageId + '.slice'].includes(parent)) throw Error('Unexpected cgroup')
++const groupPath = '/sys/fs/cgroup/' + stageId + '.slice'
++async function readGroup(cpus: number, gib: number) {
++  const read = async (k: string) => (await fs.readFile(groupPath + '/' + k, 'utf8')).trim()
++  const values = (s: string) => Object.fromEntries(s.split('\n').map(row => row.split(/\s+/)))
++  const events = values(await read('memory.events')), cpu = values(await read('cpu.stat'))
++  const cpuMax = await read('cpu.max'), memoryMax = await read('memory.max')
++  const result = {
++    cpuMax, memoryMax, memoryCurrent: Number(await read('memory.current')), memoryPeak: Number(await read('memory.peak')),
++    memoryEvents: { oom_kill: Number(events.oom_kill), oom: Number(events.oom), max: Number(events.max) },
++    pids: Number(await read('pids.current')), cpuUsec: Number(cpu.usage_usec), nrThrottled: Number(cpu.nr_throttled),
++    throttledUsec: Number(cpu.throttled_usec), swapCurrent: Number(await read('memory.swap.current')), swapMax: await read('memory.swap.max'),
++  }
++  if (cpuMax !== cpus * 100000 + ' 100000' || memoryMax !== String(gib * 1024 ** 3) ||
++      !result.memoryCurrent || !result.memoryPeak || !result.pids || !Number.isFinite(result.cpuUsec) ||
++      !Number.isFinite(result.nrThrottled) || result.memoryEvents.oom !== 0 || result.memoryEvents.oom_kill !== 0)
++    throw Error('Invalid budget or OOM: ' + JSON.stringify(result))
++  return result
++}
++async function verifyRuntime(target: ReturnType<typeof valEnv>, cpus: number, gib: number, slots: number | null) {
++  const compiler = containerName(target, 'compiler')
++  const { stdout } = await docker(['inspect','-f','{{.HostConfig.NanoCpus}} {{.HostConfig.Memory}} {{.Image}}',compiler])
++  const [cores, bytes, compilerId] = stdout.trim().split(' ')
++  const serverId = (await docker(['inspect','-f','{{.Image}}',containerName(target,'server')])).stdout.trim()
++  const postgresId = (await docker(['inspect','-f','{{.Image}}',containerName(target,'postgres')])).stdout.trim()
++  const valkeyId = (await docker(['inspect','-f','{{.Image}}',containerName(target,'valkey')])).stdout.trim()
++  if (postgresId !== process.env.CT_POSTGRES_ID || valkeyId !== process.env.CT_VALKEY_ID) throw Error('Infrastructure image mismatch')
++  if (Number(cores) !== cpus * 1e9 || Number(bytes) !== gib * 1024 ** 3 || compilerId !== process.env.CT_COMPILER_ID ||
++      serverId !== process.env.CT_SERVER_ID) throw Error('Candidate image or compiler limits differ')
++  const desired = slots === null ? 'up to ' + cpus + ' builds at once' : 'concurrency=' + slots
++  let ready = ''
++  await waitFor(async () => {
++    const logs = await docker(['logs',compiler])
++    ready = (logs.stdout + logs.stderr).split('\n').find(l => l.includes('[compiler] ready,')) ?? ''
++    return ready.trim().endsWith(desired)
++  }, 'expected compiler startup: ' + desired, {timeoutMs:30000,intervalMs:500})
++  if (parent) {
++    for (const name of ['server','compiler','valkey','postgres'] as const) {
++      const pid = (await docker(['inspect','-f','{{.State.Pid}}',containerName(target,name)])).stdout.trim()
++      if (!/^\d+$/.test(pid) || !(await fs.readFile('/proc/' + pid + '/cgroup','utf8')).includes('0::/' + stageId + '.slice/'))
++        throw Error('Service outside measured parent: ' + name)
++    }
++  }
++  return {role, cpus, gib, slots:slots ?? 'auto', ready:ready.trim(), serverId, compilerId, postgresId, valkeyId, parent:parent || null}
++}
++
++if (selected.length !== 1 || !(small ? /^[A-E]$/ : /^(?:F|G[234]?)$/).test(selected[0]!) || Boolean(parent) !== /^[ABF]$/.test(selected[0]!)) throw Error('Budget/profile mismatch')
++const vmName = parent ? undefined : os.hostname()
+ if (vmName && !linuxHost && (!/^lima-[a-z0-9-]+$/.test(vmName) || !process.env.DOCKER_HOST?.endsWith('/sock/docker.sock') || process.env.DOCKER_CONTEXT)) {
+   throw new Error('Whole-machine validation requires a dedicated Lima Docker socket and VM name')
+ }
+-const PROJECT = 'coltex-lowcfg'
+-const DATA = '/tmp/coltex-lowcfg'
++const PROJECT = 'coltex-validation-' + stageId
++const DATA = dataPath
+ const PORT = 3797
+ const PGP = 5445
+ const VKP = 6395
+@@ -39,7 +93,7 @@
+ const report: any = {
+   startedAt: new Date().toISOString(), host: { platform: process.platform, arch: process.arch },
+   loadGenerator: linuxHost ? 'same Linux host' : 'outside test budget',
+-  scope: vmName ? 'Dedicated Linux VM, memory used = MemTotal minus MemAvailable, sampled peak includes OS and Docker' : 'Docker Desktop Linux VM; all four validation services share one cgroup v2 parent; preview stack is outside the test cgroup. Not a full-VM/OS boundary.',
++  scope: vmName ? 'Dedicated Linux VM, memory used = MemTotal minus MemAvailable, sampled peak includes OS and Docker' : 'Dedicated Linux host, shared cgroup v2 simulation for four services, generator and OS outside the group',
+   profiles: {}, checks: [], errors: [],
+ }
+ const check = (name: string, ok: boolean, detail: any = {}) => {
+@@ -55,6 +109,9 @@
+   D: { id: 'D', cpus: 2, memGiB: 4, concurrency: 2, repeats: 5 },
+   E: { id: 'E', cpus: 2, memGiB: 4, concurrency: null, repeats: 2 },
+   F: { id: 'F', cpus: 4, memGiB: 4, concurrency: 2, repeats: 1 },
++  G2: { id: 'G2', cpus: 4, memGiB: 8, concurrency: 2, repeats: 5 },
++  G3: { id: 'G3', cpus: 4, memGiB: 8, concurrency: 3, repeats: 5 },
++  G4: { id: 'G4', cpus: 4, memGiB: 8, concurrency: 4, repeats: 5 },
+   G: { id: 'G', cpus: 4, memGiB: 8, concurrency: null, repeats: 1 },
+ }
+ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
+@@ -119,14 +176,17 @@
+ }
+
+ // The load generator stays on the host. Take these counters from the guest kernel.
++let bootOom: number | undefined
+ async function guestResources() {
+-  const result = await docker(['exec', 'coltex-lowcfg-cgroup-reader', 'cat', '/proc/meminfo', '/proc/vmstat', '/proc/stat', '/proc/loadavg'])
++  const result = await execFileAsync('cat', [ '/proc/meminfo', '/proc/vmstat', '/proc/stat', '/proc/loadavg'])
+   const data = result.stdout
+   const value = (label: string) => {
+     const line = data.split('\n').find(s => s.startsWith(label + ' '))
+     if (!line) throw new Error('Missing guest counter ' + label)
+     return Number(line.trim().split(/\s+/)[1])
+   }
++  const currentOom = value('oom_kill')
++  bootOom ??= currentOom
+   const total = value('MemTotal:') * 1024
+   const swap = value('SwapTotal:') * 1024
+   const used = total - value('MemAvailable:') * 1024
+@@ -136,7 +196,7 @@
+   return {
+     cpuMax: String(cores * 100000) + ' 100000', pids: processes,
+     memoryCurrent: used, memoryPeak: used, memoryMax: String(total),
+-    memoryEvents: { oom_kill: value('oom_kill') } as Record<string, number>,
++    memoryEvents: { oom_kill: currentOom - bootOom } as Record<string, number>,
+     cpuUsec: cpu.slice(0, 8).reduce((n, t, i) => n + (i === 3 || i === 4 ? 0 : t), 0) * 10000,
+     nrThrottled: 0, throttledUsec: 0,
+     swapCurrent: swap - value('SwapFree:') * 1024, swapMax: String(swap),
+@@ -145,50 +205,20 @@
+
+ async function readSlice(slice: string) {
+   if (vmName) return guestResources()
+-  const script = `for f in memory.current memory.peak memory.max memory.events cpu.max cpu.stat pids.current memory.swap.current memory.swap.max; do echo "===\$f"; cat /sys/fs/cgroup${slice}/\$f 2>/dev/null || true; done`
+-  const out = await docker(['exec', 'coltex-lowcfg-cgroup-reader', 'sh', '-c', script], { allowFailure: true, timeout: 10000 })
+-  const sections: Record<string, string> = {}
+-  let key = ''
+-  for (const line of out.stdout.split('\n')) {
+-    if (line.startsWith('===')) key = line.slice(3).trim()
+-    else if (key) sections[key] = (sections[key] ?? '') + line + '\n'
+-  }
+-  const events: Record<string, number> = {}
+-  for (const l of (sections['memory.events'] ?? '').trim().split('\n')) {
+-    const parts = l.trim().split(/\s+/)
+-    if (parts[0] && parts[1]) events[parts[0]] = Number(parts[1])
+-  }
+-  const cpuStat: Record<string, number> = {}
+-  for (const line of (sections['cpu.stat'] ?? '').split('\n')) {
+-    const [k, v] = line.trim().split(/\s+/)
+-    if (k && v) cpuStat[k] = Number(v)
+-  }
+-  return {
+-    cpuMax: sections['cpu.max']?.trim(), pids: Number(sections['pids.current']?.trim() || 0),
+-    memoryCurrent: Number(sections['memory.current']?.trim() || 0),
+-    memoryPeak: Number(sections['memory.peak']?.trim() || 0),
+-    memoryMax: sections['memory.max']?.trim() || '',
+-    memoryEvents: events,
+-    cpuUsec: cpuStat.usage_usec ?? 0,
+-    nrThrottled: cpuStat.nr_throttled ?? 0,
+-    throttledUsec: cpuStat.throttled_usec ?? 0,
+-    swapCurrent: Number(sections['memory.swap.current']?.trim() || 0),
+-    swapMax: sections['memory.swap.max']?.trim() || '',
+-  }
++  return readGroup(PROFILES[selected[0]!]!.cpus, PROFILES[selected[0]!]!.memGiB)
+ }
+
+ async function main() {
+-  if (vmName && (await docker(['info', '-f', '{{.Name}}'])).stdout.trim() !== vmName) {
++  if ((await docker(['info', '-f', '{{.Name}}'])).stdout.trim() !== os.hostname()) {
+     throw new Error('The selected Docker engine does not match the test VM')
+   }
+-  await docker(['rm', '-f', 'coltex-lowcfg-cgroup-reader'], { allowFailure: true })
+-  await docker(['run', '-d', '--name', 'coltex-lowcfg-cgroup-reader', '--network=none', '--read-only', '--cgroupns=host', 'alpine', 'sleep', '86400'])
+   for (const id of selected) {
+     const profile = PROFILES[id]
+     if (!profile) throw new Error(`Unknown profile ${id}`)
+-    const dataDir = vmName ? DATA + '-' + id + '-' + Date.now() : DATA
++    profile.repeats = 5
++    const dataDir = DATA
+     const env = valEnv({ project: PROJECT, dataDir, httpPort: PORT, pgPort: PGP, valkeyPort: VKP })
+-    const slice = `/coltex-low-${id}`
++    const slice = parent
+     const memBytes = profile.memGiB * 1024 ** 3
+     const composeEnv: Record<string, string> = {
+       VAL_CGROUP_PARENT: vmName ? '' : slice,
+@@ -199,29 +229,19 @@
+     }
+     try {
+       console.log(`\n===== PROFILE ${id}: ${profile.cpus} CPU / ${profile.memGiB} GiB / concurrency ${profile.concurrency ?? 'auto'} =====`)
+-      await compose(env, ['down', '-v', '--remove-orphans'], { allowFailure: true, env: composeEnv, timeout: 90_000 })
+-      if (linuxHost) {
+-        await fs.mkdir(dataDir, { mode: 0o700 })
+-        for (const part of ['data', 'data/projects', 'data/outputs']) {
+-          await fs.mkdir(path.join(dataDir, part), { mode: 0o770 })
+-          await fs.chown(path.join(dataDir, part), 1000, 1000)
+-        }
+-      } else if (vmName) {
+-        await docker(['run', '--rm', '--network=none', '-v', dataDir + ':/test', 'alpine',
+-          'sh', '-ec', 'mkdir -p /test/data/projects /test/data/outputs; chmod 777 /test/data /test/data/projects /test/data/outputs'])
+-      } else {
+-        await sh(sliceTool, ['destroy', slice]).catch(() => {})
+-        await fs.rm(DATA, { recursive: true, force: true })
+-        await fs.mkdir(path.join(DATA, 'data', 'projects'), { recursive: true })
+-        await fs.mkdir(path.join(DATA, 'data', 'outputs'), { recursive: true })
+-        for (const p of [DATA, path.join(DATA, 'data'), path.join(DATA, 'data', 'projects'), path.join(DATA, 'data', 'outputs')]) await fs.chmod(p, 0o777)
+-        await sh(sliceTool, ['create', slice, String(profile.cpus), String(memBytes)])
++      await fs.mkdir(dataDir, { mode: 0o700 })
++      for (const part of ['data','data/projects','data/outputs']) {
++        const dst = path.join(dataDir,part)
++        await fs.mkdir(dst)
++        await fs.chown(dst,1000,1000)
++        await fs.chmod(dst,0o770)
+       }
+       const coldStart = performance.now()
+       await compose(env, ['up', '-d', '--no-build'], { env: composeEnv, timeout: 120_000 })
+       await waitHealthy(env, 90_000)
+       const coldStartMs = round(performance.now() - coldStart)
+       await sleep(4000)
++      report.runtime = await verifyRuntime(env, profile.cpus, profile.memGiB, profile.concurrency)
+       const initialServices = await inspectBudget(env, vmName ? null : slice)
+       const idle = await readSlice(slice)
+       const memoryValid = vmName ? Number(idle.memoryMax) >= memBytes * 0.9 && Number(idle.memoryMax) <= memBytes : idle.memoryMax === String(memBytes)
+@@ -335,7 +355,7 @@
+         }))
+         clearInterval(sampler)
+         await samplePeak()
+-        waves.push({ repeat: r, wallMs: round(performance.now() - waveStart), allSuccessAndVerified: results.every(x => x.ok && x.status === 'success' && x.verified), minMs: Math.min(...results.map(x => x.elapsedMs)), maxMs: Math.max(...results.map(x => x.elapsedMs)), cumulativePeakBytes: peakMemory })
++        waves.push({ repeat: r, individualMs: results.map(r => r.elapsedMs), wallMs: round(performance.now() - waveStart), allSuccessAndVerified: results.every(x => x.ok && x.status === 'success' && x.verified), minMs: Math.min(...results.map(x => x.elapsedMs)), maxMs: Math.max(...results.map(x => x.elapsedMs)), cumulativePeakBytes: peakMemory })
+       }
+       // ---------------- scale clients + mixed workload ----------------
+       const scaleId = await createProject(env, owner.jar, 'low-scale', { 'main.tex': '\\documentclass{article}\n\\begin{document}\nScale content.\n\\end{document}\n' })
+@@ -517,17 +537,12 @@
+         matrix: profileReport.compileMatrix, waves: waves.map(w => ({ wallMs: w.wallMs, ok: w.allSuccessAndVerified })),
+         mixedWsP95: profileReport.mixed.wsLatencyMs.p95, compileMixed: profileReport.mixed.compileDuringLoad, timeout: timeoutResult,
+       })
+-      await compose(env, ['down', '-v', '--remove-orphans'], { allowFailure: true, env: composeEnv, timeout: 90_000 })
+-      if (!vmName) await sh(sliceTool, ['destroy', slice]).catch(() => {})
+     } catch (err) {
+       report.errors.push(`Profile ${id}: ${String((err as Error).stack ?? err)}`)
+       console.error(`PROFILE ${id} ERROR`, err)
+-      await compose(env, ['down', '-v', '--remove-orphans'], { allowFailure: true, env: composeEnv, timeout: 90_000 }).catch(() => {})
+-      if (!vmName) await sh(sliceTool, ['destroy', slice]).catch(() => {})
+     }
+     await fs.writeFile(outFile, JSON.stringify(report, null, 2)).catch(() => {})
+   }
+-  await docker(['rm', '-f', 'coltex-lowcfg-cgroup-reader'], { allowFailure: true })
+   report.finishedAt = new Date().toISOString()
+   report.ok = report.checks.length === selected.length && report.errors.length === 0 && report.checks.every((c: any) => c.ok)
+   await fs.writeFile(outFile, JSON.stringify(report, null, 2))

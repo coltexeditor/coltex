@@ -194,6 +194,75 @@ async function main() {
   matrix.reviewDecide.editor = editorReject.status
   matrix.reviewDecideDetail = { reviewerOtherEditorSuggestion: reviewerOther.status, viewerAccept: viewerDecide, ownerAccept: ownerDecide.status, ownerUndo: ownerUndo?.status, editorReject: editorReject.status }
   await reviewerClient.close(); await editorClient.close()
+  // Exercise actual withdrawal, including the boundary where an old
+  // accepted insertion would include another author's later contribution.
+  for (const variant of ['plain', 'legacy', 'accepted']) {
+    const accepted = variant === 'accepted'
+    const id = await createProject(env, owner.jar, 'Withdrawal ' + variant, { 'main.tex': 'a' })
+    await addMember(env, owner, id, reviewer, 'reviewer')
+    const file = await resolveDoc(env, owner.jar, id, 'main.tex')
+    const a = await connectCollab(env, owner.cookie(), id, file)
+    const b = await connectCollab(env, reviewer.cookie(), id, file)
+    const prefix = '/projects/' + id + '/review/changes/'
+    const proposals = () => json<any>(env, owner.jar, 'GET', '/projects/' + id + '/review')
+    try {
+      if (variant === 'legacy') {
+        // The v0.0.6 wire format. Arrive after both peers have opened the file.
+        b.doc.transact(() => {
+          b.text.insert(0, 'YZ')
+          changesMap(b.doc).set('legacy', { type: 'insert', start: relPos(b.text, 0, 0),
+            end: relPos(b.text, 2, -1), userId: reviewer.id, ts: 1 })
+        })
+      } else applyTrackedEdits(b.doc, [{ fromA: 0, toA: 0, insert: 'YZ' }], reviewer.id, 1)
+      await waitFor(() => a.text.toString() === 'YZa', 'owner received proposal')
+      const ids = [...changesMap(a.doc).keys()]
+      if (accepted) {
+        const { undoId } = await json<any>(env, owner.jar, 'POST', prefix + 'accept', { docId: file, ids })
+        await waitFor(() => !changesMap(a.doc).size && !changesMap(b.doc).size, 'accept synced')
+        applyTrackedEdits(a.doc, [{ fromA: 1, toA: 1, insert: 'Q' }], owner.id, 2)
+        await waitFor(() => b.text.toString() === 'YQZa', 'nested owner proposal')
+        const undo = await statusOf(owner, 'POST', prefix + 'undo', { undoId })
+        const foreign = [...changesMap(b.doc).keys()]
+        const denied = await statusOf(reviewer, 'POST', prefix + 'reject', { docId: file, ids: foreign })
+        const stale = await statusOf(reviewer, 'POST', prefix + 'reject', { docId: file, ids })
+        const current = (await proposals()).changes
+        check('undo cannot transfer a nested owner proposal to a reviewer',
+          undo.status === 409 && denied.status === 403 && stale.status === 200 && JSON.parse(stale.text).count === 0 &&
+          current.length === 1 && current[0].text === 'Q' && current[0].userId === owner.id &&
+          await readSource(env, owner.jar, id, 'main.tex') === 'YQZa', { conflict: undo.status, denied: denied.status })
+      } else {
+        a.text.insert(1, 'Q')
+        await waitFor(() => b.text.toString() === 'YQZa' && changesMap(b.doc).size === 2, 'split around plain text')
+        const own = (await proposals()).changes.filter((r: any) => r.userId === reviewer.id)
+        const withdrawn = await json<any>(env, reviewer.jar, 'POST', prefix + 'reject', { docId: file, ids: own.map((r: any) => r.id) })
+        await waitFor(() => a.text.toString() === 'Qa' && b.text.toString() === 'Qa', 'owner text survives withdrawal')
+        check(variant + ' withdrawal preserves untracked owner content on both clients and on disk',
+          withdrawn.count === 2 && !(await proposals()).changes.length &&
+          (await fs.readFile(path.join(env.dataDir, 'data/projects', id, 'main.tex'), 'utf8')) === 'Qa',
+          { count: withdrawn.count })
+      }
+    } finally { await a.close(); await b.close() }
+  }
+  {
+    const id = await createProject(env, owner.jar, 'Membership lifecycle', { 'main.tex': 'a' })
+    await addMember(env, owner, id, editor, 'editor')
+    const file = await resolveDoc(env, owner.jar, id, 'main.tex')
+    const a = await connectCollab(env, owner.cookie(), id, file)
+    try {
+      applyTrackedEdits(a.doc, [{ fromA: 0, toA: 0, insert: 'X' }], owner.id, 1)
+      await waitFor(() => !a.provider.unsyncedChanges, 'membership proposal synced')
+      const prefix = '/projects/' + id
+      const { undoId } = await json<any>(env, editor.jar, 'POST', prefix + '/review/changes/reject', { docId: file })
+      const remove = await statusOf(owner, 'DELETE', prefix + '/members/' + editor.id)
+      const undo = () => statusOf(editor, 'POST', prefix + '/review/changes/undo', { undoId })
+      const denied = await undo()
+      await addMember(env, owner, id, editor, 'editor')
+      const expired = await undo()
+      check('rejoining as editor cannot revive an old undo', !!undoId && remove.status === 204 && denied.status === 404 &&
+        expired.status === 404 && await readSource(env, owner.jar, id, 'main.tex') === 'a',
+        { removed: denied.status, rejoined: expired.status })
+    } finally { await a.close() }
+  }
   // 9) Git bridge permissions for each role.
   const gitChecks: Record<string, any> = {}
   const tokens: Record<string, any> = {}
@@ -395,8 +464,51 @@ async function main() {
     const user = await inviteUser(env, admin, email, password, { name: tag })
     return { user, email, password }
   }
+  if (flags['review-gate'] === 'true') {
+    for (const mode of ['remove', 'suspend', 'upgrade', 'downgrade'] as const) {
+      const changingRole = mode === 'upgrade' || mode === 'downgrade'
+      const who = (await freshAccount('gate-' + mode)).user
+      const pid = await createProject(env, owner.jar, 'Review gate ' + mode, { 'main.tex': 'a' })
+      await addMember(env, owner, pid, who, changingRole ? mode === 'upgrade' ? 'reviewer' : 'editor' : 'viewer')
+      const file = await resolveDoc(env, owner.jar, pid, 'main.tex')
+      const author = changingRole ? who : owner
+      const live = await connectCollab(env, author.cookie(), pid, file)
+      const marker = '/tmp/review-gate-' + pid
+      const seen = async (suffix: string) => (await docker(['exec', server, 'test', '-e', marker + suffix], { allowFailure: true })).code === 0
+      const root = '/projects/' + pid
+      try {
+        applyTrackedEdits(live.doc, [{ fromA: 0, toA: 0, insert: 'Z' }], author.id, 1)
+        await waitFor(() => !live.provider.unsyncedChanges, 'gate proposal acknowledged')
+        const ids = [...changesMap(live.doc).keys()]
+        const body = { docId: file, start: relPos(live.text, 0, 0), end: relPos(live.text, 1, -1), content: 'queued' }
+        await docker(['exec', server, 'touch', marker])
+        const result = statusOf(author, 'POST', root + '/review/changes/' + (changingRole ? 'reject' : 'accept'), { docId: file, ids })
+        let pending: ReturnType<typeof statusOf> | undefined
+        try {
+          await waitFor(() => seen('.held'), 'staged decision')
+          if (!changingRole) {
+            pending = statusOf(who, 'POST', root + '/review/threads', body)
+            await waitFor(() => seen('.queued'), 'queued direct write')
+          }
+          const member = root + '/members/' + who.id
+          const update = mode === 'suspend' ? await statusOf(admin, 'PUT', '/admin/users/' + who.id + '/suspended', { suspended: true })
+            : mode === 'remove' ? await statusOf(owner, 'DELETE', member)
+              : await statusOf(owner, 'PATCH', member, { role: mode === 'upgrade' ? 'editor' : 'reviewer' })
+          if (update.status !== 204) throw Error('Failed to change access during staging')
+        } finally { await docker(['exec', server, 'rm', marker]) }
+        const decision = await result, comment = await pending
+        const state = await json<any>(env, owner.jar, 'GET', root + '/review')
+        const expected = changingRole ? 'a' : 'Za'
+        await waitFor(async () => await readSource(env, owner.jar, pid, 'main.tex') === expected, 'gate result')
+        check('staged review access ' + mode, decision.status === 200 && JSON.parse(decision.text).count === 1 &&
+          (changingRole || comment?.status === (mode === 'remove' ? 404 : 401)) && !state.threads.length && !state.changes.length &&
+          (changingRole || !commentsMap(live.doc).size), { decision: decision.status, comment: comment?.status })
+      } finally { await live.close() }
+    }
+  }
   // Check both protocols with a valid disposable credential before revocation.
-  for (const mode of ['suspend', 'admin', 'cli'] as const) {
+  for (const mode of ['suspend', 'admin', 'cli', 'admin-offline', 'cli-offline'] as const) {
+    const offline = mode.endsWith('-offline')
     const who = await freshAccount('revoke-' + mode)
     const pid = await createProject(env, who.user.jar, 'Credential lifetime', { 'main.tex': 'original' })
     const file = await resolveDoc(env, who.user.jar, pid, 'main.tex')
@@ -413,24 +525,33 @@ async function main() {
     const before = await statuses()
     let closed = false
     const live = await connectCollab(env, who.user.cookie(), pid, file, { onClose: () => { closed = true } })
+    let undoId: string
     try {
-      if (mode === 'cli') {
+      applyTrackedEdits(live.doc, [{ fromA: 0, toA: 0, insert: 'X' }], who.user.id, 1)
+      await waitFor(() => !live.provider.unsyncedChanges, 'reset proposal synced')
+      const result = await json<any>(env, who.user.jar, 'POST', '/projects/' + pid + '/review/changes/reject', { docId: file })
+      undoId = result.undoId
+      await waitFor(() => !changesMap(live.doc).size && live.text.toString() === 'original', 'reset decision synced')
+      if (offline) await live.close()
+      if (mode === 'cli' || mode === 'cli-offline') {
         await docker(['exec', '-e', 'COLTEX_NEW_PASSWORD=Updated-test-42', server, 'node', 'src/cli.ts', 'reset-password', who.email])
-        live.text.insert(0, 'STALE')
-      } else if (mode === 'admin') {
+        if (!offline) live.text.insert(0, 'STALE')
+      } else if (mode === 'admin' || mode === 'admin-offline') {
         await json(env, admin.jar, 'POST', '/admin/users/' + who.user.id + '/password', { password: 'Updated-test-42' })
       } else {
         await json(env, admin.jar, 'PUT', '/admin/users/' + who.user.id + '/suspended', { suspended: true })
       }
-      await waitFor(() => closed, 'end old collaboration session', { timeoutMs: 10000, intervalMs: 50 })
-    } finally { await live.close() }
+      if (!offline) await waitFor(() => closed, 'end old collaboration session', { timeoutMs: 10000, intervalMs: 50 })
+    } finally { if (!offline) await live.close() }
     const after = await statuses()
     if (mode === 'suspend') await json(env, admin.jar, 'PUT', '/admin/users/' + who.user.id + '/suspended', { suspended: false })
     const reopened = await statuses()
     const fresh = await signIn(env, who.email, mode === 'suspend' ? who.password : 'Updated-test-42')
+    const oldUndo = await statusOf(fresh, 'POST', '/projects/' + pid + '/review/changes/undo', { undoId })
+    check('old review handle revoked after ' + mode, !!undoId && oldUndo.status === 404, { status: oldUndo.status })
     const unchanged = await readSource(env, fresh.jar, pid, 'main.tex') === 'original'
     check('session and token revocation ' + mode, before.every(n => n === 200) && after.every(n => n === 401) &&
-      reopened.every(n => n === 401) && closed && unchanged, { before, after, reopened, closed, unchanged })
+      reopened.every(n => n === 401) && (offline || closed) && unchanged, { before, after, reopened, offline, closed, unchanged })
   }
   const logoutAcc = await freshAccount('logout')
   await api(env, logoutAcc.user.jar, 'POST', '/auth/sign-out', { json: {} })
@@ -511,6 +632,9 @@ async function main() {
   // 16) Login rate limiting last (throwaway account).
   const rateEmail = `rate+${runId}@validation.test`
   await inviteUser(env, admin, rateEmail, 'Correct-horse-13', { name: 'RateLimit' })
+  // Establish a familiar address. Otherwise the third request needs an
+  // ALTCHA solution and does not advance the failure counter.
+  await signIn(env, rateEmail, 'Correct-horse-13')
   const rateStatuses: number[] = []
   for (let i = 0; i < 6; i++) {
     const res = await fetch(env.base + '/api/auth/sign-in/email', {
@@ -520,7 +644,7 @@ async function main() {
     await res.body?.cancel()
   }
   report.sections.loginRateLimit = { statuses: rateStatuses }
-  check('repeated failed sign-ins are rate-limited', rateStatuses.includes(429), report.sections.loginRateLimit)
+  check('repeated failed sign-ins are rate-limited', rateStatuses.includes(429) && rateStatuses.every(status => status === 401 || status === 429), report.sections.loginRateLimit)
 
   await ownerDoc.close().catch(() => {})
   report.finishedAt = new Date().toISOString()

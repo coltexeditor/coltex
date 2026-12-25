@@ -2,10 +2,11 @@
 // volume for project storage on the validation server container only.
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { randomBytes } from 'node:crypto'
 import { api, compose, connectCollab, containerName, createProject, docker, getFile, json, openPg, storedDocText, parseFlags, putFile, round, setupAdmin, sleep, valEnv, waitFor, waitHealthy } from './lib.ts'
 
 const { flags } = parseFlags()
-const env = valEnv({ project: 'coltex-storage-full', dataDir: '/tmp/coltex-storage-full', httpPort: 3803, pgPort: 5449, valkeyPort: 6399 })
+const env = valEnv({ project: 'coltex-storage-full-' + randomBytes(6).toString('hex'), dataDir: await fs.mkdtemp('/tmp/coltex-storage-full-'), httpPort: 3803, pgPort: 5449, valkeyPort: 6399 })
 const override = path.resolve('apps/server/benchmarks/validation/compose-storage-tmpfs.yml')
 const outFile = flags.out ?? '/tmp/coltex-validation-storage-full.json'
 const report: any = { startedAt: new Date().toISOString(), checks: [], sections: {}, errors: [] }
@@ -13,8 +14,6 @@ const check = (name: string, ok: boolean, detail: any = {}) => { report.checks.p
 async function main() {
   const opts = { extraFiles: [override] }
   try {
-    await compose(env, ['down', '-v', '--remove-orphans'], { allowFailure: true, ...opts, timeout: 90_000 })
-    await fs.rm(env.dataDir, { recursive: true, force: true })
     for (const p of [env.dataDir, path.join(env.dataDir, 'data'), path.join(env.dataDir, 'data', 'outputs')]) { await fs.mkdir(p, { recursive: true }); await fs.chmod(p, 0o777) }
     await compose(env, ['up', '-d', '--no-build'], { ...opts, timeout: 120_000 })
     await waitHealthy(env, 90_000)

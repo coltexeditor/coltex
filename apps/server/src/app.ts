@@ -16,7 +16,7 @@ import { registerAuth, requireUser } from './auth/fastify.ts'
 import { maintenancePage, maintenancePolicy } from './maintenance-page.ts'
 import { config } from './config.ts'
 import type { Deps } from './deps.ts'
-import { HttpError } from './errors.ts'
+import { HttpError, ReviewUncertainError } from './errors.ts'
 import { securityHeaders } from './security-headers.ts'
 import { accountRoutes } from './routes/accounts.ts'
 import { adminRoutes } from './routes/admin.ts'
@@ -92,6 +92,9 @@ export async function buildApp(
     if (['57P01', '57P02', '57P03', 'ECONNREFUSED', 'ENOTFOUND', 'ECONNRESET'].includes(err.code)) {
       return reply.code(503).send({ error: 'Service temporarily unavailable' })
     }
+    if (err instanceof ReviewUncertainError) return reply.code(503).send({
+      error: err.message, reviewOutcome: 'uncertain', applied: err.applied, undoId: err.undoId,
+    })
     if (err instanceof HttpError) return reply.code(err.statusCode).send({ error: err.message })
     if (hasZodFastifySchemaValidationErrors(err)) {
       const first = err.validation[0]

@@ -1099,7 +1099,11 @@ describe('AI agent', () => {
   test('OpenRouter accepts a pasted code and checks the key without inference', async ctx => {
     let exchange: { code: string; code_challenge_method: string; code_verifier: string } | undefined
     const probes: Request[] = []
+    const request = globalThis.fetch
     ctx.mock.method(globalThis, 'fetch', async (url: string | Request, init?: RequestInit) => {
+      // Background snapshots share fetch with this test. Do not replace
+      // signed object reads or writes with synthetic provider responses.
+      if (url instanceof Request && url.headers.has('x-amz-content-sha256')) return request(url, init)
       const req = new Request(url, init)
       if (req.url === 'https://openrouter.ai/api/v1/auth/keys') {
         exchange = JSON.parse(await req.text())
@@ -1108,6 +1112,8 @@ describe('AI agent', () => {
       probes.push(req)
       return Response.json({ data: { label: 'not-for-display', usage: 0 } })
     })
+    // Exercise the storage path deterministically even on a fast runner.
+    await t.store.readFile(projectId, 'main.tex')
     const start = await api('POST', '/admin/ai/providers/openrouter/login', admin, { type: 'oauth' })
     assert.equal(start.statusCode, 200, start.body)
     const path = `/admin/ai/logins/${start.json().id}`
@@ -1148,7 +1154,7 @@ describe('AI agent', () => {
     assert.equal((await api('DELETE', '/admin/ai/providers/openrouter/credential', admin)).statusCode, 204)
   })
 
-  test('read-only checks distinguish unsupported services, denial and failure without retrying', async ctx => {
+  test('read-only checks distinguish unsupported services, denial and failure without retrying', async () => {
     assert.equal(providerProbe('openai-codex', 'oauth', undefined, []), undefined)
     assert.equal(providerProbe('openai', 'oauth', undefined, [{ api: 'openai-responses', baseUrl: 'https://api.openai.com/v1' }]), undefined)
     const probe = providerProbe('deepseek', 'api_key', undefined, [])!
@@ -1159,9 +1165,9 @@ describe('AI agent', () => {
       new Response(null, { status: 403 }), new Response(null, { status: 503 }),
       new Response(null, { status: 302, headers: { location: 'https://example.invalid' } }),
     ]
-    ctx.mock.method(globalThis, 'fetch', async () => responses[calls++]!)
+    const respond = async () => responses[calls++]!
     for (const expected of ['unsupported', 'unsupported', 'unsupported', 'denied', 'denied', 'failed', 'failed']) {
-      assert.equal((await runProbe(probe, 'example')).status, expected)
+      assert.equal((await runProbe(probe, 'example', respond)).status, expected)
     }
     assert.equal(calls, responses.length)
   })

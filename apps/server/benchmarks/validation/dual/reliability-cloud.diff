@@ -1,0 +1,13 @@
+--- apps/server/benchmarks/validation/run-data-reliability.ts
++++ apps/server/benchmarks/validation/reliability-cloud.ts
+@@ -583,8 +583,8 @@
+     const postCompile = await compile(env, owner.jar, histProject)
+     const postCommit = await commitHistory(env, owner.jar, histProject, 'after restore')
+     const repoDir = path.join(env.dataDir, 'data', 'history', `${histProject}.git`)
+-    const fsck = await execFileAsync('git', ['--git-dir', repoDir, 'fsck', '--full', '--no-progress']).then(r => ({ ok: true, out: r.stdout + r.stderr }), e => ({ ok: false, out: String(e.stderr ?? e.message) }))
+-    const countRes = await execFileAsync('git', ['--git-dir', repoDir, 'rev-list', '--count', 'HEAD']).then(r => Number(r.stdout.trim()), () => 0)
++    const fsck = await execFileAsync('git', ['-c', 'safe.directory=' + repoDir, '--git-dir', repoDir, 'fsck', '--full', '--no-progress']).then(r => ({ ok: true, out: r.stdout + r.stderr }), e => ({ ok: false, out: String(e.stderr ?? e.message) }))
++    const countRes = await execFileAsync('git', ['-c', 'safe.directory=' + repoDir, '--git-dir', repoDir, 'rev-list', '--count', 'HEAD']).then(r => Number(r.stdout.trim()), () => 0)
+     report.sections.history = {
+       versions: versions.length, restoreOld: { versionId: restoreOld.versionId, mainIsV1: afterOldMain.startsWith('VERSION_1\n'), blobOk: oldBlobOk },
+       restoreLatest: { versionId: restoreLatest.versionId, mainIsV6: afterLatestMain.startsWith('VERSION_6\n'), blobOk: latestBlobOk },

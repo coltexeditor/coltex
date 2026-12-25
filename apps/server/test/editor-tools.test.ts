@@ -206,7 +206,7 @@ describe('compile options, sources, spelling', () => {
     // An edit in the live collaborative document is flushed and included.
     const liveDocId = (await t.app.inject({ method: 'GET', url: `${base}/docs/resolve?path=cache-live.tex`, headers: { cookie: admin } })).json().docId as string
     const adminId = (await t.app.inject({ method: 'GET', url: '/api/auth/get-session', headers: { cookie: admin } })).json().user.id as string
-    await t.collab.editDoc(id, liveDocId, adminId, doc => {
+    await t.collab.editDoc(id, liveDocId, { userId: adminId, internal: true }, doc => {
       const ytext = doc.getText('content')
       ytext.delete(0, ytext.length)
       ytext.insert(0, 'live changed\n')

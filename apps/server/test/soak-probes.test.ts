@@ -1,3 +1,4 @@
+import { healthySoakCounters } from '../benchmarks/validation/soak-evidence.ts'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { test } from 'node:test'
@@ -74,9 +75,45 @@ test('hourly evidence rejects HTTP failures, sparse samples, lost pairs and mism
   }
   const verify = async (input: string[]) => verifyServerHours(await serverHours(input, 1000, 28800), 1000, 28800, client)
   await verify(lines)
+  await assert.rejects(verify([...lines, '[onStoreDocument] Error: Document save failed, retrying']), /storeErrors/)
   await assert.rejects(verify([...lines.slice(0, -1)]), /pending/)
   await assert.rejects(verify([lines[0]!, '{"reqId":"req-0","res":{"statusCode":200}}', ...lines.slice(2)]), /incomplete/)
   await assert.rejects(verify([lines[0]!, lines[1]!.replace('200', '503'), ...lines.slice(2)]), /rejected/)
   await assert.rejects(verify(lines.slice(2)), /sparse/)
   await assert.rejects(verify([...lines, ...lines.slice(0, 2)]), /count mismatch/)
+})
+
+test('journal samples count individual and grouped entries without exposing filenames', async () => {
+  const { journalSample } = await import('../benchmarks/validation/soak-evidence.ts')
+  const fs = await import('node:fs/promises')
+  const dir = await fs.mkdtemp((await import('node:os')).tmpdir() + '/review-sample-')
+  try {
+    await fs.writeFile(dir + '/first.pending', 'x')
+    await fs.mkdir(dir + '/project-review.pending')
+    await fs.writeFile(dir + '/project-review.pending/other.pending', 'y')
+    const { oldestMs, ...counts } = await journalSample(dir)
+    assert.ok(oldestMs >= 0)
+    assert.deepEqual(counts, { files: 2, reviewFiles: 1 })
+  } finally { await fs.rm(dir, { recursive: true, force: true }) }
+})
+
+test('journal gates distinguish transient writes, sustained queues and old recovery files', async () => {
+  const { journalHealthy } = await import('../benchmarks/validation/soak-evidence.ts')
+  const sample = (files: number, oldestMs = 0) => ({ journal: { files, reviewFiles: files, oldestMs } })
+  const drained = sample(0)
+  assert.ok(journalHealthy([sample(12), sample(9), drained]))
+  assert.ok(!journalHealthy([sample(1, 500_000), drained]))
+  assert.ok(!journalHealthy([sample(10), sample(9), sample(8), drained]))
+  assert.ok(!journalHealthy([{}, drained]))
+  assert.ok(!journalHealthy([sample(1)]))
+})
+
+test('every soak sample explicitly reports its schema and all error counters', () => {
+  const valid = { schema: 2, saveFailure: 0, saveRetry: 0, reviewCleanupFailure: 0 }
+  assert.ok(healthySoakCounters(valid))
+  for (const key of Object.keys(valid)) {
+    for (const bad of [undefined, null, 1, -1, '0', false, NaN]) {
+      assert.equal(healthySoakCounters({ ...valid, [key]: bad }), false)
+    }
+  }
 })

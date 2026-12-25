@@ -7,12 +7,12 @@ import type { Duplex } from 'node:stream'
 import { Hocuspocus, type Document, type WebSocketLike } from '@hocuspocus/server'
 import crossws from 'crossws/adapters/node'
 import * as Y from 'yjs'
-import { startTiming, finishTiming } from '../soak-metrics.ts'
-import { checkSuggestionUpdate } from '@coltex/review'
+import { startTiming, finishTiming, countSoakEvent, sampleReviewMemory } from '../soak-metrics.ts'
+import { checkSuggestionUpdate, changesMap, pinLegacyInsertions, separateUntracked, prepareDecision, ReviewConflict } from '@coltex/review'
 import type { ProjectRole } from '@coltex/shared'
 import type { Auth } from '../auth/auth.ts'
 import type { ProjectService } from '../projects/service.ts'
-import { ConflictError } from '../errors.ts'
+import { ConflictError, ForbiddenError, UnauthorizedError, reviewStorageError } from '../errors.ts'
 import { isTextPath } from '../storage/paths.ts'
 import type { ProjectStore } from '../storage/types.ts'
 import type { DocService } from './docs.ts'
@@ -55,6 +55,12 @@ function parseName(documentName: string): { projectId: string; docId: string } |
   return { projectId, docId }
 }
 
+export type DirectWriter = { userId: string } & (
+  | { sessionId: string; minRole?: ProjectRole }
+  | { authorize: (role: ProjectRole) => Promise<void> }
+  | { internal: true }
+)
+
 /**
  * The project-facing side of collaboration that file routes call into. Kept
  * as an interface so tests (and future multi-instance setups) can swap it.
@@ -92,7 +98,9 @@ export interface CollabHooks {
    * reach connected clients and are persisted like theirs; `userId` attributes
    * them in the history.
    */
-  editDoc<T>(projectId: string, docId: string, userId: string, fn: (doc: Y.Doc) => T): Promise<T>
+  editDoc<T>(projectId: string, docId: string, writer: DirectWriter, fn: (doc: Y.Doc) => T, beforeEdit?: () => Promise<void>): Promise<T>
+  editReviews<T>(projectId: string, ids: string[], actor: { userId: string; sessionId: string },
+    prepare: (doc: Y.Doc, id: string, role: ProjectRole) => T, publish: (results: T[]) => void, validate?: () => void): Promise<void>
   /**
    * Read a file's Yjs document. `filter` sees the persisted state first, so
    * documents without anything of interest are skipped without loading them.
@@ -175,6 +183,9 @@ export class CollabServer implements CollabHooks {
   private readonly saved = new WeakSet<Y.Doc>()
   private readonly persistState = new WeakMap<Y.Doc, PersistState>()
   private readonly reviewPresence = new ReviewPresenceCache()
+  // Only the documents being journalled pause incoming updates. The
+  // connection queue keeps them ordered and unacknowledged until rechecked.
+  private readonly reviewWrites = new WeakMap<Y.Doc, Promise<void>>()
   private readonly locks = new Map<string, Promise<unknown>>()
 
   /** Serialise persistence and tree mutations per project. */
@@ -280,6 +291,11 @@ export class CollabServer implements CollabHooks {
           let delay = 100
           for (;;) {
             if (context.revoked || context.expires <= Date.now() || this.closing) throw new Error('Session expired')
+            const writing = this.reviewWrites.get(document)
+            if (writing) {
+              await writing
+              continue
+            }
             let valid: boolean
             try {
               valid = await access.active(context)
@@ -293,6 +309,8 @@ export class CollabServer implements CollabHooks {
               delay = Math.min(1000, delay * 2)
               continue
             }
+            // A review may have started while the session lookup was in flight.
+            if (this.reviewWrites.has(document)) continue
             if (!valid || context.revoked || context.expires <= Date.now()) {
               connection.close({ code: 1000, reason: 'coltex/access-changed' })
               throw new Error('Session expired')
@@ -328,6 +346,15 @@ export class CollabServer implements CollabHooks {
           // The file may have changed while nobody had it open (upload, import, AI):
           // reconcile as edits so reconnecting clients merge instead of duplicating.
           const ytext = document.getText(TEXT_KEY)
+          pinLegacyInsertions(document)
+          changesMap(document).observe(event => pinLegacyInsertions(document, event.keysChanged))
+          // Keep the panel and the stored ranges aligned after untracked
+          // typing, offline merges and file reconciliation.
+          ytext.observe(event => {
+            if (changesMap(document).size && event.delta.some(op => op.insert !== undefined)) {
+              document.transact(() => separateUntracked(document))
+            }
+          })
           const documentWasReconciled = !redo && ytext.toString() !== disk
           if (documentWasReconciled) document.transact(() => applyTextDiff(ytext, disk), SERVER_ORIGIN)
           // A read-only first open must establish the same item ids for every future session.
@@ -438,6 +465,7 @@ export class CollabServer implements CollabHooks {
         }
       }
     } catch (err) {
+      countSoakEvent('saveFailure')
       const code = (err as NodeJS.ErrnoException | null)?.code
       const storage = code === 'ENOSPC' || code === 'EDQUOT' ? 'full' : code === 'EROFS' ? 'readonly' : undefined
       for (const [client, id] of pending) {
@@ -450,6 +478,7 @@ export class CollabServer implements CollabHooks {
         this.retries.set(document, setTimeout(() => {
           this.retries.delete(document)
           if (this.hocuspocus.documents.get(document.name) !== document) return
+          countSoakEvent('saveRetry')
           void this.withLock(projectId, () => this.persist(projectId, docId, document))
             .then(() => this.hocuspocus.unloadDocument(document)).catch(() => {})
         }, 3000).unref())
@@ -643,14 +672,117 @@ export class CollabServer implements CollabHooks {
     await connection.disconnect()
   }
 
-  async editDoc<T>(projectId: string, docId: string, userId: string, fn: (doc: Y.Doc) => T): Promise<T> {
-    const connection = await this.hocuspocus.openDirectConnection(`${projectId}/${docId}`, { userId } as Context)
+  // Pin the entire set before taking the project lock (opening a cold
+  // document itself needs that lock). No await separates the last validation
+  // from application of all precomputed deltas. Network edits cannot interleave.
+  async editReviews<T>(projectId: string, ids: string[], actor: { userId: string; sessionId: string },
+    prepare: (doc: Y.Doc, id: string, role: ProjectRole) => T, publish: (results: T[]) => void, validate?: () => void): Promise<void> {
+    const { userId } = actor
+    const checkAccess = async () => {
+      const { role } = await this.opts.projects.requireAccess(projectId, userId, 'reviewer')
+      if (!await liveAccess(this.opts.db).active(actor)) throw new UnauthorizedError('Session expired')
+      return role
+    }
+    const connections = new Map<string, Awaited<ReturnType<typeof this.hocuspocus.openDirectConnection>>>()
     try {
-      let result: T | undefined
-      await connection.transact(doc => {
-        result = fn(doc)
+      for (const id of ids) {
+        connections.set(id, await this.hocuspocus.openDirectConnection(projectId + '/' + id, { userId } as Context))
+      }
+      const queued = startTiming()
+      await this.withLock(projectId, async () => {
+        finishTiming('reviewLockWait', queued)
+        const locked = startTiming()
+        // Finish earlier journal entries before publishing a new group.
+        // A previously dirty file can otherwise supersede the new group on replay.
+        if (connections.size > 1 || this.journal.hasReviewBatch(projectId)) await this.flushUnlocked(projectId)
+        else {
+          for (const [id, conn] of connections) {
+            if (this.persistState.get(conn.document!)?.staged) await this.persist(projectId, id, conn.document!)
+          }
+        }
+        const existing = new Set((await this.listDocs(projectId)).map(d => d.id))
+        const role = await checkAccess()
+        const plans = [...connections].map(([id, connection]) => {
+          const doc = connection.document!
+          if (!existing.has(id) || this.hocuspocus.documents.get(projectId + '/' + id) !== doc) throw new ReviewConflict()
+          const { update, result } = prepareDecision(doc, copy => {
+            const outcome = prepare(copy, id, role)
+            const state = Y.encodeStateAsUpdate(copy)
+            sampleReviewMemory()
+            return { outcome, state }
+          })
+          return { id, doc, ...result, update, snapshot: Y.snapshot(doc) }
+        })
+        const commit = () => {
+          for (const { doc, update } of plans) {
+            this.persistState.get(doc)!.staged = true
+            this.saved.delete(doc)
+            Y.applyUpdate(doc, update, { source: 'local', context: { userId } })
+          }
+          publish(plans.map(plan => plan.outcome))
+        }
+        // Even a single acceptance may change only the map. A successful
+        // response needs a replayable state before save hooks can defer I/O.
+        const gate = Promise.withResolvers<void>()
+        const start = startTiming()
+        for (const { doc } of plans) this.reviewWrites.set(doc, gate.promise)
+        try {
+          await this.journal.batch(projectId, plans.map(({ id, doc, state }) =>
+            ({ id, previous: this.persistState.get(doc)!.base, state })), async () => {
+            const current = await checkAccess()
+            validate?.()
+            if (plans.some(p => !Y.equalSnapshots(p.snapshot, Y.snapshot(p.doc)))) throw new ReviewConflict()
+            // Upgrades retain the original, stricter checks. After a downgrade
+            // prove ownership and base equality on the exact unchanged input.
+            if (current !== role && current === 'reviewer') {
+              for (const { doc, id } of plans) prepareDecision(doc, copy => prepare(copy, id, current))
+            }
+          }, commit)
+        } finally {
+          for (const { doc } of plans) this.reviewWrites.delete(doc)
+          gate.resolve()
+          finishTiming('reviewLockHeld', locked)
+          finishTiming(plans.length === 1 ? 'reviewSingle' : 'reviewBatch', start)
+        }
       })
-      return result as T
+    } catch (error) {
+      if (error instanceof ReviewConflict) throw new ConflictError(error.message)
+      reviewStorageError(error)
+    } finally {
+      // Each disconnect goes through the normal journal and retry queue.
+      const results = await Promise.allSettled([...connections.values()].map(c => c.disconnect()))
+      if (results.some(r => r.status === 'rejected')) {
+        countSoakEvent('reviewCleanupFailure')
+        console.error('Review connection cleanup failed')
+      }
+    }
+  }
+
+  async editDoc<T>(projectId: string, docId: string, writer: DirectWriter, fn: (doc: Y.Doc) => T, beforeEdit?: () => Promise<void>): Promise<T> {
+    const name = projectId + '/' + docId
+    const { userId } = writer
+    // Opening a cold document and disconnecting can themselves acquire the
+    // project lock. Only hold it for the final checks and the actual edit.
+    const connection = await this.hocuspocus.openDirectConnection(name, { userId } as Context)
+    try {
+      return await this.withLock(projectId, async () => {
+        const row = await this.opts.docs.location(docId)
+        if (row?.projectId !== projectId || this.hocuspocus.documents.get(name) !== connection.document) {
+          throw new ConflictError('The document has changed')
+        }
+        if (!('internal' in writer)) {
+          const required = 'minRole' in writer ? writer.minRole ?? 'viewer' : 'viewer'
+          const { role } = await this.opts.projects.requireAccess(projectId, userId, required)
+          if ('authorize' in writer) await writer.authorize(role)
+          else if (!await liveAccess(this.opts.db).active(writer)) throw new UnauthorizedError('Session expired')
+        }
+        // A comment deletion commits in Postgres first. Its matching anchor
+        // cleanup must finish even if the caller disconnects afterwards.
+        if (beforeEdit) await beforeEdit()
+        let result!: T
+        await connection.transact(doc => { result = fn(doc) })
+        return result
+      })
     } finally {
       await connection.disconnect()
     }

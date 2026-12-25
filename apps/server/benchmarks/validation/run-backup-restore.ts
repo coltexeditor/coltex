@@ -410,6 +410,7 @@ Original backup content.
     const manifest = new Map<string, string>()
     const digest = (data: Buffer | string) => createHash('sha256').update(data).digest('hex')
     let largeId = '', originalBytes = 0
+    let reviewRecord: { id: string; docId: string; userId: string; text: string } | undefined
     if (flags.large === 'true') {
       const entries = [
         { name: 'main.tex', data: '\\documentclass{article}\n\\begin{document}\n\\typeout{LARGERESTORED}\n\\input{parts/f0.tex}\n\\end{document}\n' },
@@ -432,6 +433,22 @@ Original backup content.
         manifest.set(name, digest(data))
       }
       await addMember(sourceEnv, owner, largeId, reviewer, 'reviewer')
+      await addMember(sourceEnv, owner, largeId, editor, 'editor')
+      await addMember(sourceEnv, owner, largeId, viewer, 'viewer')
+      const file = await resolveDoc(sourceEnv, owner.jar, largeId, 'parts/f999.tex')
+      const live = await connectCollab(sourceEnv, reviewer.cookie(), largeId, file)
+      try {
+        const token = 'Review 中🙂 '
+        applyTrackedEdits(live.doc, [{ fromA: 0, toA: 0, insert: token }], reviewer.id, Date.now())
+        await waitFor(() => !live.provider.unsyncedChanges, 'large project proposal ack')
+        const state = await json<any>(sourceEnv, owner.jar, 'GET', '/projects/' + largeId + '/review')
+        if (state.changes.length !== 1 || state.changes[0].text !== token || state.changes[0].userId !== reviewer.id) {
+          throw new Error('Missing source proposal')
+        }
+        reviewRecord = state.changes[0]
+        manifest.set('parts/f999.tex', digest(token + 'Section 999.\n'))
+        originalBytes += Buffer.byteLength(token)
+      } finally { await live.close() }
       await json(sourceEnv, owner.jar, 'POST', '/projects/' + largeId + '/history/commit', { message: 'Large assets' })
     }
     const duringBackup = async () => {
@@ -518,6 +535,16 @@ Original backup content.
           const denied = await api(targetEnv, reviewUser.jar, 'PUT', '/projects/' + largeId + '/files/main.tex', {
             body: 'forbidden', headers: { 'content-type': 'text/plain' },
           })
+          const members = await json<any[]>(targetEnv, targetOwner.jar, 'GET', '/projects/' + largeId + '/members')
+          const roles = new Map(members.map(m => [m.userId, m.role]))
+          const restored = await json<any>(targetEnv, targetOwner.jar, 'GET', '/projects/' + largeId + '/review')
+          const change = restored.changes[0]
+          const identities = !!reviewRecord && restored.changes.length === 1 && change.id === reviewRecord.id &&
+            change.userId === reviewer.id && change.docId === reviewRecord.docId && change.text === reviewRecord.text
+          const ok = tree.role === 'owner' && roles.get(editor.id) === 'editor' && roles.get(reviewer.id) === 'reviewer' &&
+            roles.get(viewer.id) === 'viewer' && !roles.has(outsider.id)
+          check('large encrypted restore preserves membership and exact pending authorship', identities && ok,
+            { identities, roles: ok, pending: restored.changes.length })
           const compiled = await compile(targetEnv, targetOwner.jar, largeId, {})
           const verified = await verifyCompile(targetEnv, targetOwner.jar, largeId, compiled, 'LARGERESTORED')
           report.sections.large = { originalBytes, files: manifest.size, matching, restoredFiles: names.size,

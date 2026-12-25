@@ -1,0 +1,7 @@
+services:
+  server:
+    command: ["node", "--import", "./review-gate.mjs", "src/index.ts"]
+    environment:
+      REVIEW_GATE_FIXTURE: disposable
+    volumes:
+      - ./review-gate.mjs:/app/apps/server/review-gate.mjs:ro

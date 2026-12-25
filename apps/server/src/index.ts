@@ -112,11 +112,15 @@ const collab = new CollabServer({
   projects,
   store,
   docs: new DocService(db),
-  onAccessChanged: (userId, projectId) => aiSessions.dropUser(userId, projectId),
+  onAccessChanged: (userId, projectId) => {
+    review.invalidate(userId, projectId)
+    aiSessions.dropUser(userId, projectId)
+  },
   onEdit: (projectId, userId) => history.noteChange(projectId, userId),
 })
 if (maintenance === undefined) await collab.recover()
 history.setCollab(collab)
+const review = new ReviewService({ db, collab, history, notifications })
 const credentials = new DbCredentialStore(db, box)
 const ai = new AiService(db, credentials)
 await ai.init()
@@ -166,7 +170,7 @@ const upgrade = new Maintenance({
 }, '/tmp/coltex-maintenance.lock')
 const control = process.env.NODE_ENV === 'production' ? await upgrade.listen('/tmp/coltex-maintenance.sock') : undefined
 const app = await buildApp(
-  { db, auth, accounts, projects, store, outputsDir: config.outputsDir, queue, collab, ai, pi, aiSessions, skills, skillChats, history, review: new ReviewService({ db, collab, history, notifications }), convert: new ConvertService({ store, collab, projects, history, queue, templates }), word: new WordExport({ store, collab, queue, outputsDir: config.outputsDir }), groups: new GroupService(db, notifications, { closeUser: (projectId, userId) => collab.closeUser(projectId, userId) }), notifications, monitor, backup, references, gitBridge, templates, linkedFiles, builds, network, signIns, places },
+  { db, auth, accounts, projects, store, outputsDir: config.outputsDir, queue, collab, ai, pi, aiSessions, skills, skillChats, history, review, convert: new ConvertService({ store, collab, projects, history, queue, templates }), word: new WordExport({ store, collab, queue, outputsDir: config.outputsDir }), groups: new GroupService(db, notifications, { closeUser: (projectId, userId) => collab.closeUser(projectId, userId) }), notifications, monitor, backup, references, gitBridge, templates, linkedFiles, builds, network, signIns, places },
   { upgrade, maintenance: () => maintenance !== undefined, handleUpgrade: (req, socket, head) => collab.handleUpgrade(req, socket, head) },
 )
 

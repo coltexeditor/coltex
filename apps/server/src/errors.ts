@@ -42,3 +42,20 @@ export class ServiceUnavailableError extends HttpError {
     super(503, message)
   }
 }
+
+export class ReviewUncertainError extends ServiceUnavailableError {
+  readonly applied: boolean
+  undoId?: string
+  constructor(applied: boolean) {
+    super('Review outcome uncertain. Reload and check the document before taking further action.')
+    this.applied = applied
+  }
+}
+
+/** Apply only before a decision commits, including its history checkpoint. */
+export function reviewStorageError(error: unknown): never {
+  if (['ENOSPC', 'EDQUOT', 'EROFS', 'EIO', 'EACCES'].includes((error as NodeJS.ErrnoException)?.code ?? '')) {
+    throw new ServiceUnavailableError('Review storage unavailable. Check the document and retry.')
+  }
+  throw error
+}

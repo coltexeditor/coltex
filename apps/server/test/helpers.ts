@@ -227,10 +227,14 @@ async function startTestApp(url: string, options: TestOptions) {
     docs: new DocService(db),
     debounceMs: 50,
     maxDebounceMs: 200,
-    onAccessChanged: (userId, projectId) => aiSessions.dropUser(userId, projectId),
+    onAccessChanged: (userId, projectId) => {
+      review.invalidate(userId, projectId)
+      aiSessions.dropUser(userId, projectId)
+    },
     onEdit: (projectId, userId) => history.noteChange(projectId, userId),
   })
   history.setCollab(collab)
+  const review = new ReviewService({ db, collab, history, notifications })
   const box = new SecretBox('test-secret')
   /** The search services' APIs and pages read directly, replaced by tests (no network in tests). */
   const webFakes = {
@@ -308,7 +312,7 @@ async function startTestApp(url: string, options: TestOptions) {
     flush: async () => { await collab.flushForUpgrade(); await history.flushForUpgrade() },
   }, path.join(dataDir, 'pause'))
   const app = await buildApp(
-    { db, auth, accounts, projects, store, outputsDir, queue, collab, ai, pi, aiSessions, skills, skillChats, history, review: new ReviewService({ db, collab, history, notifications }), convert: new ConvertService({ store, collab, projects, history, queue, templates }), word: new WordExport({ store, collab, queue, outputsDir }), groups: new GroupService(db, notifications, { closeUser: (projectId, userId) => collab.closeUser(projectId, userId) }), notifications, monitor, backup, references, gitBridge, templates, linkedFiles, builds, network, signIns, places },
+    { db, auth, accounts, projects, store, outputsDir, queue, collab, ai, pi, aiSessions, skills, skillChats, history, review, convert: new ConvertService({ store, collab, projects, history, queue, templates }), word: new WordExport({ store, collab, queue, outputsDir }), groups: new GroupService(db, notifications, { closeUser: (projectId, userId) => collab.closeUser(projectId, userId) }), notifications, monitor, backup, references, gitBridge, templates, linkedFiles, builds, network, signIns, places },
     { upgrade, logger: false, handleUpgrade: (req, socket, head) => collab.handleUpgrade(req, socket, head) },
   )
   return {

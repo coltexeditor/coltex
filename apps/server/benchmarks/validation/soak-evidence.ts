@@ -1,4 +1,58 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs/promises'
+import path from 'node:path'
+
+// A journal can be published or retired between readdir and stat. Only a
+// vanished entry is benign. Do not include project IDs or file names.
+export async function journalSample(root: string) {
+  let files = 0, reviewFiles = 0, oldestMs = 0
+  const entry = async (file: string, review: boolean) => {
+    const stat = await fs.lstat(file).catch(error => {
+      if (error.code !== 'ENOENT') throw error
+    })
+    if (!stat) return
+    assert.ok(stat.isFile())
+    files++
+    if (review) reviewFiles++
+    oldestMs = Math.max(oldestMs, Date.now() - stat.mtimeMs)
+  }
+  for (const item of await fs.readdir(root, { withFileTypes: true })) {
+    const file = path.join(root, item.name)
+    if (item.isFile()) await entry(file, false)
+    else {
+      assert.ok(item.isDirectory() && /-review\.(pending|tmp)$/.test(item.name), 'Unexpected recovery directory')
+      const names = await fs.readdir(file).catch(error => {
+        if (error.code !== 'ENOENT') throw error
+        return []
+      })
+      for (const name of names) await entry(path.join(file, name), true)
+    }
+  }
+  return { files, reviewFiles, oldestMs: Math.round(oldestMs) }
+}
+
+
+// Fixed release workload, 15 s sampling. A short spike may clear on the
+// next sample. A stalled file or three consecutive deep queues may not.
+export function journalHealthy(samples: readonly { journal?: Awaited<ReturnType<typeof journalSample>> }[]) {
+  let deep = 0
+  for (const { journal } of samples) {
+    if (!journal) return false
+    const { files, reviewFiles, oldestMs } = journal
+    if (![files, reviewFiles, oldestMs].every(n => Number.isSafeInteger(n) && n >= 0) ||
+        reviewFiles > files || (!files && oldestMs) || oldestMs > 60_000) return false
+    deep = files >= 8 ? deep + 1 : 0
+    if (deep >= 3) return false
+  }
+  return samples.at(-1)?.journal?.files === 0
+}
+
+// Counters must be explicitly zero, even for a completely idle interval.
+export function healthySoakCounters(sample: unknown) {
+  if (!sample || typeof sample !== 'object') return false
+  const counters = sample as Record<string, unknown>
+  return counters.schema === 2 && ['saveFailure', 'saveRetry', 'reviewCleanupFailure'].every(key => counters[key] === 0)
+}
 
 const routes = [
   'GET /history', 'POST /history/commit', 'GET /review', 'POST /review/threads',
@@ -12,8 +66,10 @@ export async function serverHours(lines: AsyncIterable<string> | string[], start
   const pending = new Map<string, { hour: number; route: string }>()
   const samples = new Map<string, number[]>()
   const tail: Record<string, number> = {}
-  let rejected = 0, incomplete = 0, count = 0
+  let storeErrors = 0, rejected = 0, incomplete = 0, count = 0
   for await (const line of lines) {
+    if (/Review (journal durability unconfirmed|journal draft cleanup failed|connection cleanup failed|notification failed)/.test(line) ||
+        line.includes('Document save failed, retrying') || line.includes('Caught error during storeDocumentHooks')) storeErrors++
     let event
     try { event = JSON.parse(line) } catch { continue }
     const { reqId, req, res, responseTime, time } = event ?? {}
@@ -43,14 +99,14 @@ export async function serverHours(lines: AsyncIterable<string> | string[], start
     return { hour: Number(key.split(' ')[0]), route: key.slice(key.indexOf(' ') + 1), n: values.length,
       p50: p(.50), p95: p(.95), p99: p(.99), max: p(1) }
   })
-  return { start, seconds, count, rejected, incomplete, pending: pending.size, rows, tail }
+  return { start, seconds, count, storeErrors, rejected, incomplete, pending: pending.size, rows, tail }
 }
 
 export function verifyServerHours(report: Awaited<ReturnType<typeof serverHours>>, start: number, seconds: number,
   client: Record<string, ClientRoute>) {
   assert.equal(report.start, start)
   assert.equal(report.seconds, seconds)
-  for (const field of ['rejected', 'incomplete', 'pending'] as const) assert.equal(report[field], 0, field)
+  for (const field of ['storeErrors', 'rejected', 'incomplete', 'pending'] as const) assert.equal(report[field], 0, field)
   const hours = Math.ceil(seconds / 3600)
   assert.equal(report.rows.length, hours * routes.length)
   assert.equal(report.count, report.rows.reduce((sum, row) => sum + row.n, 0))

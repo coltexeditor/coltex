@@ -16,6 +16,7 @@ import {
   openPg, storedDocText, readDiskFile, valEnv, waitFor, waitHealthy, type CookieJar, type User,
 } from './lib.ts'
 import { SoakHttp, watchReceipt } from './soak-probes.ts'
+import { healthySoakCounters, journalHealthy, journalSample } from './soak-evidence.ts'
 import { SoakSeries, generatorMonitor } from './soak-windows.ts'
 import { startValidationWebDav } from './fake-webdav.ts'
 
@@ -734,6 +735,7 @@ async function main() {
       receipts: { probes: counters.receiptProbes, verified: counters.receiptVerified,
         failures: counters.receiptFailures, mismatches: counters.receiptMismatches },
       at: now, elapsedMs: now - state.startAt, phase,
+      journal: await journalSample(path.join(env.dataDir, 'data', 'pending-saves')),
       cgroup: cg, host, generator: monitor(),
       observerDocs: running ? { a: documentStats(observerA.doc), b: documentStats(observerB.doc) } : undefined,
       http: http.snapshot(5),
@@ -826,6 +828,7 @@ async function main() {
     ok: !interrupted && dav.files.size === Math.min(3, counters.backups + scheduledBackups) && distinctUsers === 20 && (!expectSchedule || scheduledBackups === 1) && (durationSec <= 30 ? counters.backups === 0 : durationSec <= 600 ? counters.backups === 1 : counters.backups > 0) &&
       samples.filter(s => s.phase === 'soak' || s.phase === 'start').length >= Math.floor(durationSec / sampleSec) &&
       (releaseSec === 0 || (samples.at(-1)?.phase === 'release' && performance.now() - releaseStarted >= releaseSec * 1000)) &&
+      journalHealthy(samples) && samples.every(s => healthySoakCounters(s.containers?.process?.soak)) &&
       samples.at(-1)?.queue?.active === 0 && samples.at(-1)?.queue?.waiting === 0 && activeCount === 20 && convergence.a && convergence.b && clientErrors.length === 0 &&
       counters.reviewsAccepted > 0 && counters.reviewsRejected > 0 &&
       counters.reviewsAccepted + counters.reviewsRejected === counters.suggestionsAdded &&

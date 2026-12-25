@@ -11,6 +11,9 @@ if (args.includes('--version')) {
   console.log('cloudflared version 0.0.0-fake')
   process.exit(0)
 }
+// A token switch can terminate this process as soon as it reports an
+// error, before the metrics server starts. Always run PID cleanup.
+process.on('SIGTERM', () => process.exit(0))
 const pids = process.env.FAKE_CLOUDFLARED_PIDS
 if (pids) {
   fs.writeFileSync(path.join(pids, String(process.pid)), '')
@@ -52,4 +55,3 @@ if (!quick && secret.startsWith('quic') && !http2) {
   })
   server.listen(Number(port), host)
 }
-process.on('SIGTERM', () => process.exit(0))

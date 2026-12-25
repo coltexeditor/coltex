@@ -13,14 +13,16 @@ import {
   rejectChanges,
   projectReview,
   type resolveReview,
-  undoDecision,
+  restoreDecision,
+  ReviewConflict,
+  guardWithdrawal,
   type DecisionUndo,
 } from '@coltex/review'
 import type { CommentThread, ProjectRole, ReviewState, TrackChangesState, TrackedChange } from '@coltex/shared'
-import type { CollabHooks } from '../collab/server.ts'
+import type { CollabHooks, DirectWriter } from '../collab/server.ts'
 import type { Db } from '../db/client.ts'
 import { commentMessages, commentThreads, projects, user } from '../db/schema.ts'
-import { BadRequestError, ForbiddenError, NotFoundError } from '../errors.ts'
+import { BadRequestError, ConflictError, ForbiddenError, NotFoundError, ReviewUncertainError, reviewStorageError } from '../errors.ts'
 import type { HistoryService } from '../history/service.ts'
 import type { NotificationService } from '../notifications/service.ts'
 
@@ -58,11 +60,12 @@ function resolveDocument(doc: Y.Doc): ResolvedDoc | undefined {
 }
 
 type Actor = { userId: string; role: ProjectRole }
+type DecisionActor = Actor & { sessionId: string }
 
 /** How long an accept or reject can be taken back (the toast's Undo). */
 const UNDO_TTL_MS = 15 * 60_000
 const newUndoId = customAlphabet('0123456789abcdefghijklmnopqrstuvwxyz', 16)
-type PendingUndo = { projectId: string; userId: string; decision: 'accept' | 'reject'; at: number; docs: { docId: string; undo: DecisionUndo[] }[] }
+type PendingUndo = { sessionId: string; busy?: boolean; projectId: string; userId: string; decision: 'accept' | 'reject'; at: number; docs: { docId: string; undo: DecisionUndo[] }[] }
 
 /**
  * Comments and tracked changes. Anchors and change records live in each file's
@@ -191,13 +194,13 @@ export class ReviewService {
 
   async createThread(
     projectId: string,
-    actor: Actor,
+    actor: Actor & DirectWriter,
     body: { docId: string; start: Record<string, unknown>; end: Record<string, unknown>; content: string },
   ): Promise<string> {
     await this.requireDoc(projectId, body.docId)
     const id = newId()
     // Anchor first: if the positions are invalid nothing is stored.
-    const ok = await this.collab.editDoc(projectId, body.docId, actor.userId, doc => {
+    const ok = await this.collab.editDoc(projectId, body.docId, actor, doc => {
       const ytext = doc.getText(TEXT_KEY)
       if (!isValidRelPos(ytext, body.start) || !isValidRelPos(ytext, body.end)) return false
       commentsMap(doc).set(id, { start: normalizeRelPos(body.start), end: normalizeRelPos(body.end) })
@@ -211,7 +214,9 @@ export class ReviewService {
         await tx.insert(commentMessages).values({ id: messageId, threadId: id, userId: actor.userId, content: body.content })
       })
     } catch (err) {
-      await this.removeAnchor(projectId, body.docId, id, actor.userId).catch(() => {})
+      await this.collab.editDoc(projectId, body.docId, { userId: actor.userId, internal: true }, doc => {
+        commentsMap(doc).delete(id)
+      }).catch(() => console.error('Review connection cleanup failed'))
       throw err
     }
     await this.collab.reviewChanged(projectId)
@@ -250,14 +255,20 @@ export class ReviewService {
     await this.notifications.commentMessage(projectId, actor.userId, { threadId, messageId }, content, { previous: m.content })
   }
 
-  async deleteMessage(projectId: string, threadId: string, messageId: string, actor: Actor): Promise<void> {
+  async deleteMessage(projectId: string, threadId: string, messageId: string, actor: DecisionActor): Promise<void> {
     const t = await this.thread(projectId, threadId)
     const m = await this.message(threadId, messageId)
     if (m.userId !== actor.userId && !canModerate(actor.role)) throw new ForbiddenError('You can only delete your own messages')
-    await this.db.delete(commentMessages).where(eq(commentMessages.id, messageId))
-    // A thread without messages has nothing left to show.
-    const rest = await this.db.select({ id: commentMessages.id }).from(commentMessages).where(eq(commentMessages.threadId, threadId)).limit(1)
-    if (rest.length === 0) await this.deleteThreadRow(projectId, t.docId, threadId, actor.userId)
+    let empty = false
+    const minRole = m.userId === actor.userId ? 'viewer' : 'editor'
+    await this.collab.editDoc(projectId, t.docId, { ...actor, minRole }, doc => {
+      if (empty) commentsMap(doc).delete(threadId)
+    }, () => this.db.transaction(async tx => {
+      await tx.delete(commentMessages).where(eq(commentMessages.id, messageId))
+      const rest = await tx.select({ id: commentMessages.id }).from(commentMessages).where(eq(commentMessages.threadId, threadId)).limit(1)
+      empty = rest.length === 0
+      if (empty) await tx.delete(commentThreads).where(eq(commentThreads.id, threadId))
+    }))
     await this.collab.reviewChanged(projectId)
   }
 
@@ -271,22 +282,16 @@ export class ReviewService {
     await this.collab.reviewChanged(projectId)
   }
 
-  async deleteThread(projectId: string, threadId: string, actor: Actor): Promise<void> {
+  async deleteThread(projectId: string, threadId: string, actor: DecisionActor): Promise<void> {
     const t = await this.thread(projectId, threadId)
     if (t.createdBy !== actor.userId && !canModerate(actor.role)) throw new ForbiddenError('Only editors and the author can delete comments')
-    await this.deleteThreadRow(projectId, t.docId, threadId, actor.userId)
-    await this.collab.reviewChanged(projectId)
-  }
-
-  private async deleteThreadRow(projectId: string, docId: string, threadId: string, userId: string): Promise<void> {
-    await this.db.delete(commentThreads).where(eq(commentThreads.id, threadId))
-    await this.removeAnchor(projectId, docId, threadId, userId)
-  }
-
-  private removeAnchor(projectId: string, docId: string, threadId: string, userId: string): Promise<void> {
-    return this.collab.editDoc(projectId, docId, userId, doc => {
+    const minRole = t.createdBy === actor.userId ? 'viewer' : 'editor'
+    await this.collab.editDoc(projectId, t.docId, { ...actor, minRole }, doc => {
       commentsMap(doc).delete(threadId)
+    }, async () => {
+      await this.db.delete(commentThreads).where(eq(commentThreads.id, threadId))
     })
+    await this.collab.reviewChanged(projectId)
   }
 
   /**
@@ -294,7 +299,7 @@ export class ReviewService {
    * across the project), everything in `docId`, or everything. Returns how
    * many changes were decided.
    */
-  async decide(projectId: string, actor: Actor, decision: 'accept' | 'reject', target: { docId?: string; ids?: string[] }): Promise<{ count: number; undoId: string | null }> {
+  async decide(projectId: string, actor: DecisionActor, decision: 'accept' | 'reject', target: { docId?: string; ids?: string[] }): Promise<{ count: number; undoId: string | null }> {
     const docs = await this.collab.listDocs(projectId)
     // Reviewers can't decide, except to withdraw (reject) their own suggestions.
     if (!canModerate(actor.role)) {
@@ -312,59 +317,113 @@ export class ReviewService {
     const candidates = target.docId ? docs.filter(d => d.id === target.docId) : docs
     const bulk = !target.ids
     // A bulk decision is a big change: keep the state before it as a version of its own.
-    if (bulk && decision === 'reject') await this.history.checkpoint(projectId)
+    if (bulk && decision === 'reject') await this.history.checkpoint(projectId).catch(reviewStorageError)
 
-    let count = 0
-    const undone: PendingUndo['docs'] = []
+    const selected: string[] = []
     for (const d of candidates) {
       const has = await this.collab.readDoc(projectId, d.id, doc => {
         const map = changesMap(doc)
         return target.ids ? target.ids.some(id => map.has(id)) : map.size > 0
       }, doc => changesMap(doc).size > 0)
-      if (!has) continue
-      const undo: DecisionUndo[] = []
-      const done = await this.collab.editDoc(projectId, d.id, actor.userId, doc =>
-        decision === 'accept' ? acceptChanges(doc, target.ids ?? 'all', undefined, undo) : rejectChanges(doc, target.ids ?? 'all', undefined, undo),
-      )
-      count += done.length
-      if (undo.length) undone.push({ docId: d.id, undo })
-    }
-    if (count > 0) {
-      if (decision === 'reject') this.history.noteChange(projectId, actor.userId, 'review')
-      await this.collab.reviewChanged(projectId)
+      if (has) selected.push(d.id)
     }
     this.pruneUndos()
-    if (!undone.length) return { count, undoId: null }
-    const undoId = newUndoId()
-    this.undos.set(undoId, { projectId, userId: actor.userId, decision, at: Date.now(), docs: undone })
+    let count = 0
+    let undoId: string | null = null
+    let uncertain: ReviewUncertainError | undefined
+    if (selected.length) await this.collab.editReviews(projectId, selected, actor, (doc, docId, role) => {
+      // Recheck ownership on the exact snapshot used for the decision.
+      const reviewer = !canModerate(role) || !canModerate(actor.role)
+      if (reviewer && (decision !== 'reject' || !target.ids || target.ids.some(id => {
+        const rec = changesMap(doc).get(id)
+        return rec && rec.userId !== actor.userId
+      }))) throw new ForbiddenError('Reviewers can only withdraw their own suggestions')
+      const verify = reviewer ? guardWithdrawal(doc, target.ids!) : undefined
+      const undo: DecisionUndo[] = []
+      const done = decision === 'accept' ? acceptChanges(doc, target.ids ?? 'all', undefined, undo)
+        : rejectChanges(doc, target.ids ?? 'all', undefined, undo)
+      verify?.()
+      return { docId, undo, count: done.length }
+    }, results => {
+      count = results.reduce((total, d) => total + d.count, 0)
+      const undone = results.filter(d => d.undo.length)
+      if (undone.length) {
+        undoId = newUndoId()
+        this.undos.set(undoId, { projectId, sessionId: actor.sessionId, userId: actor.userId, decision, at: Date.now(), docs: undone })
+      }
+    }).catch(error => {
+      if (!(error instanceof ReviewUncertainError) || !error.applied) throw error
+      uncertain = error
+    })
+    if (count > 0) {
+      if (decision === 'reject') this.history.noteChange(projectId, actor.userId, 'review')
+      await this.notifyDecision(projectId)
+    }
+    if (uncertain) {
+      if (undoId) uncertain.undoId = undoId
+      throw uncertain
+    }
     return { count, undoId }
   }
 
-  /**
-   * Take back a recent accept or reject (once, by whoever made it). Changes
-   * whose text was edited since stay as they are. Returns how many came back.
-   */
-  async undoDecision(projectId: string, actor: Actor, undoId: string): Promise<number> {
+  private async notifyDecision(projectId: string) {
+    // Notification failure must not invite a second, unscoped bulk decision.
+    try { await this.collab.reviewChanged(projectId) }
+    catch { console.error('Review notification failed') }
+  }
+
+  invalidate(userId: string, projectId?: string) {
+    for (const [id, pending] of this.undos) {
+      if (pending.userId === userId && (!projectId || projectId === pending.projectId)) this.undos.delete(id)
+    }
+  }
+
+  /** Reserve once, then consume only after all documents have been applied. */
+  async undoDecision(projectId: string, actor: DecisionActor, undoId: string): Promise<number> {
     this.pruneUndos()
     const pending = this.undos.get(undoId)
-    if (!pending || pending.projectId !== projectId || pending.userId !== actor.userId) throw new NotFoundError('This can no longer be undone')
-    // A decision may outlive the editor role that authorized it.
-    if (!canModerate(actor.role) && (pending.decision !== 'reject' ||
-        pending.docs.some(d => d.undo.some(u => u.rec.userId !== actor.userId)))) {
-      throw new ForbiddenError('Reviewers can only undo their own withdrawals')
+    if (!pending || pending.busy || pending.projectId !== projectId || pending.userId !== actor.userId || pending.sessionId !== actor.sessionId) {
+      throw new NotFoundError('This can no longer be undone')
     }
-    this.undos.delete(undoId)
-    const docs = new Set((await this.collab.listDocs(projectId)).map(d => d.id))
-    let count = 0
-    for (const d of pending.docs) {
-      if (!docs.has(d.docId)) continue
-      count += await this.collab.editDoc(projectId, d.docId, actor.userId, doc => undoDecision(doc, d.undo))
+    const checkRole = (role: ProjectRole) => {
+      if (!canModerate(role) && (pending.decision !== 'reject' ||
+          pending.docs.some(d => d.undo.some(u => u.rec.userId !== actor.userId)))) {
+        throw new ForbiddenError('Reviewers can only undo their own withdrawals')
+      }
     }
-    if (count > 0) {
+    checkRole(actor.role)
+    pending.busy = true
+    try {
+      const docs = new Map(pending.docs.map(d => [d.docId, d.undo]))
+      const existing = new Set((await this.collab.listDocs(projectId)).map(d => d.id))
+      if ([...docs.keys()].some(id => !existing.has(id))) throw new ConflictError('A reviewed file no longer exists')
+      let count = 0
+      const validate = () => {
+        if (this.undos.get(undoId) !== pending || Date.now() - pending.at > UNDO_TTL_MS) throw new ReviewConflict()
+      }
+      await this.collab.editReviews(projectId, [...docs.keys()], actor, (doc, id, role) => {
+        validate()
+        checkRole(role)
+        const verify = pending.decision === 'reject' ? guardWithdrawal(doc, docs.get(id)!.map(u => u.id)) : undefined
+        const restored = restoreDecision(doc, docs.get(id)!)
+        verify?.()
+        return restored
+      }, results => {
+        count = results.reduce((total, n) => total + n, 0)
+        this.undos.delete(undoId)
+      }, validate).catch(async error => {
+        if (error instanceof ReviewUncertainError && error.applied) {
+          if (pending.decision === 'reject') this.history.noteChange(projectId, actor.userId, 'review')
+          await this.notifyDecision(projectId)
+        }
+        throw error
+      })
       if (pending.decision === 'reject') this.history.noteChange(projectId, actor.userId, 'review')
-      await this.collab.reviewChanged(projectId)
+      await this.notifyDecision(projectId)
+      return count
+    } finally {
+      pending.busy = false
     }
-    return count
   }
 
   private pruneUndos(): void {

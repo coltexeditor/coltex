@@ -15,6 +15,8 @@ function timed(fn: () => unknown, n = 3) {
   return samples.sort((a, b) => a - b)[n >> 1]!
 }
 
+const format = process.env.REVIEW_FORMAT ?? 'legacy'
+assert.ok(['legacy', 'modern', 'mixed'].includes(format), 'Invalid REVIEW_FORMAT')
 const doc = new Y.Doc()
 const text = doc.getText(TEXT_KEY)
 text.insert(0, 'x'.repeat(102400))
@@ -31,8 +33,13 @@ for (const [count, changes, comments] of [[1000,10,10], [15000,100,100], [45000,
   // All suggestions follow the edited region. Keep their identities stable.
   for (let i = changesMap(doc).size; i < changes; i++) {
     const at = 50000 + i * 120
+    const start = relPos(text, at, 0)
+    // These eight characters belong to one unedited, contiguous Yjs run.
+    const item = Y.createRelativePositionFromJSON(start).item!
+    const tracked = format === 'modern' || (format === 'mixed' && i % 2 === 0)
     changesMap(doc).set(String(i), { type: 'insert', userId: 'reader', ts: i,
-      start: relPos(text, at, 0), end: relPos(text, at + 8, -1) })
+      start, end: relPos(text, at + 8, -1),
+      ...(tracked ? { spans: [{ client: item.client, clock: item.clock, length: 8 }] } : {}) })
   }
   const anchor = { start: relPos(text, 0, 0), end: relPos(text, 10, -1) }
   for (let i = commentsMap(doc).size; i < comments; i++) commentsMap(doc).set(String(i), anchor)
@@ -64,7 +71,7 @@ for (const [count, changes, comments] of [[1000,10,10], [15000,100,100], [45000,
   assert.ok(checkSuggestionUpdate(doc, Y.encodeStateAsUpdate(copy, Y.encodeStateVector(doc)), 'reader'))
   assert.deepEqual(Y.encodeStateAsUpdate(doc), encoded)
   copy.destroy()
-  const result = { count, items, deleted, changes, comments, bytes: encoded.length, baseline, resolve,
+  const result = { format, count, items, deleted, changes, comments, bytes: encoded.length, baseline, resolve,
     speedup: baseline / resolve, edit, validation, encode: timed(() => Y.encodeStateAsUpdate(doc)) }
   console.log(JSON.stringify(result, (_, n) => typeof n === 'number' ? +n.toFixed(3) : n))
   if (count === 45000 && process.argv.includes('--verify')) assert.ok(result.speedup >= 10, 'Expected at least 10x faster resolution')

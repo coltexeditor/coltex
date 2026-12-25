@@ -5,7 +5,7 @@ import { eachLimit, METADATA_BATCH_BYTES, METADATA_BATCH_FILES, METADATA_SOURCE,
 import { TEXT_KEY } from '../collab/server.ts'
 import { requireUser } from '../auth/fastify.ts'
 import type { Deps } from '../deps.ts'
-import { BadRequestError, NotFoundError } from '../errors.ts'
+import { BadRequestError, NotFoundError, UnauthorizedError } from '../errors.ts'
 import { cleanPath, isTextPath } from '../storage/paths.ts'
 
 const IdParams = z.object({ id: ProjectId })
@@ -152,6 +152,7 @@ export const fileRoutes: FastifyPluginAsyncZod<Deps> = async (app, { projects, s
       const { id } = req.params
       const user = requireUser(req)
       await projects.requireAccess(id, user.id, 'editor')
+      if (!req.sessionId) throw new UnauthorizedError()
       // A bulk change: keep the state before it as a version of its own.
       await history.checkpoint(id)
       const { files } = await store.listTree(id)
@@ -166,7 +167,7 @@ export const fileRoutes: FastifyPluginAsyncZod<Deps> = async (app, { projects, s
         }
         const docId = await collab.resolveDoc(id, path)
         const edits = [...file.edits].sort((a, b) => b.from - a.from)
-        const done = await collab.editDoc(id, docId, user.id, doc => {
+        const done = await collab.editDoc(id, docId, { userId: user.id, sessionId: req.sessionId, minRole: 'editor' }, doc => {
           const ytext = doc.getText(TEXT_KEY)
           const text = ytext.toString()
           if (file.revision !== undefined && searchRevision(text, existing.get(path)) !== file.revision) return 0

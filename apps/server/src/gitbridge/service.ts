@@ -45,7 +45,7 @@ export type GitRequest = {
 }
 
 /** What a token lets its holder do: act as this person, perhaps only reading, perhaps only in some projects. */
-export type TokenGrant = { userId: string; readOnly: boolean; projectIds: string[] | null }
+export type TokenGrant = { tokenId: string; userId: string; readOnly: boolean; projectIds: string[] | null }
 
 /** Whether a token reaches this project (its list, if it has one; the person's role is checked separately). */
 export const grantReaches = (grant: TokenGrant, projectId: string) => !grant.projectIds || grant.projectIds.includes(projectId)
@@ -156,7 +156,16 @@ export class GitBridgeService {
     if (!row.lastUsedAt || Date.now() - row.lastUsedAt.getTime() > 60_000) {
       await this.db.update(gitTokens).set({ lastUsedAt: new Date() }).where(eq(gitTokens.id, row.id))
     }
-    return { userId: row.userId, readOnly: row.readOnly, projectIds: row.projectIds }
+    return { tokenId: row.id, userId: row.userId, readOnly: row.readOnly, projectIds: row.projectIds }
+  }
+
+  async canWriteMcp(grant: TokenGrant, projectId: string): Promise<boolean> {
+    const [match] = await this.db.select({ token: gitTokens, banned: user.banned }).from(gitTokens)
+      .innerJoin(user, eq(user.id, gitTokens.userId)).where(eq(gitTokens.id, grant.tokenId))
+    const row = match?.token
+    return !!row && !match.banned && row.userId === grant.userId && row.uses.includes('mcp') &&
+      !row.readOnly && (!row.expiresAt || row.expiresAt.getTime() > Date.now()) &&
+      (!row.projectIds || row.projectIds.includes(projectId))
   }
 
   // --- repositories ----------------------------------------------------------

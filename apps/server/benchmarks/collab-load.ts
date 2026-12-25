@@ -115,7 +115,7 @@ async function connect(cookie: string, projectId: string, docId: string, group: 
 // Seed each document before measuring or connecting the active writers.
 if (REVIEWERS && EXISTING) {
   for (const target of docGroups) {
-    await t.collab.editDoc(target.projectId, target.docId, ownerId, doc => {
+    await t.collab.editDoc(target.projectId, target.docId, { userId: ownerId, internal: true }, doc => {
       const length = doc.getText(TEXT_KEY).length
       if (length < EXISTING + 2) throw new Error('Document too short for the requested replacements')
       const edits = Array.from({ length: EXISTING }, (_, i) => {

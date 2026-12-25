@@ -1,6 +1,7 @@
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod'
 import { z } from 'zod'
 import { ChangeDecisionBody, ChangeDecisionResult, CreateThreadBody, MessageBody, ProjectId, ReviewState, TrackChangesState } from '@coltex/shared'
+import { UnauthorizedError } from '../errors.ts'
 import { requireUser } from '../auth/fastify.ts'
 import type { Deps } from '../deps.ts'
 
@@ -18,7 +19,8 @@ export const reviewRoutes: FastifyPluginAsyncZod<Deps> = async (app, { projects,
   const actor = async (projectId: string, req: Parameters<typeof requireUser>[0], minRole: 'viewer' | 'reviewer' | 'editor' = 'viewer') => {
     const userId = requireUser(req).id
     const { role } = await projects.requireAccess(projectId, userId, minRole)
-    return { userId, role }
+    if (!req.sessionId) throw new UnauthorizedError()
+    return { userId, role, sessionId: req.sessionId }
   }
 
   app.get('/projects/:id/review', { schema: { params: IdParams, response: { 200: ReviewState } } }, async req => {

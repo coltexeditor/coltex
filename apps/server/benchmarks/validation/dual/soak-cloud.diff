@@ -1,0 +1,134 @@
+--- apps/server/benchmarks/validation/run-soak.ts
++++ apps/server/benchmarks/validation/soak-cloud.ts
+@@ -26,7 +26,64 @@
+ if (linuxHost && (process.platform !== 'linux' || process.env.DOCKER_HOST || process.env.DOCKER_CONTEXT ||
+     process.env.VAL_CGROUP_PARENT || !flags.instance || !process.env.POSTGRES_PASSWORD || !process.env.VALKEY_PASSWORD)) {
+   throw new Error('Linux host runs require local Docker, an explicit disposable instance and separate test passwords')
++}
++
++// Linux-only handoff. Require a fresh stage created by the local wrapper.
++const stageId = process.env.CT_STAGE_ID ?? ''
++if (!linuxHost || !/^ct[a-f0-9]{12}$/.test(stageId)) throw Error('Use the dedicated Linux stage wrapper')
++const role = process.env.CT_ROLE
++if (role !== 'small' && role !== 'large') throw Error('Missing host role')
++const small = role === 'small'
++const dataPath = process.env.VAL_DATA_DIR ?? ''
++if (!path.isAbsolute(dataPath) || !dataPath.endsWith('/' + stageId + '/stack')) throw Error('Unexpected data location')
++const parent = process.env.CT_PARENT || ''
++if (parent && ![stageId + '.slice', '/' + stageId + '.slice'].includes(parent)) throw Error('Unexpected cgroup')
++const groupPath = '/sys/fs/cgroup/' + stageId + '.slice'
++async function readGroup(cpus: number, gib: number) {
++  const read = async (k: string) => (await fs.readFile(groupPath + '/' + k, 'utf8')).trim()
++  const values = (s: string) => Object.fromEntries(s.split('\n').map(row => row.split(/\s+/)))
++  const events = values(await read('memory.events')), cpu = values(await read('cpu.stat'))
++  const cpuMax = await read('cpu.max'), memoryMax = await read('memory.max')
++  const result = {
++    cpuMax, memoryMax, memoryCurrent: Number(await read('memory.current')), memoryPeak: Number(await read('memory.peak')),
++    memoryEvents: { oom_kill: Number(events.oom_kill), oom: Number(events.oom), max: Number(events.max) },
++    pids: Number(await read('pids.current')), cpuUsec: Number(cpu.usage_usec), nrThrottled: Number(cpu.nr_throttled),
++    throttledUsec: Number(cpu.throttled_usec), swapCurrent: Number(await read('memory.swap.current')), swapMax: await read('memory.swap.max'),
++  }
++  if (cpuMax !== cpus * 100000 + ' 100000' || memoryMax !== String(gib * 1024 ** 3) ||
++      !result.memoryCurrent || !result.memoryPeak || !result.pids || !Number.isFinite(result.cpuUsec) ||
++      !Number.isFinite(result.nrThrottled) || result.memoryEvents.oom !== 0 || result.memoryEvents.oom_kill !== 0)
++    throw Error('Invalid budget or OOM: ' + JSON.stringify(result))
++  return result
++}
++async function verifyRuntime(target: ReturnType<typeof valEnv>, cpus: number, gib: number, slots: number | null) {
++  const compiler = containerName(target, 'compiler')
++  const { stdout } = await docker(['inspect','-f','{{.HostConfig.NanoCpus}} {{.HostConfig.Memory}} {{.Image}}',compiler])
++  const [cores, bytes, compilerId] = stdout.trim().split(' ')
++  const serverId = (await docker(['inspect','-f','{{.Image}}',containerName(target,'server')])).stdout.trim()
++  const postgresId = (await docker(['inspect','-f','{{.Image}}',containerName(target,'postgres')])).stdout.trim()
++  const valkeyId = (await docker(['inspect','-f','{{.Image}}',containerName(target,'valkey')])).stdout.trim()
++  if (postgresId !== process.env.CT_POSTGRES_ID || valkeyId !== process.env.CT_VALKEY_ID) throw Error('Infrastructure image mismatch')
++  if (Number(cores) !== cpus * 1e9 || Number(bytes) !== gib * 1024 ** 3 || compilerId !== process.env.CT_COMPILER_ID ||
++      serverId !== process.env.CT_SERVER_ID) throw Error('Candidate image or compiler limits differ')
++  const desired = slots === null ? 'up to ' + cpus + ' builds at once' : 'concurrency=' + slots
++  let ready = ''
++  await waitFor(async () => {
++    const logs = await docker(['logs',compiler])
++    ready = (logs.stdout + logs.stderr).split('\n').find(l => l.includes('[compiler] ready,')) ?? ''
++    return ready.trim().endsWith(desired)
++  }, 'expected compiler startup: ' + desired, {timeoutMs:30000,intervalMs:500})
++  if (parent) {
++    for (const name of ['server','compiler','valkey','postgres'] as const) {
++      const pid = (await docker(['inspect','-f','{{.State.Pid}}',containerName(target,name)])).stdout.trim()
++      if (!/^\d+$/.test(pid) || !(await fs.readFile('/proc/' + pid + '/cgroup','utf8')).includes('0::/' + stageId + '.slice/'))
++        throw Error('Service outside measured parent: ' + name)
++    }
++  }
++  return {role, cpus, gib, slots:slots ?? 'auto', ready:ready.trim(), serverId, compilerId, postgresId, valkeyId, parent:parent || null}
+ }
++
++if (parent || flags.instance !== stageId || flags.resume || flags.cleanup || flags['webdav-container'] !== 'true') throw Error('Use fresh isolated stages')
+ const durationSec = Number(flags.duration ?? 900)
+ const releaseSec = Number(flags['release-seconds'] ?? 0)
+ const sampleSec = Number(flags['sample-seconds'] ?? 15)
+@@ -40,7 +94,7 @@
+ if (!/^[a-z0-9-]{1,24}$/.test(suffix)) throw new Error('Invalid isolated instance name')
+ const instance = 'coltex-soak-' + suffix
+ const helper = instance + '-reader'
+-const env = valEnv({ project: instance, dataDir: '/tmp/' + instance, httpPort: Number(flags.port ?? 3808), pgPort: Number(flags.pg ?? 5456), valkeyPort: Number(flags.redis ?? 6406) })
++const env = valEnv({ project: instance, dataDir: dataPath, httpPort: Number(flags.port ?? 3808), pgPort: Number(flags.pg ?? 5456), valkeyPort: Number(flags.redis ?? 6406) })
+ const slice = '/' + instance + '-budget'
+ if (![durationSec, sampleSec, switchSec].every(n => Number.isSafeInteger(n) && n > 0) || !Number.isSafeInteger(releaseSec) || releaseSec < 0) throw new Error('Invalid test duration')
+ const privateState = async (state: unknown) => {
+@@ -50,7 +104,7 @@
+ }
+ const sliceTool = path.resolve('apps/server/benchmarks/validation/cgroup-slice.sh')
+ const composeEnv = {
+-  VAL_SOAK_METRICS: '1', VAL_CGROUP_PARENT: linuxHost ? '' : slice, VAL_COMPILER_CPUS: '2', VAL_COMPILER_MEMORY: '4g', VAL_COMPILE_CONCURRENCY: '1', VAL_COMPILE_TIMEOUT: '60',
++  VAL_SOAK_METRICS: '1', VAL_CGROUP_PARENT: '', VAL_COMPILER_CPUS: small ? '2' : '4', VAL_COMPILER_MEMORY: small ? '4g' : '8g', VAL_COMPILE_CONCURRENCY: small ? '1' : '', VAL_COMPILE_TIMEOUT: '60',
+ }
+ const restoreUser = (u: any): User => {
+   const jar: CookieJar = new Map(u.jar)
+@@ -127,7 +181,6 @@
+ type State = any
+ async function seed(): Promise<State> {
+   if (linuxHost) await fs.mkdir(env.dataDir, { mode: 0o700 })
+-  await compose(env, ['down', '-v', '--remove-orphans'], { allowFailure: true, env: composeEnv, timeout: 90_000 })
+   if (!linuxHost) await fs.rm(env.dataDir, { recursive: true, force: true })
+   const dirs = [env.dataDir, path.join(env.dataDir, 'data'), path.join(env.dataDir, 'data', 'projects'), path.join(env.dataDir, 'data', 'outputs')]
+   for (const p of dirs) await fs.mkdir(p, { recursive: true })
+@@ -288,7 +341,8 @@
+     state = await seed()
+   }
+   state.instance = instance
+-  const initialServices = await inspectBudget(env, linuxHost ? null : slice)
++  const runtime = await verifyRuntime(env, small ? 2 : 4, small ? 4 : 8, small ? 1 : null)
++  const initialServices = await inspectBudget(env, parent || null)
+   await privateState(state)
+   const admin = restoreUser(state.admin), owner = restoreUser(state.owner)
+   const editors = state.editors.map(restoreUser), reviewers = state.reviewers.map(restoreUser), viewers = state.viewers.map(restoreUser)
+@@ -693,10 +747,10 @@
+   const sampleOne = async (phase: string) => {
+     const now = Date.now()
+     const host = linuxHost ? await readHost() : undefined
+-    const cg = linuxHost ? null : await readSlice().catch(() => null)
++    const cg = parent ? await readGroup(2,4) : null
+     const stats = await json<any>(env, admin.jar, 'GET', '/admin/stats', undefined, { signal: AbortSignal.timeout(5000) })
+       .catch(err => { recordError(`stats sample ${now}: ${String(err).slice(0, 120)}`); return null })
+-    const unchangedServices = await inspectBudget(env, linuxHost ? null : slice) === initialServices
++    const unchangedServices = await inspectBudget(env, parent || null) === initialServices
+     const fdOut = await docker(['exec', containerName(env, 'server'), 'sh', '-c', 'ls /proc/1/fd 2>/dev/null | wc -l'], { allowFailure: true })
+     const compilerProcs = await docker(['exec', containerName(env, 'compiler'), 'sh', '-c', 'find /proc -maxdepth 1 -type d -name "[0-9]*" | wc -l'], { allowFailure: true })
+     const diskOut = await docker(['exec', containerName(env, 'server'), 'sh', '-c', 'du -sk /data/projects /data/history /data/outputs /data/git-bridge /data/cache 2>/dev/null'], { allowFailure: true })
+@@ -823,7 +877,7 @@
+   const distinctUsers = new Set([owner, ...viewers, ...editors, ...reviewers].map(u => u.id)).size
+   const summary = {
+     halfHours: Object.fromEntries([...series].map(([name, a]) => [name, a.halfHours()])),
+-    initialHost, scope: linuxHost ? 'linux-host' : 'shared-cgroup',
++    initialHost, runtime, scope: 'linux-host',
+     expectSchedule, scheduledBackups, distinctUsers,
+     ok: !interrupted && dav.files.size === Math.min(3, counters.backups + scheduledBackups) && distinctUsers === 20 && (!expectSchedule || scheduledBackups === 1) && (durationSec <= 30 ? counters.backups === 0 : durationSec <= 600 ? counters.backups === 1 : counters.backups > 0) &&
+       samples.filter(s => s.phase === 'soak' || s.phase === 'start').length >= Math.floor(durationSec / sampleSec) &&
+@@ -839,7 +893,7 @@
+       counters.savesExpected === saveAgg.n && counters.savesTimedOut === 0 && counters.savesReadErrors === 0 &&
+       counters.wsDelivered === counters.wsTokens && counters.compileFailures === 0 && counters.compilesVerified > 0 &&
+       counters.httpErrors === 0 && counters.snapshotErrors === 0 && counters.backupErrors === 0 &&
+-      samples.every(s => s.unchangedServices && (linuxHost
++      samples.every(s => s.unchangedServices && (!parent || (s.cgroup?.memoryEvents?.oom_kill === 0 && s.cgroup?.memoryMax === '4294967296' && s.cgroup?.cpuMax === '200000 100000')) && (linuxHost
+         ? s.host?.oomKills === initialHost?.oomKills && s.host.memoryCurrent > 0 && s.host.cores === initialHost?.cores
+         : s.cgroup?.memoryEvents?.oom_kill === 0 &&
+         s.cgroup.memoryCurrent > 0 && s.cgroup.cpuMax === '200000 100000' && s.cgroup.memoryMax === '4294967296') &&

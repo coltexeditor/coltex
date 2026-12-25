@@ -9,7 +9,7 @@ import { findEditTarget, type MatchKind } from '../ai/match.ts'
 import { applyTextDiff } from '../collab/text-diff.ts'
 import { projects as projectsTable } from '../db/schema.ts'
 import type { Deps } from '../deps.ts'
-import { BadRequestError, HttpError, NotFoundError } from '../errors.ts'
+import { BadRequestError, ForbiddenError, HttpError, NotFoundError } from '../errors.ts'
 import { grantReaches, type TokenGrant } from '../gitbridge/service.ts'
 import { deletePath, movePath } from '../projects/file-ops.ts'
 import { buildProject } from '../routes/compile.ts'
@@ -25,11 +25,11 @@ const CALLS_PER_MINUTE = 240
 
 export type McpDeps = Pick<
   Deps,
-  'db' | 'ai' | 'projects' | 'store' | 'collab' | 'history' | 'review' | 'queue' | 'builds' | 'linkedFiles' | 'references'
+  'db' | 'gitBridge' | 'ai' | 'projects' | 'store' | 'collab' | 'history' | 'review' | 'queue' | 'builds' | 'linkedFiles' | 'references'
 > & { outputsDir: string; version: string }
 
 /** Someone's agent in one project: the person's AI permission capped by their role there (null: read and comment). */
-type Caller = { projectId: string; userId: string; project: ProjectMeta; role: ProjectRole; permission: AiPermission | null }
+type Caller = { grant: TokenGrant; projectId: string; userId: string; project: ProjectMeta; role: ProjectRole; permission: AiPermission | null }
 
 type Tool = {
   name: string
@@ -149,7 +149,7 @@ export class McpService {
     if (found.length > 1) throw new BadRequestError(`Several projects are named “${wanted}”; use the id from list_projects (${found.map(p => p.id).join(', ')})`)
     if (!found[0]) throw new NotFoundError(`There is no project “${wanted}”; list_projects shows yours`)
     const { project, role } = await this.deps.projects.requireAccess(found[0].id, userId, 'viewer')
-    return { projectId: project.id, userId, project, role, permission: permissionInProject(await this.deps.ai.permission(userId), role) }
+    return { grant, projectId: project.id, userId, project, role, permission: permissionInProject(await this.deps.ai.permission(userId), role) }
   }
 
   // --- protocol --------------------------------------------------------------
@@ -290,13 +290,26 @@ export class McpService {
     if (tracked) await this.deps.collab.reviewChanged(caller.projectId)
   }
 
+  private writer(caller: Caller, tracked?: boolean) {
+    const { userId, projectId, grant } = caller
+    return { userId, role: caller.role, authorize: async (role: ProjectRole) => {
+      if (tracked !== undefined) {
+        const permission = permissionInProject(await this.deps.ai.permission(userId), role)
+        if (permission === null || (!tracked && await this.tracked({ ...caller, role, permission }))) {
+          throw new ForbiddenError('Editing permissions changed. Reload the file before trying again.')
+        }
+      }
+      if (!await this.deps.gitBridge.canWriteMcp(grant, projectId)) throw new ForbiddenError('Token access changed')
+    } }
+  }
+
   /** Change an existing text file's live document, as suggestions or directly. */
   private async changeDoc<T>(caller: Caller, p: string, change: (text: string) => { edits: TextEdit[]; target?: string; result: T }): Promise<T> {
     await this.readText(caller.projectId, p) // NotFound for a missing file
     const tracked = await this.tracked(caller)
     await this.beforeWrite(caller)
     const docId = await this.deps.collab.resolveDoc(caller.projectId, p)
-    const result = await this.deps.collab.editDoc(caller.projectId, docId, caller.userId, doc => {
+    const result = await this.deps.collab.editDoc(caller.projectId, docId, this.writer(caller, tracked), doc => {
       const ytext = doc.getText(TEXT_KEY)
       const { edits, target, result } = change(ytext.toString())
       if (!edits.length) return result
@@ -482,7 +495,7 @@ export class McpService {
           })
           if (!anchor) throw new NotFoundError(`${p} does not exist`)
           if ('error' in anchor) throw new BadRequestError(matchProblem(anchor.error, 'quote', p, 'count' in anchor ? anchor.count : undefined))
-          const id = await d.review.createThread(caller.projectId, { userId: caller.userId, role: caller.role }, { docId, start: anchor.start, end: anchor.end, content: comment })
+          const id = await d.review.createThread(caller.projectId, this.writer(caller), { docId, start: anchor.start, end: anchor.end, content: comment })
           return `Added comment ${id} at ${p}:${anchor.line}.`
         },
       },

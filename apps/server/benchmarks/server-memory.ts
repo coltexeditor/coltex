@@ -138,7 +138,7 @@ try {
       const path = `review${i}.tex`
       await t.store.writeFile(projectId, path, `Review document ${i}\n`.repeat(80))
       const id = await docId(path)
-      const anchor = await t.collab.editDoc(projectId, id, author, doc => {
+      const anchor = await t.collab.editDoc(projectId, id, { userId: author, internal: true }, doc => {
         const ytext = doc.getText(TEXT_KEY)
         if (i % 2) return { start: relPos(ytext, 0, 0), end: relPos(ytext, 5, -1) }
         applyTrackedEdits(doc, [{ fromA: 0, toA: 0, insert: 'New ' }], author, Date.now())

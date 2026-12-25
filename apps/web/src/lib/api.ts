@@ -111,6 +111,7 @@ export const UNAUTHORIZED_EVENT = 'coltex:unauthorized'
 
 export class ApiError extends Error {
   readonly status: number
+  reviewOutcome?: { applied: boolean; undoId?: string }
   constructor(status: number, message: string) {
     super(message)
     this.status = status
@@ -134,7 +135,11 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
     const body = await res.json().catch(() => ({}))
     if (res.status === 401) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT))
     // Error messages are shown as the server sent them (English), in every interface language.
-    throw new ApiError(res.status, (body as { error?: string }).error ?? `${res.status} ${res.statusText}`)
+    const error = new ApiError(res.status, (body as { error?: string }).error ?? `${res.status} ${res.statusText}`)
+    if (res.status === 503 && body?.reviewOutcome === 'uncertain') {
+      error.reviewOutcome = { applied: body.applied === true, undoId: typeof body.undoId === 'string' ? body.undoId : undefined }
+    }
+    throw error
   }
   if (res.status === 204 || res.status === 205) return undefined as T
   if (res.status === 201) {

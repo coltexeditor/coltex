@@ -433,9 +433,50 @@ describe('review: comments and tracked changes', () => {
     const decision = (await api(reviewer, 'POST', '/review/changes/reject', { ids: [theirs.id] })).json()
     assert.equal(decision.count, 1)
     assert.equal((await api(owner, 'PATCH', `/members/${revId}`, { role: 'reviewer' })).statusCode, 204)
-    assert.equal((await api(reviewer, 'POST', '/review/changes/undo', { undoId: decision.undoId })).statusCode, 403)
+    // Changing access invalidates the handle even if the editor role returns.
+    const previous = () => api(reviewer, 'POST', '/review/changes/undo', { undoId: decision.undoId })
+    assert.equal((await previous()).statusCode, 404)
+    assert.equal((await api(owner, 'DELETE', '/members/' + revId)).statusCode, 204)
+    assert.equal((await previous()).statusCode, 404)
+    await api(owner, 'POST', '/members', { email: 'rev@lab.test', role: 'editor' })
+    assert.equal((await previous()).statusCode, 404)
     // Clean up: drop the suggestion so later tests start from the plain text.
     await api(owner, 'POST', '/review/changes/reject', {})
+  })
+
+  test('cross-file undo conflicts leave both files intact and do not consume the handle', async () => {
+    const ids: string[] = []
+    for (const file of ['one.tex', 'two.tex']) {
+      await t.store.writeFile(projectId, file, 'a')
+      const id = await t.collab.resolveDoc(projectId, file)
+      ids.push(id)
+      await t.collab.editDoc(projectId, id, { userId: 'owner', internal: true }, doc => {
+        applyTrackedEdits(doc, [{ fromA: 0, toA: 0, insert: 'Y' }], 'owner', 1)
+        applyTrackedEdits(doc, [{ fromA: 1, toA: 2, insert: 'Z' }], 'owner', 2)
+      })
+    }
+    const result = await api(owner, 'POST', '/review/changes/reject', {})
+    assert.equal(result.statusCode, 200, result.body)
+    const { undoId, count } = result.json()
+    assert.equal(count, 4)
+    const undo = () => api(owner, 'POST', '/review/changes/undo', { undoId })
+    await t.collab.editDoc(projectId, ids[1]!, { userId: 'owner', internal: true }, doc => doc.getText(TEXT_KEY).insert(0, 'Q'))
+    for (let n = 0; n < 2; n++) assert.equal((await undo()).statusCode, 409)
+    for (const [i, name] of ['one.tex', 'two.tex'].entries()) {
+      const expected = i ? 'Qa' : 'a'
+      assert.equal((await t.store.readFile(projectId, name)).toString(), expected)
+      const doc = new Y.Doc()
+      Y.applyUpdate(doc, (await new DocService(t.db).get(ids[i]!))!.state!)
+      assert.equal(doc.getText(TEXT_KEY).toString(), expected)
+      assert.equal(changesMap(doc).size, 0)
+    }
+    await t.collab.editDoc(projectId, ids[1]!, { userId: 'owner', internal: true }, doc => doc.getText(TEXT_KEY).delete(0, 1))
+    const attempts = await Promise.all([undo(), undo()])
+    assert.deepEqual(attempts.map(r => r.statusCode).sort(), [200, 404])
+    assert.equal(attempts.find(r => r.statusCode === 200)!.json().count, 4)
+    for (const file of ['one.tex', 'two.tex']) {
+      assert.equal((await t.store.readFile(projectId, file)).toString(), 'YZ')
+    }
   })
 
   test('deleting the file deletes its comment threads', async () => {

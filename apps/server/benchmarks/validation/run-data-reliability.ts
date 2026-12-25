@@ -3,11 +3,12 @@
 // offline rejoin, comments/tracked changes, history restore and Git integrity.
 // Does not modify production business code or the preview stack.
 import fs from 'node:fs/promises'
+import { legacyUpdates } from '../../../../packages/review/test/legacy-updates.ts'
 import path from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import * as Y from 'yjs'
-import { relPos, TEXT_KEY, applyTrackedEdits, changesMap, commentsMap, resolveReview } from '@coltex/review'
+import { baseText, relPos, TEXT_KEY, applyTrackedEdits, changesMap, commentsMap, resolveReview } from '@coltex/review'
 import {
   addMember, api, applyReviewTrackedEdit, commitHistory, compile, connectCollab, createCommentFromDoc, createProject,
   diskExists, getFile, historyVersions, inviteUser, json, makeArticle, makeText, newJar, openPg, parseFlags,
@@ -39,10 +40,11 @@ async function waitUnsynced(provider: any, timeoutMs = 15_000) {
 
 async function main() {
   const admin = await setupAdmin(env)
-  const owner = await inviteUser(env, admin, 'owner@validation.test', 'Correct-horse-2', { name: 'Owner' })
-  const editor = await inviteUser(env, admin, 'editor@validation.test', 'Correct-horse-3', { name: 'Editor' })
-  const reviewer = await inviteUser(env, admin, 'reviewer@validation.test', 'Correct-horse-4', { name: 'Reviewer' })
-  const viewer = await inviteUser(env, admin, 'viewer@validation.test', 'Correct-horse-5', { name: 'Viewer' })
+  const runId = Date.now()
+  const owner = await inviteUser(env, admin, 'owner+' + runId + '@validation.test', 'Correct-horse-2', { name: 'Owner' })
+  const editor = await inviteUser(env, admin, 'editor+' + runId + '@validation.test', 'Correct-horse-3', { name: 'Editor' })
+  const reviewer = await inviteUser(env, admin, 'reviewer+' + runId + '@validation.test', 'Correct-horse-4', { name: 'Reviewer' })
+  const viewer = await inviteUser(env, admin, 'viewer+' + runId + '@validation.test', 'Correct-horse-5', { name: 'Viewer' })
   const pg = await openPg(env)
 
   try {
@@ -337,7 +339,6 @@ async function main() {
     const reviewerClient = await connectCollab(env, reviewer.cookie(), reviewProject, reviewDoc)
     await waitUnsynced(ownerClient.provider)
     await waitUnsynced(reviewerClient.provider)
-    const baseText = ownerClient.text.toString()
     const commentThread = await createCommentFromDoc(env, owner.jar, reviewProject, reviewDoc, 'Validate comment anchor', 0, 8, ownerClient.doc)
     // Insert tracked suggestion by reviewer at offset 50.
     applyTrackedEdits(reviewerClient.doc, [{ fromA: 50, toA: 50, insert: 'REVIEWER_SUGGESTION_1' }], reviewer.id, Date.now())
@@ -375,6 +376,128 @@ async function main() {
     check('comment anchor shifts and tracked change accept/reject/undo stay consistent', reviewMatches && accept.count === 1 && reject.count === 1 && undo?.count === 1 && proposalOk && commentPersist && afterUndoReview.changes.length === 1, report.sections.reviewFlow)
     await ownerClient.close()
     await reviewerClient.close()
+    // Simulate an unopened pre-upgrade document. Seed only this fixture's
+    // newly resolved row, before any client has established a live identity.
+    for (const kind of ['left', 'interleaved'] as const) {
+      const legacy = new Y.Doc()
+      Y.applyUpdate(legacy, Buffer.from(legacyUpdates[kind], 'base64'))
+      const originalText = legacy.getText(TEXT_KEY).toString()
+      for (const [key, rec] of changesMap(legacy)) changesMap(legacy).set(key, { ...rec, userId: reviewer.id })
+      const bytes = Buffer.from(Y.encodeStateAsUpdate(legacy))
+      const pid = await createProject(env, owner.jar, 'Old client ' + kind, { 'main.tex': originalText })
+      await addMember(env, owner, pid, reviewer, 'reviewer')
+      const file = await resolveDoc(env, owner.jar, pid, 'main.tex')
+      const prefix = '/projects/' + pid + '/review'
+      await pg.query('update project_docs set state=$1 where id=$2 and project_id=$3', [bytes, file, pid])
+      const read = async () => (await json<any>(env, owner.jar, 'GET', prefix)).changes
+      const visible = await read()
+      const preserved = bytes.equals((await pg.query('select state from project_docs where id=$1', [file])).rows[0].state)
+      const ids = resolveReview(legacy).changes.map(c => c.id)
+      const withdraw = (change: string) => json<any>(env, reviewer.jar, 'POST', prefix + '/changes/reject', { docId: file, ids: [change] })
+      if (ids[1] && (await withdraw(ids[1])).count !== 1) throw new Error('Independent withdrawal failed')
+      const accepted = await json<any>(env, owner.jar, 'POST', prefix + '/changes/accept', { docId: file, ids: [ids[0]] })
+      const restored = await json<any>(env, owner.jar, 'POST', prefix + '/changes/undo', { undoId: accepted.undoId })
+      const withdrawn = await withdraw(ids[0]!)
+      await waitFor(async () => (await readDiskFile(env, pid, 'main.tex')).toString() === 'a', 'withdrawal persisted')
+      const stored = new Y.Doc()
+      Y.applyUpdate(stored, (await pg.query('select state from project_docs where id=$1', [file])).rows[0].state)
+      check('legacy ' + kind + ' independent withdrawal, acceptance and undo',
+        preserved && visible.length === ids.length && accepted.count === 1 && restored.count === 1 && withdrawn.count === 1 &&
+        !(await read()).length && baseText(stored) === 'a' && stored.getText(TEXT_KEY).toString() === 'a' && !changesMap(stored).size)
+      legacy.destroy()
+      stored.destroy()
+    }
+    for (const kind of ['mixed', 'broken', 'zero', 'rewritten', 'cross', 'reverse', 'unrelated'] as const) {
+      const collapsed = ['cross', 'reverse', 'unrelated'].includes(kind)
+      const expected = collapsed ? 'a' : kind === 'rewritten' ? 'YQZWa' : 'YQZa'
+      const id = await createProject(env, owner.jar, 'Legacy ' + kind, { 'main.tex': expected })
+      await addMember(env, owner, id, reviewer, 'reviewer')
+      const file = await resolveDoc(env, owner.jar, id, 'main.tex')
+      const d = new Y.Doc()
+      const text = d.getText(TEXT_KEY)
+      text.insert(0, 'YZa')
+      changesMap(d).set('old', { type: 'insert', userId: reviewer.id, ts: 1,
+        start: kind === 'broken' ? { item: { client: 0, clock: 999 } } : relPos(text, 0, 0),
+        end: kind === 'zero' ? relPos(text, 0, 0) : relPos(text, 2, -1) })
+      const peer = new Y.Doc()
+      if (collapsed) {
+        text.delete(0, 2)
+        text.insert(0, 'X')
+        if (kind === 'cross') {
+          Y.applyUpdate(peer, Y.encodeStateAsUpdate(d))
+          peer.getText(TEXT_KEY).insert(1, 'Y')
+          Y.applyUpdate(d, Y.encodeStateAsUpdate(peer))
+        } else {
+          if (kind === 'unrelated') d.getMap('other').set('separator', 1)
+          text.insert(1, 'Y')
+        }
+        changesMap(d).set('old', { type: 'insert', userId: reviewer.id, ts: 2,
+          start: relPos(text, kind === 'reverse' ? 1 : 0, 0), end: relPos(text, kind === 'reverse' ? 1 : 2, -1) })
+        text.delete(0, 2)
+      } else if (kind === 'rewritten') {
+        text.insert(1, 'Q')
+        text.insert(3, 'W')
+        changesMap(d).set('old', { type: 'insert', userId: reviewer.id, ts: 2,
+          start: relPos(text, 0, 0), end: relPos(text, 4, -1) })
+      } else {
+        Y.applyUpdate(peer, Y.encodeStateAsUpdate(d))
+        peer.getText(TEXT_KEY).insert(1, 'Q')
+        Y.applyUpdate(d, Y.encodeStateAsUpdate(peer))
+      }
+      const original = Buffer.from(Y.encodeStateAsUpdate(d))
+      d.destroy()
+      peer.destroy()
+      const seeded = await pg.query('update project_docs set state=$1 where id=$2 and project_id=$3', [original, file, id])
+      if (seeded.rowCount !== 1) throw new Error('Missing legacy fixture')
+      const prefix = '/projects/' + id + '/review'
+      const unchanged = async () => original.equals((await pg.query('select state from project_docs where id=$1', [file])).rows[0].state)
+      await json(env, owner.jar, 'GET', prefix)
+      const preserved = await unchanged()
+      const decide = async (op: string, jar: typeof owner.jar) => {
+        const res = await api(env, jar, 'POST', prefix + '/changes/' + op, { json: { docId: file, ids: ['old'] } })
+        await res.arrayBuffer()
+        return res.status
+      }
+      const reject = await decide('reject', reviewer.jar)
+      const accept = await decide('accept', owner.jar)
+      check('legacy ' + kind + ' proposal remains intact on read and conflicting decisions',
+        preserved && reject === 409 && accept === 409 && await unchanged() &&
+        await readSource(env, owner.jar, id, 'main.tex') === expected && (await readDiskFile(env, id, 'main.tex')).toString() === expected,
+        { preserved, reject, accept })
+      if (kind === 'mixed') {
+        const role = async (value: string) => {
+          const res = await api(env, owner.jar, 'PATCH', '/projects/' + id + '/members/' + reviewer.id, { json: { role: value } })
+          await res.arrayBuffer()
+          if (res.status !== 204) throw new Error('Failed to change test role')
+        }
+        await role('editor')
+        const live = await connectCollab(env, reviewer.cookie(), id, file)
+        try {
+          applyTrackedEdits(live.doc, [{ fromA: 3, toA: 3, insert: 'W' }], reviewer.id, 3)
+          await waitFor(async () => !live.provider.unsyncedChanges && (await readDiskFile(env, id, 'main.tex')).toString() === 'YQZWa',
+            'legacy extension persisted')
+        } finally { await live.close() }
+        await role('reviewer')
+        const status = await decide('reject', reviewer.jar)
+        const state = new Y.Doc()
+        Y.applyUpdate(state, (await pg.query('select state from project_docs where id=$1', [file])).rows[0].state)
+        check('editing before demotion cannot turn ordinary text into a withdrawable legacy proposal',
+          status === 409 && changesMap(state).size === 2 && changesMap(state).get('old')?.userId === reviewer.id &&
+          state.getText(TEXT_KEY).toString() === 'YQZWa' && await readSource(env, owner.jar, id, 'main.tex') === 'YQZWa' &&
+          (await readDiskFile(env, id, 'main.tex')).toString() === 'YQZWa', { status })
+        const other = [...changesMap(state).keys()].find(key => key !== 'old')
+        if (!other) throw Error('Missing independent proposal')
+        const separate = await json<any>(env, reviewer.jar, 'POST', prefix + '/changes/reject', { docId: file, ids: [other] })
+        await waitFor(async () => (await readDiskFile(env, id, 'main.tex')).toString() === 'YQZa', 'independent withdrawal')
+        const after = new Y.Doc()
+        Y.applyUpdate(after, (await pg.query('select state from project_docs where id=$1', [file])).rows[0].state)
+        check('independent withdrawal keeps the entire ambiguous legacy range',
+          separate.count === 1 && changesMap(after).size === 1 && changesMap(after).has('old') &&
+          after.getText(TEXT_KEY).toString() === 'YQZa' && await decide('reject', reviewer.jar) === 409)
+        after.destroy()
+        state.destroy()
+      }
+    }
     // Reject a merged insertion that straddles a hidden deletion. A matching
     // visible proposal after undo alone does not establish the original order.
     for (const all of [true, false]) {
@@ -406,6 +529,80 @@ async function main() {
       } finally { await peer.close() }
     }
 
+
+    // Each side starts with the same Yjs characters, then deletes offline.
+    for (const [value, left, right] of [['a', 1, 0], ['abcd', 2, 1], ['aa', 1, 1]] as const) {
+      const id = await createProject(env, owner.jar, 'Overlapping edits ' + value, { 'main.tex': value })
+      await addMember(env, owner, id, editor, 'editor')
+      const file = await resolveDoc(env, owner.jar, id, 'main.tex')
+      const live = await connectCollab(env, owner.cookie(), id, file)
+      const stale = new Y.Doc()
+      const offline = await connectCollabExistingDoc(env, editor.cookie(), id, file, stale)
+      await waitUnsynced(offline.provider)
+      offline.provider.destroy()
+      applyTrackedEdits(live.doc, [{ fromA: 0, toA: left, insert: '' }], owner.id, 1)
+      await waitUnsynced(live.provider)
+      applyTrackedEdits(stale, [{ fromA: right, toA: right + left, insert: '' }], editor.id, 2)
+      const peer = await connectCollabExistingDoc(env, editor.cookie(), id, file, stale)
+      try {
+        await waitFor(() => changesMap(live.doc).size === 2, 'both deletion records reach owner')
+        const before = baseText(live.doc)
+        const result = await json<any>(env, owner.jar, 'POST', '/projects/' + id + '/review/changes/reject', { docId: file })
+        await waitFor(async () => live.text.toString() === value && peer.text.toString() === value &&
+          await storedDocText(pg, file) === value && (await readDiskFile(env, id, 'main.tex')).toString() === value,
+          'original characters restored once')
+        const reopened = await connectCollab(env, owner.cookie(), id, file)
+        try {
+          check('offline deletions restore original identities once: ' + value,
+            before === value && result.count === 2 && !changesMap(reopened.doc).size &&
+            reopened.text.toString() === value && await readSource(env, owner.jar, id, 'main.tex') === value, { before, count: result.count })
+        } finally { await reopened.close() }
+      } finally { await peer.close(); await live.close() }
+    }
+
+    {
+      const id = await createProject(env, owner.jar, 'Conflicting undo', { 'main.tex': 'a', 'other.tex': 'b' })
+      await addMember(env, owner, id, editor, 'editor')
+      const file = await resolveDoc(env, owner.jar, id, 'main.tex')
+      const other = await resolveDoc(env, owner.jar, id, 'other.tex')
+      const a = await connectCollab(env, owner.cookie(), id, file)
+      const b = await connectCollab(env, editor.cookie(), id, file)
+      const c = await connectCollab(env, owner.cookie(), id, other)
+      const action = '/projects/' + id + '/review/changes/'
+      const decide = (op: string, body: object) => json<any>(env, owner.jar, 'POST', action + op, body)
+      try {
+        applyTrackedEdits(a.doc, [{ fromA: 0, toA: 0, insert: 'Y' }], owner.id, 1)
+        applyTrackedEdits(a.doc, [{ fromA: 1, toA: 2, insert: 'Z' }], owner.id, 2)
+        applyTrackedEdits(c.doc, [{ fromA: 0, toA: 0, insert: 'X' }], owner.id, 3)
+        await Promise.all([waitUnsynced(a.provider), waitUnsynced(c.provider)])
+        const decision = await decide('reject', {})
+        await waitFor(() => b.text.toString() === 'a' && !changesMap(b.doc).size && c.text.toString() === 'b', 'bulk decision')
+        applyTrackedEdits(b.doc, [{ fromA: 0, toA: 0, insert: 'Q' }], editor.id, 4)
+        await waitFor(() => a.text.toString() === 'Qa', 'intervening proposal')
+        const undo = { undoId: decision.undoId }
+        const conflict = await api(env, owner.jar, 'POST', action + 'undo', { json: undo })
+        await waitFor(async () => await storedDocText(pg, file) === 'Qa' && await storedDocText(pg, other) === 'b', 'unchanged after conflict')
+        const untouched = a.text.toString() === 'Qa' && b.text.toString() === 'Qa' && c.text.toString() === 'b' &&
+          (await readDiskFile(env, id, 'main.tex')).toString() === 'Qa' && (await readDiskFile(env, id, 'other.tex')).toString() === 'b'
+        await decide('reject', { docId: file })
+        const retry = await decide('undo', undo)
+        await waitFor(() => a.text.toString() === 'YZ' && b.text.toString() === 'YZ' && c.text.toString() === 'Xb', 'whole undo retry')
+        check('cross-file undo is atomic on conflict and retryable', decision.count === 3 && conflict.status === 409 &&
+          untouched && retry.count === 3 && await storedDocText(pg, file) === 'YZ' && await storedDocText(pg, other) === 'Xb',
+          { status: conflict.status, untouched, restored: retry.count })
+        const [ins, del] = resolveReview(a.doc).changes
+        const first = await decide('reject', { docId: file, ids: [ins!.id] })
+        const second = await decide('reject', { docId: file, ids: [del!.id] })
+        const blocked = await api(env, owner.jar, 'POST', action + 'undo', { json: { undoId: first.undoId } })
+        const intact = await storedDocText(pg, file) === 'a'
+        await decide('undo', { undoId: second.undoId })
+        await decide('undo', { undoId: first.undoId })
+        await waitFor(() => a.text.toString() === 'YZ' && b.text.toString() === 'YZ', 'dependent undos')
+        check('dependent decisions can be undone in reverse order after conflict', blocked.status === 409 && intact &&
+          await storedDocText(pg, file) === 'YZ' && baseText(a.doc) === 'a' && changesMap(b.doc).size === 2,
+          { status: blocked.status, intact })
+      } finally { await a.close(); await b.close(); await c.close() }
+    }
 
     // History: multiple snapshots during edits, restore old/latest/selected file, binary, git fsck.
     const histProject = await createProject(env, owner.jar, 'Reliability history', { 'main.tex': 'VERSION_ONE\n', 'notes.tex': 'NOTE_ONE\n', 'blob.bin': Buffer.from([1, 2, 3, 4, 5]) })

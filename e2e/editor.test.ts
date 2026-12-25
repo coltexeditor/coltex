@@ -4277,7 +4277,10 @@ test('a large review list stays current after edits and keeps decisions on the l
       if (i % 2 === 0) {
         changesMap(doc).set(`large-${i}`, { type: 'insert', start: relPos(ytext, at, 0), end: relPos(ytext, at + 5 + String(i + 10).length, -1), userId: 'owner', ts: 1000 + i })
       } else {
+        // Give every deletion a real tombstone while keeping the visible fixture stable.
+        ytext.insert(at, 'Line')
         changesMap(doc).set(`large-${i}`, { type: 'delete', at: relPos(ytext, at, 0), text: 'Line', userId: 'owner', ts: 1000 + i })
+        ytext.delete(at, 4)
       }
     }
   })
@@ -4328,9 +4331,11 @@ test('a large review list stays current after edits and keeps decisions on the l
   }
   const expected = (await ids()).filter(id => id !== 'large-40')
   assert.equal(expected.length, 119)
-  const decision = page.waitForRequest(r => r.url() === endpoint + '/changes/accept')
+  const decision = page.waitForResponse(r => r.url() === endpoint + '/changes/accept')
   await target.getByRole('button', { name: 'Accept', exact: true }).click()
-  assert.deepEqual((await decision).postDataJSON(), { docId, ids: ['large-40'] })
+  const response = await decision
+  assert.equal(response.status(), 200, await response.text())
+  assert.deepEqual(response.request().postDataJSON(), { docId, ids: ['large-40'] })
   await target.waitFor({ state: 'detached' })
   assert.deepEqual(await ids(), expected)
   assert.equal(await accept.count(), countBefore - 1)
@@ -4505,4 +4510,69 @@ test('an interrupted edit survives closing the tab as a download only', async ()
     await button(restored, 'Download copy').click()
     assert.ok((await fs.readFile(await (await download).path(), 'utf8')).includes(marker))
   } finally { await restored.close() }
+})
+
+test('two editors reconnect with a large tracked paste and can undo an uncertain publication', async t => {
+  const base = new URL(url).origin
+  const [writer, reader] = await Promise.all([context.newPage(), context.newPage()])
+  t.after(async () => { await Promise.all([writer.close(), reader.close()]) })
+  const { id } = await (await writer.request.post(base + '/api/projects', { data: { name: 'Review reconnect' } })).json()
+  const project = base + '/api/projects/' + id
+  const original = 'original\n' + 'Text for a long document.\n'.repeat(4000)
+  assert.ok((await writer.request.put(project + '/files/main.tex', {
+    data: original, headers: { 'content-type': 'text/plain' },
+  })).ok())
+  assert.ok((await writer.request.put(project + '/review/track-changes', { data: { everyone: true, users: [] } })).ok())
+  const { docId } = await (await writer.request.get(project + '/docs/resolve?path=main.tex')).json()
+  const conn = await host.collab.hocuspocus.openDirectConnection(id + '/' + docId)
+  t.after(() => conn.disconnect())
+  const doc = conn.document!, text = doc.getText(TEXT_KEY)
+  doc.transact(() => {
+    for (let i = 0; i < 10000; i++) {
+      const at = 12 + (i * 37) % 90000
+      text.insert(at, 'x')
+      text.delete(at, 1)
+    }
+  })
+  await host.collab.flushProject(id)
+  const editors = [writer, reader]
+  const line = (page: Page, value: string) => page.locator('.cm-content .cm-line').filter({ hasText: value }).first()
+  await Promise.all(editors.map(async page => {
+    await page.goto(base + '/#/project/' + id)
+    await line(page, 'original').waitFor()
+  }))
+  await line(writer, 'original').click()
+  await writer.keyboard.press('Home')
+  const input = 'Large tracked paste\n' + 'x'.repeat(63).concat('\n').repeat(1024)
+  const started = performance.now()
+  await writer.locator('.cm-content').first().evaluate((el, value) => {
+    const view = el.ownerDocument.defaultView!
+    const data = new view.DataTransfer()
+    data.setData('text/plain', value)
+    el.dispatchEvent(new view.ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+  }, input)
+  await line(reader, 'Large tracked paste').waitFor()
+  t.diagnostic('64 KiB tracked paste visible to peer in ' + Math.round(performance.now() - started) + ' ms')
+  await host.collab.flushProject(id)
+  assert.equal((await host.store.readFile(id, 'main.tex')).toString(), input + original)
+  await Promise.all(editors.map(async page => {
+    await page.reload()
+    await line(page, 'Large tracked paste').waitFor()
+  }))
+  let attempts = 0
+  await writer.route(project + '/review/changes/accept', async route => {
+    attempts++
+    const response = await route.fetch()
+    const { undoId } = await response.json()
+    await route.fulfill({ status: 503, json: { error: 'Review outcome uncertain', reviewOutcome: 'uncertain', applied: true, undoId } })
+  })
+  await button(writer, 'Review').click()
+  await writer.locator('[data-review-list] button[aria-label="Accept"]').first().click()
+  const toast = writer.locator('[data-sonner-toast]').filter({ hasText: 'Review outcome uncertain' })
+  await toast.getByRole('button', { name: 'Undo' }).click()
+  await writer.locator('[data-review-list] button[aria-label="Reject"]').first().click()
+  await line(reader, 'original').waitFor()
+  assert.equal(attempts, 1)
+  assert.equal(changesMap(doc).size, 0)
+  assert.equal(text.toString(), original)
 })
