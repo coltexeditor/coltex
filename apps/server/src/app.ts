@@ -44,17 +44,31 @@ import { projectRoutes } from './routes/projects.ts'
 
 export async function buildApp(
   deps: Deps,
-  opts: { maintenance?: () => boolean; logger?: boolean; handleUpgrade?: (req: IncomingMessage, socket: Duplex, head: Buffer) => boolean } = {},
+  opts: { upgrade?: import('./maintenance.ts').Maintenance; maintenance?: () => boolean; logger?: boolean; handleUpgrade?: (req: IncomingMessage, socket: Duplex, head: Buffer) => boolean } = {},
 ) {
   const app = Fastify({ logger: opts.logger ?? true, bodyLimit: config.maxUploadBytes, trustProxy: config.fastifyTrustProxy }).withTypeProvider<ZodTypeProvider>()
   if (process.env.COLTEX_SOAK_METRICS === '1') {
     app.addHook('onRequest', async (req, reply) => { reply.header('x-request-id', req.id) })
   }
   app.addHook('onRequest', async (req, reply) => {
-    if (!opts.maintenance?.()) return
+    const guarded = opts.maintenance?.()
+    const phase = guarded ? 'maintenance' : opts.upgrade?.phase ?? 'ready'
+    if (req.method === 'GET' && req.url === '/api/maintenance') {
+      return reply.header('cache-control', 'no-store').send(guarded ? { phase } : opts.upgrade?.status ?? { phase })
+    }
+    if (phase !== 'maintenance') {
+      if (opts.upgrade && req.url.startsWith('/api/') && req.url !== '/api/health' && !(req.method === 'GET' && req.routeOptions.url?.endsWith('/events'))) {
+        opts.upgrade.begin(req)
+        const done = () => { opts.upgrade!.end(req) }
+        reply.raw.once('finish', done)
+        reply.raw.once('close', done)
+      }
+      return
+    }
     if (req.method === 'GET' && req.url === '/api/health') return reply.send({ ok: true, maintenance: true })
     return reply.code(503).send({ error: 'Upgrade in progress' })
   })
+  app.get('/api/maintenance', () => ({ phase: 'ready' }))
   app.setValidatorCompiler(validatorCompiler)
   app.setSerializerCompiler(serializerCompiler)
 
@@ -161,7 +175,7 @@ export async function buildApp(
   const { handleUpgrade } = opts
   if (handleUpgrade) {
     app.server.on('upgrade', (req, socket, head) => {
-      if (opts.maintenance?.() || !handleUpgrade(req, socket, head)) socket.destroy()
+      if (opts.maintenance?.() || opts.upgrade?.phase === 'maintenance' || !handleUpgrade(req, socket, head)) socket.destroy()
     })
   }
 

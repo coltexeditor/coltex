@@ -1,6 +1,16 @@
 // Russian messages, keyed by their English text. See lib/i18n.ts.
 // Shell, settings, and words used all over the app.
 const messages: Record<string, string> = {
+  'System upgrade': 'Обновление',
+  'Editing will pause shortly': 'Скоро редактирование приостановится',
+  'Editing pauses in': 'Пауза через',
+  'Editing is paused while we check your changes.': 'Редактирование приостановлено. Проверяем сохранение изменений.',
+  'Please keep this tab open.': 'Не закрывайте эту вкладку.',
+  'Editing is paused. Your changes are saved.': 'Редактирование приостановлено. Изменения сохранены.',
+  'This tab will try to reconnect automatically.': 'Вкладка попытается переподключиться автоматически.',
+  'Editing is paused.': 'Редактирование приостановлено.',
+  'System upgrade in progress': 'Идёт обновление системы',
+  'Local draft storage is unavailable. Keep this tab open until saved.': 'Не удалось сохранить локальный черновик. Не закрывайте вкладку до сохранения изменений.',
   'Saved copy is up to date': 'Сохранённая копия актуальна',
   'Refresh needed': 'Требуется обновление',
   'Sync status unknown': 'Состояние синхронизации неизвестно',

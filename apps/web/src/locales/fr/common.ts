@@ -1,6 +1,16 @@
 // French messages, keyed by their English text. See lib/i18n.ts.
 // Shell, settings, and words used all over the app.
 const messages: Record<string, string> = {
+  'System upgrade': 'Mise à jour',
+  'Editing will pause shortly': 'La saisie sera bientôt suspendue',
+  'Editing pauses in': 'Pause dans',
+  'Editing is paused while we check your changes.': 'La saisie est suspendue. Vérification de la sauvegarde en cours.',
+  'Please keep this tab open.': 'Gardez cet onglet ouvert.',
+  'Editing is paused. Your changes are saved.': 'La saisie est suspendue. Vos modifications sont enregistrées.',
+  'This tab will try to reconnect automatically.': 'Cet onglet tentera de se reconnecter automatiquement.',
+  'Editing is paused.': 'La saisie est suspendue.',
+  'System upgrade in progress': 'Mise à jour en cours',
+  'Local draft storage is unavailable. Keep this tab open until saved.': 'Impossible de conserver un brouillon local. Gardez cet onglet ouvert jusqu’à l’enregistrement.',
   'Saved copy is up to date': 'La copie enregistrée est à jour',
   'Refresh needed': 'Actualisation nécessaire',
   'Sync status unknown': 'État de synchronisation inconnu',

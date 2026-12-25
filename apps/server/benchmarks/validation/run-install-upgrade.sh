@@ -270,6 +270,26 @@ grep -Eq '^POSTGRES_PASSWORD=[a-f0-9]{48}$' .env
 grep -Eq '^VALKEY_PASSWORD=[a-f0-9]{48}$' .env
 ./coltex check
 test "$(ls -ld .env | cut -c 1-10)" = '-rw-------'
+status_url="http://127.0.0.1:${VAL_INSTALL_PORT:-3896}/api/maintenance"
+control() { docker compose exec -T server node src/maintenance-command.ts "$1"; }
+control announce
+curl -fs "$status_url" | grep -q '"phase":"preparing"'
+control freeze
+curl -fs "$status_url" | grep -q '"phase":"maintenance"'
+docker compose restart server
+for i in {1..60}; do
+  if curl -fs "$status_url" | grep -q '"phase":"maintenance"'; then break; fi
+  sleep 1
+done
+curl -fs "$status_url" | grep -q '"phase":"maintenance"'
+control cancel
+curl -fs "$status_url" | grep -q '"phase":"ready"'
+must_fail 'Downloading the images failed' env SIMULATE_PULL_FAILURE=1 ./coltex deploy
+curl -fs "$status_url" | grep -q '"phase":"ready"'
+./coltex deploy
+./coltex check
+curl -fs "$status_url" | grep -q '"phase":"ready"'
+echo 'PASS pending upgrade survives restart, failed pull cancels and same-image deployment reopens'
 cp .env "$scratch/fresh-env"
 install_release --version v0.0.7 --no-start
 cmp .env "$scratch/fresh-env"

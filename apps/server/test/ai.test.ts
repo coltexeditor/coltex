@@ -838,6 +838,48 @@ describe('AI agent', () => {
     }
   })
 
+  test('removing a session outside the server stops its running turn and stream but leaves the other device usable', async () => {
+    const device = cookieFrom(await t.app.inject({
+      method: 'POST', url: '/api/auth/sign-in/email', headers: { origin: 'http://localhost:3000' },
+      payload: { email: 'editor@lab.test', password: 'Correct-horse-2' },
+    }))
+    const identity = (await api('GET', '/auth/get-session', device)).json()
+    const route = `/projects/${projectId}/ai/session`
+    const port = (t.app.server.address() as AddressInfo).port
+    const controller = new AbortController()
+    let building = false
+    let closed = false
+    try {
+      await api('POST', route + '/reset', editor)
+      assert.equal((await api('PUT', '/ai/permission', editor, { permission: 'auto' })).statusCode, 200)
+      const res = await fetch(`http://127.0.0.1:${port}/api${route}/events`, { headers: { cookie: device }, signal: controller.signal })
+      assert.equal(res.status, 200)
+      const drained = res.text().then(() => { closed = true }, () => {})
+      t.compiler.wait = job => {
+        if (job.overlay) return Promise.resolve()
+        building = true
+        return new Promise(() => {})
+      }
+      scriptFix()
+      assert.equal((await api('POST', route + '/messages', device, { text: 'Fix the errors please' })).statusCode, 202)
+      await waitFor(() => building, 'automatic build before applying')
+      assert.equal((await state(editor)).running, true)
+      // Same out-of-process invalidation as a CLI reset, scoped to this test device.
+      await t.db.$client.query('delete from session where id=$1', [identity.session.id])
+      await waitFor(async () => closed && !(await state(editor)).running, 'stream and turn to stop')
+      await drained
+      assert.equal(await readMain(), base)
+      assert.equal((await api('GET', route, editor)).statusCode, 200)
+      assert.equal((await api('GET', route, device)).statusCode, 401)
+    } finally {
+      controller.abort()
+      t.compiler.wait = () => Promise.resolve()
+      await api('POST', route + '/abort', editor)
+      await api('PUT', '/ai/permission', editor, { permission: 'manual' })
+      await api('POST', route + '/reset', editor)
+    }
+  })
+
   test('Stop ends an automatic apply that is still building', async () => {
     const realBuilds = () => t.compileJobs.filter(j => j.projectId === projectId && !j.overlay).length
     const hold = (n: number) => {

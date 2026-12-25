@@ -11,6 +11,7 @@ import { AiSessionManager } from '../src/ai/session.ts'
 import { ConversationStore } from '../src/ai/conversations.ts'
 import { SkillStore } from '../src/ai/skills.ts'
 import { SkillChatStore, SkillWorkshops } from '../src/ai/workshop.ts'
+import { Maintenance } from '../src/maintenance.ts'
 import { buildApp } from '../src/app.ts'
 import { NetworkService } from '../src/network/service.ts'
 import { TailscaleClient } from '../src/network/tailscale.ts'
@@ -301,11 +302,17 @@ async function startTestApp(url: string, options: TestOptions) {
   const aiSessions = new AiSessionManager({ ai, store, queue, collab, history, projects, references, linkedFiles, outputsDir, conversations: new ConversationStore(db), skills })
   const accounts = new AccountService(db, auth, box)
   const templates = new TemplateService(db, store, collab)
+  const upgrade = new Maintenance({
+    collab, pause: paused => { backup.paused = paused },
+    busy: () => backup.busy || aiSessions.busy || skillChats.busy,
+    flush: async () => { await collab.flushForUpgrade(); await history.flushForUpgrade() },
+  }, path.join(dataDir, 'pause'))
   const app = await buildApp(
     { db, auth, accounts, projects, store, outputsDir, queue, collab, ai, pi, aiSessions, skills, skillChats, history, review: new ReviewService({ db, collab, history, notifications }), convert: new ConvertService({ store, collab, projects, history, queue, templates }), word: new WordExport({ store, collab, queue, outputsDir }), groups: new GroupService(db, notifications, { closeUser: (projectId, userId) => collab.closeUser(projectId, userId) }), notifications, monitor, backup, references, gitBridge, templates, linkedFiles, builds, network, signIns, places },
-    { logger: false, handleUpgrade: (req, socket, head) => collab.handleUpgrade(req, socket, head) },
+    { upgrade, logger: false, handleUpgrade: (req, socket, head) => collab.handleUpgrade(req, socket, head) },
   )
   return {
+    upgrade,
     app,
     signIns,
     counters,

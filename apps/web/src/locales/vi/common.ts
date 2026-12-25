@@ -1,6 +1,16 @@
 // Vietnamese messages, keyed by their English text. See lib/i18n.ts.
 // Shell, settings, and words used all over the app.
 const messages: Record<string, string> = {
+  'System upgrade': 'Nâng cấp hệ thống',
+  'Editing will pause shortly': 'Sắp tạm dừng chỉnh sửa',
+  'Editing pauses in': 'Tạm dừng sau',
+  'Editing is paused while we check your changes.': 'Đã tạm dừng chỉnh sửa để kiểm tra trạng thái lưu.',
+  'Please keep this tab open.': 'Vui lòng giữ thẻ này mở.',
+  'Editing is paused. Your changes are saved.': 'Đã tạm dừng chỉnh sửa. Các thay đổi đã được lưu.',
+  'This tab will try to reconnect automatically.': 'Thẻ này sẽ tự động thử kết nối lại.',
+  'Editing is paused.': 'Đã tạm dừng chỉnh sửa.',
+  'System upgrade in progress': 'Đang nâng cấp hệ thống',
+  'Local draft storage is unavailable. Keep this tab open until saved.': 'Không thể lưu bản nháp trên máy. Hãy giữ thẻ này mở cho tới khi lưu xong.',
   'Saved copy is up to date': 'Bản đã lưu khớp với nguồn',
   'Refresh needed': 'Cần làm mới',
   'Sync status unknown': 'Chưa rõ trạng thái đồng bộ',

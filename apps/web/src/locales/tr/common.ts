@@ -1,6 +1,16 @@
 // Turkish messages, keyed by their English text. See lib/i18n.ts.
 // Shell, settings, and words used all over the app.
 const messages: Record<string, string> = {
+  'System upgrade': 'Sistem güncellemesi',
+  'Editing will pause shortly': 'Düzenleme yakında duraklatılacak',
+  'Editing pauses in': 'Kalan süre',
+  'Editing is paused while we check your changes.': 'Düzenleme duraklatıldı. Kayıt durumu kontrol ediliyor.',
+  'Please keep this tab open.': 'Lütfen bu sekmeyi açık tutun.',
+  'Editing is paused. Your changes are saved.': 'Düzenleme duraklatıldı. Değişiklikleriniz kaydedildi.',
+  'This tab will try to reconnect automatically.': 'Bu sekme otomatik olarak yeniden bağlanmayı deneyecek.',
+  'Editing is paused.': 'Düzenleme duraklatıldı.',
+  'System upgrade in progress': 'Sistem güncelleniyor',
+  'Local draft storage is unavailable. Keep this tab open until saved.': 'Yerel taslak kaydedilemiyor. Kayıt tamamlanana kadar bu sekmeyi açık tutun.',
   'Saved copy is up to date': 'Kaydedilen kopya güncel',
   'Refresh needed': 'Yenileme gerekiyor',
   'Sync status unknown': 'Eşitleme durumu bilinmiyor',

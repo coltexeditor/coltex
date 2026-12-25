@@ -1,6 +1,7 @@
 import { StrictMode } from 'react'
 import { MotionConfig } from 'motion/react'
 import { createRoot } from 'react-dom/client'
+import { UpgradeNotice } from './components/UpgradeNotice.tsx'
 import { App } from './App.tsx'
 import { initLocales } from './lib/i18n.ts'
 import './index.css'
@@ -12,6 +13,7 @@ void initLocales(async locale => (await dictionaries[`./locales/${locale}/index.
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
       <MotionConfig reducedMotion="user">
+        <UpgradeNotice />
         <App />
       </MotionConfig>
     </StrictMode>,

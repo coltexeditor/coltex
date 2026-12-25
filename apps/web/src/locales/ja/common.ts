@@ -1,6 +1,16 @@
 // Japanese messages, keyed by their English text. See lib/i18n.ts.
 // Shell, settings, and words used all over the app.
 const messages: Record<string, string> = {
+  'System upgrade': 'システム更新',
+  'Editing will pause shortly': 'まもなく編集を一時停止します',
+  'Editing pauses in': '編集停止まで',
+  'Editing is paused while we check your changes.': '編集を一時停止し、保存状態を確認しています。',
+  'Please keep this tab open.': 'このタブを閉じないでください。',
+  'Editing is paused. Your changes are saved.': '編集を一時停止しました。変更は保存済みです。',
+  'This tab will try to reconnect automatically.': 'サービス再開後に自動で再接続を試みます。',
+  'Editing is paused.': '編集を一時停止しました。',
+  'System upgrade in progress': 'システムを更新中',
+  'Local draft storage is unavailable. Keep this tab open until saved.': '下書きを端末に保存できません。保存が完了するまでこのタブを閉じないでください。',
   'Saved copy is up to date': '保存済みのコピーは最新です',
   'Refresh needed': '更新が必要です',
   'Sync status unknown': '同期状態は不明です',

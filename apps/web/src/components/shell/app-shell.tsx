@@ -1,3 +1,4 @@
+import { forgetDrafts } from '@/lib/drafts'
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import {
@@ -97,8 +98,9 @@ function crumbs(route: string, user: SessionUser): { label: string; href?: strin
   return [{ label: t('Workspace'), href: '#/' }, { label: t(item.title) }]
 }
 
-async function signOut() {
+async function signOut(user: string) {
   await authClient.signOut()
+  await forgetDrafts(user).catch(() => {})
   forgetTheme()
   // A full reload clears every page's state (and avoids pages refetching with a dead session).
   window.location.assign('/')
@@ -355,7 +357,7 @@ function AppSidebar({ user, route }: { user: SessionUser; route: string }) {
                   <BookOpen /> {t('Help documentation')}
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem onSelect={() => void signOut()}>
+                <DropdownMenuItem onSelect={() => void signOut(user.id)}>
                   <LogOut /> {t('Sign out')}
                 </DropdownMenuItem>
               </DropdownMenuContent>

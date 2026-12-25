@@ -186,6 +186,8 @@ export class SkillWorkshops {
     return chat
   }
 
+  get busy() { return [...this.chats.values()].some(chat => chat.isRunning) }
+
   prune(): void {
     this.chats.prune()
   }

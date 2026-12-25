@@ -125,6 +125,8 @@ export class BackupService {
   private timer: NodeJS.Timeout | undefined
   /** The backup this process is running, if any. */
   private current: Promise<void> | undefined
+  paused = false
+  get busy() { return !!this.current }
   private readonly shutdown = new AbortController()
 
   constructor(
@@ -275,7 +277,7 @@ export class BackupService {
   async run(trigger: BackupRun['trigger']): Promise<BackupRun> {
     const s = await this.stored()
     if (!s.url) throw new BadRequestError('Set the WebDAV folder first')
-    if (this.shutdown.signal.aborted) throw new ConflictError('Server is stopping')
+    if (this.paused || this.shutdown.signal.aborted) throw new ConflictError('Server is stopping')
     if (this.current) throw new ConflictError('A backup is already running')
     const client = await this.db.$client.connect()
     let locked = false
@@ -286,7 +288,7 @@ export class BackupService {
     let run: Row
     try {
       locked = (await client.query<{ ok: boolean }>('select pg_try_advisory_lock($1) as ok', [LOCK_KEY])).rows[0]!.ok
-      if (this.shutdown.signal.aborted) throw new ConflictError('Server is stopping')
+      if (this.paused || this.shutdown.signal.aborted) throw new ConflictError('Server is stopping')
       if (!locked) throw new ConflictError('A backup is already running')
       ;[run] = (await this.db.insert(backupRuns).values({ trigger, status: 'running' }).returning()) as [Row]
     } catch (err) {
@@ -307,7 +309,7 @@ export class BackupService {
 
   /** Start a scheduled backup if one is due. */
   async tick(now = new Date()): Promise<boolean> {
-    if (this.current) return false
+    if (this.paused || this.current) return false
     const s = await this.stored()
     const slot = scheduleSlot(s, now, -1)
     if (!s.url || !slot || (s.scheduledSince && slot < new Date(s.scheduledSince))) return false

@@ -1,6 +1,16 @@
 // Chinese (Traditional) messages, keyed by their English text. See lib/i18n.ts.
 // Shell, settings, and words used all over the app.
 const messages: Record<string, string> = {
+  'System upgrade': '系統升級',
+  'Editing will pause shortly': '稍後將暫停編輯，請提前收尾',
+  'Editing pauses in': '距暫停編輯還有',
+  'Editing is paused while we check your changes.': '編輯已暫停，正在確認儲存狀態。',
+  'Please keep this tab open.': '請暫時不要關閉此分頁。',
+  'Editing is paused. Your changes are saved.': '編輯已暫停，文件已儲存。',
+  'This tab will try to reconnect automatically.': '服務恢復後，頁面會嘗試自動重新連線。',
+  'Editing is paused.': '編輯已暫停。',
+  'System upgrade in progress': '系統正在升級',
+  'Local draft storage is unavailable. Keep this tab open until saved.': '無法在本機儲存草稿。請保持此分頁開啟，直到儲存成功。',
   'Saved copy is up to date': '已儲存的副本與來源一致',
   'Refresh needed': '需要重新整理',
   'Sync status unknown': '同步狀態不明',

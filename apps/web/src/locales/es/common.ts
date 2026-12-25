@@ -1,6 +1,16 @@
 // Spanish messages, keyed by their English text. See lib/i18n.ts.
 // Shell, settings, and words used all over the app.
 const messages: Record<string, string> = {
+  'System upgrade': 'Actualización',
+  'Editing will pause shortly': 'La edición se pausará pronto',
+  'Editing pauses in': 'Pausa en',
+  'Editing is paused while we check your changes.': 'La edición está en pausa mientras comprobamos si se guardaron los cambios.',
+  'Please keep this tab open.': 'Mantén esta pestaña abierta.',
+  'Editing is paused. Your changes are saved.': 'Edición en pausa. Se han guardado tus cambios.',
+  'This tab will try to reconnect automatically.': 'Esta pestaña intentará volver a conectarse automáticamente.',
+  'Editing is paused.': 'Edición en pausa.',
+  'System upgrade in progress': 'Actualización en curso',
+  'Local draft storage is unavailable. Keep this tab open until saved.': 'No se puede guardar el borrador localmente. Mantén esta pestaña abierta hasta que se guarden los cambios.',
   'Saved copy is up to date': 'La copia guardada está al día',
   'Refresh needed': 'Se requiere actualización',
   'Sync status unknown': 'Estado de sincronización desconocido',

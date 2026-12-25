@@ -836,6 +836,8 @@ export class AiSessionManager {
     }
   }
 
+  get busy() { return [...this.sessions.values()].some(chat => chat.isRunning) }
+
   prune(): void {
     this.sessions.prune()
   }

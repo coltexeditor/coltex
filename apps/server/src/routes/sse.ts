@@ -19,16 +19,31 @@ export function streamEvents<T>(db: Db, reply: FastifyReply, subscribe: (send: (
   })
   const access = liveAccess(db)
   const owner = { userId: user.id, sessionId, projectId: (params as { id?: string })?.id }
-  const stop = () => res.end()
-  const unwatch = access.watch(owner, stop)
-  void access.active(owner).then(ok => { if (!ok) stop() }, stop)
-  const unsubscribe = subscribe(e => res.write(`data: ${JSON.stringify(e)}\n\n`))
-  const ping = setInterval(() => res.write(': ping\n\n'), 15_000)
-  ping.unref()
-  // A GET request can finish long before its streaming response closes.
-  res.once('close', () => {
+  let stopped = false
+  let unsubscribe: (() => void) | undefined
+  let ping: NodeJS.Timeout | undefined
+  const cleanup = () => {
+    if (stopped) return
+    stopped = true
     clearInterval(ping)
     unwatch()
-    unsubscribe()
-  })
+    unsubscribe?.()
+  }
+  const stop = () => {
+    // Aborting a turn can synchronously emit final events before 'close'.
+    // Detach the listener before ending the response.
+    cleanup()
+    if (!res.destroyed && !res.writableEnded) res.end()
+  }
+  const unwatch = access.watch(owner, stop)
+  res.once('close', cleanup)
+  const write = (data: string) => {
+    if (!stopped && !res.writableEnded && !res.destroyed) res.write(data)
+  }
+  void access.active(owner).then(ok => {
+    if (!ok || stopped) return stop()
+    unsubscribe = subscribe(e => write(`data: ${JSON.stringify(e)}\n\n`))
+    ping = setInterval(() => write(': ping\n\n'), 15_000)
+    ping.unref()
+  }).catch(stop)
 }

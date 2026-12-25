@@ -1,6 +1,16 @@
 // German messages, keyed by their English text. See lib/i18n.ts.
 // Shell, settings, and words used all over the app.
 const messages: Record<string, string> = {
+  'System upgrade': 'Systemupdate',
+  'Editing will pause shortly': 'Bearbeitung pausiert in Kürze',
+  'Editing pauses in': 'Pause in',
+  'Editing is paused while we check your changes.': 'Bearbeitung pausiert. Speicherstatus wird geprüft.',
+  'Please keep this tab open.': 'Bitte diesen Tab geöffnet lassen.',
+  'Editing is paused. Your changes are saved.': 'Bearbeitung pausiert. Änderungen gespeichert.',
+  'This tab will try to reconnect automatically.': 'Dieser Tab versucht, die Verbindung automatisch wiederherzustellen.',
+  'Editing is paused.': 'Bearbeitung pausiert.',
+  'System upgrade in progress': 'Systemupdate läuft',
+  'Local draft storage is unavailable. Keep this tab open until saved.': 'Lokale Entwürfe sind nicht verfügbar. Lassen Sie diesen Tab bis zum Speichern geöffnet.',
   'Saved copy is up to date': 'Gespeicherte Kopie ist aktuell',
   'Refresh needed': 'Aktualisierung nötig',
   'Sync status unknown': 'Synchronisierungsstatus unbekannt',

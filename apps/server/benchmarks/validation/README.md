@@ -243,3 +243,15 @@ and `node apps/server/benchmarks/review-history.ts --verify`. The first builds
 1,000 commits and measures hot reads plus invalidation after an equal-size edit.
 The second varies Yjs history with controlled visible size and validates both
 legal and untracked updates. Neither replaces the live service measurements.
+
+The PostgreSQL fault test must observe a real stop, no acknowledgement or
+disk write for the unverified edit while offline, and automatic recovery
+before any HTTP flush or new edit. It compares the final client, database,
+disk and API contents. For read-only storage, a transport acknowledgement
+is distinct from a save receipt. If chmod is ineffective on a shared mount,
+run the dedicated read-only volume fixture as well.
+
+The installation fixture also checks pause persistence across a server
+restart, cancellation after a failed image pull, and reopening on a
+same-image deployment. The browser suite exercises a real collaborative
+connection and downloads a local copy after withholding outbound updates.

@@ -7,6 +7,7 @@ import { AiSessionManager } from './ai/session.ts'
 import { ConversationStore } from './ai/conversations.ts'
 import { SkillStore } from './ai/skills.ts'
 import { SkillChatStore, SkillWorkshops } from './ai/workshop.ts'
+import { Maintenance } from './maintenance.ts'
 import { buildApp } from './app.ts'
 import { dumpDatabase } from './backup/postgres.ts'
 import { BackupService } from './backup/service.ts'
@@ -27,6 +28,7 @@ import { ConvertService } from './convert/service.ts'
 import { WordExport } from './convert/word.ts'
 import { GroupService } from './groups/service.ts'
 import { CollabServer } from './collab/server.ts'
+import { liveAccess } from './auth/live.ts'
 import { createDb, pendingMigrations, runMigrations, upgradeGuard } from './db/client.ts'
 import { HistoryService } from './history/service.ts'
 import { MonitorHistory } from './monitor-history.ts'
@@ -153,9 +155,19 @@ const aiSessions = new AiSessionManager({ ai, store, queue, collab, history, pro
 const templates = new TemplateService(db, store, collab)
 let idleSweep: NodeJS.Timeout | undefined
 
+const upgrade = new Maintenance({
+  collab,
+  pause: paused => { backup.paused = paused },
+  busy: () => backup.busy || aiSessions.busy || skillChats.busy,
+  flush: async () => {
+    await collab.flushForUpgrade()
+    await history.flushForUpgrade()
+  },
+}, '/tmp/coltex-maintenance.lock')
+const control = process.env.NODE_ENV === 'production' ? await upgrade.listen('/tmp/coltex-maintenance.sock') : undefined
 const app = await buildApp(
   { db, auth, accounts, projects, store, outputsDir: config.outputsDir, queue, collab, ai, pi, aiSessions, skills, skillChats, history, review: new ReviewService({ db, collab, history, notifications }), convert: new ConvertService({ store, collab, projects, history, queue, templates }), word: new WordExport({ store, collab, queue, outputsDir: config.outputsDir }), groups: new GroupService(db, notifications, { closeUser: (projectId, userId) => collab.closeUser(projectId, userId) }), notifications, monitor, backup, references, gitBridge, templates, linkedFiles, builds, network, signIns, places },
-  { maintenance: () => maintenance !== undefined, handleUpgrade: (req, socket, head) => collab.handleUpgrade(req, socket, head) },
+  { upgrade, maintenance: () => maintenance !== undefined, handleUpgrade: (req, socket, head) => collab.handleUpgrade(req, socket, head) },
 )
 
 let stopping = false
@@ -163,6 +175,8 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.on(signal, async () => {
     if (stopping) return
     stopping = true
+    control?.close()
+    liveAccess(db).closeAll()
     // Record pending edits as a version before going down.
     clearInterval(idleSweep)
     backup.stop()

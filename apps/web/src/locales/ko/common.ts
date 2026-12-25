@@ -1,6 +1,16 @@
 // Korean messages, keyed by their English text. See lib/i18n.ts.
 // Shell, settings, and words used all over the app.
 const messages: Record<string, string> = {
+  'System upgrade': '시스템 업데이트',
+  'Editing will pause shortly': '곧 편집이 일시 중지됩니다',
+  'Editing pauses in': '편집 중지까지',
+  'Editing is paused while we check your changes.': '편집을 일시 중지하고 저장 상태를 확인하고 있습니다.',
+  'Please keep this tab open.': '이 탭을 닫지 마세요.',
+  'Editing is paused. Your changes are saved.': '편집이 일시 중지되었습니다. 변경 사항을 저장했습니다.',
+  'This tab will try to reconnect automatically.': '서비스가 복구되면 자동으로 다시 연결을 시도합니다.',
+  'Editing is paused.': '편집이 일시 중지되었습니다.',
+  'System upgrade in progress': '시스템 업그레이드 중',
+  'Local draft storage is unavailable. Keep this tab open until saved.': '기기에 초안을 저장할 수 없습니다. 저장이 완료될 때까지 이 탭을 열어 두세요.',
   'Saved copy is up to date': '저장된 사본이 최신 상태입니다',
   'Refresh needed': '새로 고침 필요',
   'Sync status unknown': '동기화 상태 알 수 없음',

@@ -1,0 +1,111 @@
+.upgrade-notice {
+  position: fixed;
+  z-index: 100;
+  pointer-events: none;
+  inset-inline: 0;
+  bottom: calc(3.4rem + env(safe-area-inset-bottom));
+  margin: auto;
+  display: flex;
+  align-items: center;
+  gap: .63rem;
+  width: min(25.625rem, 94vw);
+  min-height: 3.5rem;
+  padding: .55rem 1rem;
+  overflow: hidden;
+  border-radius: .85rem;
+  color: var(--secondary-foreground);
+  background: linear-gradient(108deg, color-mix(in oklch, var(--accent) 65%, var(--popover)), var(--popover) 66%);
+  --edge: color-mix(in oklch, var(--primary) 23%, var(--border));
+  box-shadow: 0 4px 13px #10213a1c, 0 1px 4px #0b203014, inset 0 0 0 1px var(--edge);
+  font-size: .91rem;
+  line-height: 1.35;
+  animation: upgrade-enter .25s ease-out;
+}
+.upgrade-notice[data-counting=true] {
+  --edge: color-mix(in oklch, var(--primary) 35%, var(--border));
+  background: linear-gradient(108deg, var(--accent), var(--popover) 92%);
+  animation: upgrade-lift .52s ease-out;
+}
+.upgrade-notice strong {
+  display: flex;
+  gap: .6rem;
+  align-items: center;
+  padding-right: .8rem;
+  border-right: 1px solid var(--edge);
+  font-size: .97rem;
+  font-weight: 620;
+  color: var(--accent-foreground);
+}
+.upgrade-notice svg { width: 1.3rem; height: 1.3rem; flex: none; color: var(--primary); }
+.upgrade-hint { flex: 1 0 5rem; text-align: center; }
+.upgrade-time {
+  flex: none;
+  padding: .3rem .55rem;
+  border-radius: .48rem;
+  font: 600 1.18rem/1.2 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--primary-foreground);
+  background: linear-gradient(108deg, color-mix(in oklch, var(--primary) 89%, var(--foreground)), var(--primary));
+}
+.upgrade-remaining {
+  position: absolute;
+  inset: auto 0 0;
+  height: 3px;
+  background: var(--primary);
+  transform-origin: left;
+  transition: transform 1s linear;
+}
+.upgrade-time[data-urgent=true] {
+  background: color-mix(in srgb, var(--warning) 35%, var(--popover));
+  color: color-mix(in srgb, var(--warning) 33%, var(--foreground));
+  animation: upgrade-accent .43s ease-out;
+}
+.upgrade-time[data-urgent=true] + .upgrade-remaining { background: var(--warning); }
+.upgrade-dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  outline: none;
+  width: min(92vw, 26.5rem);
+  border-radius: 1.3rem;
+  padding: 1.9rem 1.3rem 1.75rem;
+  text-align: center;
+  color: var(--popover-foreground);
+  background: linear-gradient(var(--secondary), var(--popover) 47%);
+  box-shadow: 0 26px 84px #101e3e38, 0 4px 20px #101d3514;
+}
+.upgrade-dialog[open] { animation: upgrade-enter .24s ease-out; }
+.upgrade-dialog::backdrop { background: rgb(20 40 71 / 41%); backdrop-filter: blur(2.5px); }
+.upgrade-paper { width: 4.7rem; margin: 0 auto .94rem; color: var(--primary); }
+.upgrade-dialog h2 { font-size: 1.4rem; line-height: 1.42; font-weight: 650; text-wrap: balance; }
+.upgrade-dialog p { font-size: .95rem; line-height: 1.79; color: var(--muted-foreground); margin-top: .58rem; text-wrap: balance; }
+.upgrade-wait { height: 4px; width: 45%; margin: 1.46rem auto 0; border-radius: 8px; background: var(--accent); overflow: hidden; }
+.upgrade-wait::before {
+  content: '';
+  display: block;
+  height: 100%;
+  width: 39%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--primary) 55%, var(--popover)), var(--primary) 80%);
+  animation: upgrade-sweep 2.15s ease-in-out infinite;
+}
+@keyframes upgrade-enter { from { opacity: 0; transform: translateY(9px); } }
+@keyframes upgrade-lift { 36% { transform: translateY(-8px); } }
+@keyframes upgrade-accent { 45% { transform: scale(1.055); } }
+@keyframes upgrade-sweep { from { transform: translateX(-104%); } to { transform: translateX(260%); } }
+@media (max-width: 435px) {
+  .upgrade-notice { gap: .4rem; padding-inline: .65rem; font-size: .83rem; }
+  .upgrade-notice strong { gap: .35rem; padding-right: .45rem; font-size: .86rem; }
+  .upgrade-time { font-size: 1rem; padding-inline: .38rem; }
+}
+@media (max-width: 370px) {
+  .upgrade-notice { min-height: 4rem; }
+  .upgrade-notice svg { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .upgrade-notice, .upgrade-notice[data-counting], .upgrade-time[data-urgent], .upgrade-dialog[open], .upgrade-wait::before {
+    animation: none;
+  }
+  .upgrade-remaining { transition: none; }
+  .upgrade-wait::before { margin: auto; }
+}

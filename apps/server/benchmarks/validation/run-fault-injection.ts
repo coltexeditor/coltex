@@ -224,20 +224,20 @@ async function main() {
     await waitFor(() => diskHas(project, 'main.tex', baseline), 'pg baseline disk', { timeoutMs: 15_000, intervalMs: 20 })
 
     await docker(['stop', '-t', '10', postgres], { allowFailure: true, timeout: 20_000 })
+    const stopped = (await docker(['inspect', '-f', '{{.State.Running}}', postgres])).stdout.trim() === 'false'
     const outageToken = `PG_OUTAGE_${Date.now()}`
     client.doc.transact(() => client.text.insert(0, `% ${outageToken}\n`))
-    let ackOk = false
-    try {
-      await waitFor(() => (client.provider as any).unsyncedChanges === 0, 'pg outage ack', { timeoutMs: 10_000, intervalMs: 5 })
-      ackOk = true
-    } catch { ackOk = false }
-    await sleep(3500)
+    // No transport acknowledgement before the session check succeeds.
+    await sleep(10000)
+    const ackOk = !client.provider.hasUnsyncedChanges
+    const alive = (await api(env, owner.jar, 'GET', '/health', { signal: AbortSignal.timeout(3000) })).status === 200
     const diskDuringOutage = await diskHas(project, 'main.tex', outageToken)
     await docker(['start', postgres])
     await waitPostgres(30_000)
     await pg.end().catch(() => {})
     pg = await openPg(env)
-    await sleep(4000)
+    await waitFor(async () => !client.provider.hasUnsyncedChanges && await dbHas(pg, docId, outageToken),
+      'automatic recovery before any HTTP flush or new edit', { timeoutMs: 15000 })
     const dbAfterPgBackNoEdit = await dbHas(pg, docId, outageToken)
     const sources = await api(env, owner.jar, 'GET', `/projects/${project}/sources?include=tex`, { signal: AbortSignal.timeout(15_000) }).catch(() => undefined)
     if (sources) await sources.text().catch(() => {})
@@ -250,12 +250,15 @@ async function main() {
     await sleep(3000)
     const afterDb = await dbHas(pg, docId, afterToken)
     report.scenarios.postgresOutage = {
-      ackDuringOutage: ackOk, serverAliveWhilePgDown: ackOk, diskWrittenDuringOutage: diskDuringOutage,
-      dbCaughtUpAutomaticallyAfter4s: dbAfterPgBackNoEdit,
+      ackDuringOutage: ackOk, serverAliveWhilePgDown: alive, stopped, diskWrittenDuringOutage: diskDuringOutage,
+      dbCaughtUpAutomatically: dbAfterPgBackNoEdit,
       dbCaughtUpAfterExplicitFlush: dbAfterFlush,
       newEditSaved: afterDisk && afterDb,
     }
-    check('PostgreSQL outage: editing still acks and disk stays canonical; DB catches up on flush/new edit', ackOk && dbAfterPgBackNoEdit && dbAfterFlush && afterDisk && afterDb, report.scenarios.postgresOutage)
+    const expected = client.text.toString()
+    const exact = expected === await storedDocText(pg, docId) && expected === (await readDiskFile(env, project, 'main.tex')).toString('utf8') &&
+      expected === await readSource(env, owner.jar, project, 'main.tex')
+    check('PostgreSQL outage defers authorization and resumes without losing or duplicating edits', stopped && alive && !ackOk && !diskDuringOutage && dbAfterPgBackNoEdit && dbAfterFlush && afterDisk && afterDb && exact, report.scenarios.postgresOutage)
     await client.close()
   } catch (err) {
     report.errors.push('postgres: ' + String((err as Error).stack ?? err))
@@ -276,13 +279,16 @@ async function main() {
     await waitFor(() => diskHas(project, 'main.tex', baseToken), 'ro baseline disk', { timeoutMs: 15_000, intervalMs: 20 })
     // Make the project directory read-only inside the disposable server container.
     const chmodFail = await docker(['exec', '-u', '0', server, 'chmod', '-R', 'a-w', `/data/projects/${project}`], { allowFailure: true })
+    const receipts: string[] = []
+    client.provider.on('stateless', ({ payload }: { payload: string }) => receipts.push(payload))
     const failToken = `RO_FAIL_${Date.now()}`
     client.doc.transact(() => client.text.insert(0, `% ${failToken}\n`))
     await waitFor(() => (client.provider as any).unsyncedChanges === 0, 'ro failure edit ack', { timeoutMs: 10_000, intervalMs: 5 })
+    client.provider.sendStateless('coltex/flush:97')
     await sleep(3500)
     const diskDuringFailure = await diskHas(project, 'main.tex', failToken)
     const dbDuringFailure = await dbHas(pg, docId, failToken)
-    const savedStatusDuringFailure = true
+    const savedStatusDuringFailure = receipts.includes('coltex/saved:97')
     const chmodRestore = await docker(['exec', '-u', '0', server, 'chmod', '-R', 'u+rwX', `/data/projects/${project}`], { allowFailure: true })
     await sleep(3500)
     const diskAfterRestoreNoEdit = await diskHas(project, 'main.tex', failToken)
@@ -305,7 +311,7 @@ async function main() {
     await sleep(1500)
     const gracefulAfterRestart = await diskHas(project, 'main.tex', gracefulToken)
     report.scenarios.readonlyStorage = {
-      chmodFailExit: chmodFail.code, ackStillShown: savedStatusDuringFailure,
+      chmodFailExit: chmodFail.code, savedReceiptDuringFailure: savedStatusDuringFailure,
       diskDuringFailure, dbDuringFailure,
       autoRetryAfterRestoreWithoutEdit: diskAfterRestoreNoEdit,
       newEditRetriedLatestState: retryHasBoth,
@@ -313,7 +319,7 @@ async function main() {
       chmodRestoreExit: chmodRestore.code,
     }
     if (diskDuringFailure) report.scenarios.readonlyStorage.skipped = 'chmod ineffective on this mount; see ENOSPC fixture'
-    else check('read-only storage failure: acknowledged edit is retained in memory and recovers on retry/graceful restart', !diskDuringFailure && retryHasBoth && gracefulAfterRestart, report.scenarios.readonlyStorage)
+    else check('read-only storage failure: acknowledged edit is retained in memory and recovers on retry/graceful restart', !savedStatusDuringFailure && receipts.includes('coltex/failed:97') && !diskDuringFailure && retryHasBoth && gracefulAfterRestart, report.scenarios.readonlyStorage)
     await client.close()
   } catch (err) {
     report.errors.push('readonly: ' + String((err as Error).stack ?? err))

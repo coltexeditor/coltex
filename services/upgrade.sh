@@ -355,12 +355,33 @@ upgrade_recover() {
       upgrade_images "$server_image" "$compiler_image" "$valkey_image"
     fi
   fi
+  # A restarted original container keeps its local pause marker. Wait for
+  # the control socket and release only after restoring the original DB.
+  local n
+  for n in {1..60}; do
+    if upgrade_control cancel; then break; fi
+    sleep 1
+  done
   wait_for_deployment 90
   # CREATE may have succeeded just before its OID could be recorded.
   if [ "$phase" = cloning ]; then candidate=$(database_id "$stage"); fi
   if [ -n "$candidate" ] && [ "$candidate" != 0 ]; then upgrade_drop "$stage" "$candidate"; fi
   upgrade_clear
   T upgrade_restored
+}
+
+# Control the running process through its private Unix socket. Older images
+# have no listener. Never treat a failed command on a capable image as legacy.
+upgrade_control() {
+  local action="$1" server support
+  server=$(docker compose ps -q server) || return 1
+  [ -n "$server" ] || { [ "$action" != freeze ]; return; }
+  support=$(docker exec "$server" sh -c 'if [ -f src/maintenance-command.ts ]; then echo supported; else echo legacy; fi') || return 1
+  case "$support" in
+    supported) docker exec "$server" node src/maintenance-command.ts "$action" ;;
+    legacy) if [ "$action" = announce ]; then T upgrade_legacy >&2; fi ;;
+    *) return 1 ;;
+  esac
 }
 
 upgrade_apply() {
@@ -413,6 +434,7 @@ upgrade_apply() {
   upgrade_boot_unit arm
   T upgrade_pause count="$pending"
   upgrade_record preparing
+  upgrade_control freeze
   docker compose stop -t 180 server
   [ "$(docker inspect -f '{{.State.ExitCode}}' "$server")" = 0 ]
   upgrade_drain
@@ -440,6 +462,9 @@ upgrade_apply() {
   fi
   wait_for_deployment 120 guarded
   [ "$(database_guard)" = "$token" ]
+  # Compose can reuse a stopped container when the image is unchanged.
+  # Drop its local marker while the database still gates all traffic.
+  upgrade_control cancel
   local new_server new_compiler new_valkey
   new_server=$(upgrade_identity server)
   new_compiler=$(upgrade_identity compiler)

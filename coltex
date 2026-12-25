@@ -68,6 +68,7 @@ msg_en() {
     services_ok) M='Services are ready.' ;;
     upgrade_space) M='Insufficient PostgreSQL space. Need {need} KiB, available {free} KiB.' ;;
     upgrade_busy) M='Another deployment is running or its lock is unavailable.' ;;
+    upgrade_legacy) M='This version cannot pause editors automatically. Ask everyone to save and close their files before upgrading.' ;;
     upgrade_pause) M='Pausing editing for the upgrade. Pending migrations: {count}.' ;;
     upgrade_interrupted) M='Upgrade interrupted. If recovery cannot finish, run coltex recover.' ;;
     upgrade_restored) M='Previous service restored. Retry coltex update.' ;;
@@ -152,6 +153,7 @@ msg_zh_CN() {
     services_ok) M='服务已就绪。' ;;
     upgrade_space) M='PostgreSQL 空间不足，需要 {need} KiB，可用 {free} KiB。' ;;
     upgrade_busy) M='部署正在进行或无法获取部署锁。' ;;
+    upgrade_legacy) M='旧版本无法自动暂停编辑。升级前请通知所有用户保存并关闭文件。' ;;
     upgrade_pause) M='暂时停止编辑以升级，待迁移 {count} 项。' ;;
     upgrade_interrupted) M='升级中断。如未能完成恢复，请运行 coltex recover。' ;;
     upgrade_restored) M='原服务已恢复，请重试 coltex update。' ;;
@@ -236,6 +238,7 @@ msg_zh_TW() {
     services_ok) M='服務已就緒。' ;;
     upgrade_space) M='PostgreSQL 空間不足，需要 {need} KiB，可用 {free} KiB。' ;;
     upgrade_busy) M='部署進行中或無法取得部署鎖。' ;;
+    upgrade_legacy) M='舊版本無法自動暫停編輯。升級前請通知所有使用者儲存並關閉檔案。' ;;
     upgrade_pause) M='暫停編輯以升級，待遷移 {count} 項。' ;;
     upgrade_interrupted) M='升級中斷。若未能完成復原，請執行 coltex recover。' ;;
     upgrade_restored) M='原服務已復原，請重試 coltex update。' ;;
@@ -320,6 +323,7 @@ msg_ja() {
     services_ok) M='サービスの準備ができました。' ;;
     upgrade_space) M='PostgreSQL の空き容量不足です。必要 {need} KiB、空き {free} KiB。' ;;
     upgrade_busy) M='別のデプロイ中、またはロックを取得できません。' ;;
+    upgrade_legacy) M='旧版では編集を自動停止できません。更新前に全員に保存してファイルを閉じるよう伝えてください。' ;;
     upgrade_pause) M='更新のため編集を停止します。未適用の移行は {count} 件です。' ;;
     upgrade_interrupted) M='更新が中断されました。復旧できない場合は coltex recover を実行してください。' ;;
     upgrade_restored) M='元のサービスを復旧しました。coltex update を再実行してください。' ;;
@@ -404,6 +408,7 @@ msg_ko() {
     services_ok) M='서비스가 준비되었습니다.' ;;
     upgrade_space) M='PostgreSQL 공간 부족. 필요 {need} KiB, 사용 가능 {free} KiB.' ;;
     upgrade_busy) M='배포 중이거나 잠금을 얻을 수 없습니다.' ;;
+    upgrade_legacy) M='이전 버전에서는 편집을 자동 중지할 수 없습니다. 업그레이드 전에 모두 저장하고 파일을 닫도록 안내하세요.' ;;
     upgrade_pause) M='업데이트를 위해 편집을 중지합니다. 남은 마이그레이션 {count}개.' ;;
     upgrade_interrupted) M='업데이트가 중단되었습니다. 복구가 완료되지 않으면 coltex recover를 실행하세요.' ;;
     upgrade_restored) M='이전 서비스를 복구했습니다. coltex update를 다시 실행하세요.' ;;
@@ -488,6 +493,7 @@ msg_es() {
     services_ok) M='Servicios listos.' ;;
     upgrade_space) M='Espacio insuficiente en PostgreSQL. Se necesitan {need} KiB y hay {free} KiB.' ;;
     upgrade_busy) M='Hay otro despliegue o no se puede obtener el bloqueo.' ;;
+    upgrade_legacy) M='Esta versión no pausa la edición. Pida a todos que guarden y cierren sus archivos antes de actualizar.' ;;
     upgrade_pause) M='Se pausa la edición. Quedan {count} migraciones.' ;;
     upgrade_interrupted) M='Actualización interrumpida. Si la recuperación falla, ejecute coltex recover.' ;;
     upgrade_restored) M='Servicio anterior restaurado. Repita coltex update.' ;;
@@ -572,6 +578,7 @@ msg_fr() {
     services_ok) M='Services prêts.' ;;
     upgrade_space) M='Espace PostgreSQL insuffisant. {need} Kio nécessaires, {free} Kio disponibles.' ;;
     upgrade_busy) M='Déploiement en cours ou verrou indisponible.' ;;
+    upgrade_legacy) M='Cette version ne suspend pas les modifications. Demandez à tous de sauvegarder et fermer les fichiers avant la mise à jour.' ;;
     upgrade_pause) M='Édition suspendue. Il reste {count} migrations.' ;;
     upgrade_interrupted) M='Mise à jour interrompue. Si la reprise échoue, lancez coltex recover.' ;;
     upgrade_restored) M='Service précédent rétabli. Relancez coltex update.' ;;
@@ -656,6 +663,7 @@ msg_de() {
     services_ok) M='Dienste bereit.' ;;
     upgrade_space) M='Zu wenig PostgreSQL-Speicher. {need} KiB benötigt, {free} KiB frei.' ;;
     upgrade_busy) M='Bereitstellung läuft oder Sperre nicht verfügbar.' ;;
+    upgrade_legacy) M='Diese Version pausiert die Bearbeitung nicht automatisch. Vor dem Update bitte alle Dateien speichern und schließen.' ;;
     upgrade_pause) M='Bearbeitung pausiert. {count} Migrationen ausstehend.' ;;
     upgrade_interrupted) M='Update unterbrochen. Falls die Wiederherstellung fehlschlägt, coltex recover ausführen.' ;;
     upgrade_restored) M='Vorheriger Dienst wiederhergestellt. coltex update erneut ausführen.' ;;
@@ -740,6 +748,7 @@ msg_pt_BR() {
     services_ok) M='Serviços prontos.' ;;
     upgrade_space) M='Espaço insuficiente no PostgreSQL. Necessários {need} KiB, disponíveis {free} KiB.' ;;
     upgrade_busy) M='Implantação em andamento ou bloqueio indisponível.' ;;
+    upgrade_legacy) M='Esta versão não pausa a edição. Peça a todos para salvar e fechar os arquivos antes da atualização.' ;;
     upgrade_pause) M='Edição pausada. Há {count} migrações pendentes.' ;;
     upgrade_interrupted) M='Atualização interrompida. Se a recuperação falhar, execute coltex recover.' ;;
     upgrade_restored) M='Serviço anterior restaurado. Repita coltex update.' ;;
@@ -824,6 +833,7 @@ msg_it() {
     services_ok) M='Servizi pronti.' ;;
     upgrade_space) M='Spazio PostgreSQL insufficiente. Servono {need} KiB, disponibili {free} KiB.' ;;
     upgrade_busy) M='Distribuzione in corso o blocco non disponibile.' ;;
+    upgrade_legacy) M='Questa versione non sospende le modifiche. Prima di aggiornare, chiedi a tutti di salvare e chiudere i file.' ;;
     upgrade_pause) M='Modifiche sospese. Restano {count} migrazioni.' ;;
     upgrade_interrupted) M='Aggiornamento interrotto. Se il ripristino non riesce, eseguire coltex recover.' ;;
     upgrade_restored) M='Servizio precedente ripristinato. Ripetere coltex update.' ;;
@@ -908,6 +918,7 @@ msg_ru() {
     services_ok) M='Службы готовы.' ;;
     upgrade_space) M='Недостаточно места для PostgreSQL. Нужно {need} КиБ, свободно {free} КиБ.' ;;
     upgrade_busy) M='Развёртывание уже запущено или блокировка недоступна.' ;;
+    upgrade_legacy) M='Эта версия не приостанавливает редактирование. Перед обновлением попросите всех сохранить и закрыть файлы.' ;;
     upgrade_pause) M='Редактирование приостановлено. Осталось миграций: {count}.' ;;
     upgrade_interrupted) M='Обновление прервано. Если восстановление не завершится, выполните coltex recover.' ;;
     upgrade_restored) M='Прежняя служба восстановлена. Повторите coltex update.' ;;
@@ -992,6 +1003,7 @@ msg_tr() {
     services_ok) M='Hizmetler hazır.' ;;
     upgrade_space) M='PostgreSQL alanı yetersiz. Gereken {need} KiB, boş {free} KiB.' ;;
     upgrade_busy) M='Dağıtım sürüyor veya kilit alınamadı.' ;;
+    upgrade_legacy) M='Bu sürüm düzenlemeyi duraklatamaz. Güncellemeden önce herkesin dosyaları kaydedip kapatmasını isteyin.' ;;
     upgrade_pause) M='Düzenleme duraklatıldı. Bekleyen geçiş sayısı {count}.' ;;
     upgrade_interrupted) M='Güncelleme kesildi. Kurtarma tamamlanmazsa coltex recover çalıştırın.' ;;
     upgrade_restored) M='Önceki hizmet geri yüklendi. coltex update komutunu tekrarlayın.' ;;
@@ -1076,6 +1088,7 @@ msg_vi() {
     services_ok) M='Các dịch vụ đã sẵn sàng.' ;;
     upgrade_space) M='PostgreSQL thiếu dung lượng. Cần {need} KiB, còn {free} KiB.' ;;
     upgrade_busy) M='Đang triển khai hoặc không thể lấy khóa.' ;;
+    upgrade_legacy) M='Phiên bản này không tự dừng chỉnh sửa. Hãy yêu cầu mọi người lưu và đóng tệp trước khi nâng cấp.' ;;
     upgrade_pause) M='Tạm dừng chỉnh sửa. Còn {count} bước di chuyển.' ;;
     upgrade_interrupted) M='Cập nhật bị gián đoạn. Nếu khôi phục không thành công, chạy coltex recover.' ;;
     upgrade_restored) M='Đã khôi phục dịch vụ cũ. Chạy lại coltex update.' ;;
@@ -1160,6 +1173,7 @@ msg_id() {
     services_ok) M='Layanan siap.' ;;
     upgrade_space) M='Ruang PostgreSQL tidak cukup. Perlu {need} KiB, tersedia {free} KiB.' ;;
     upgrade_busy) M='Penerapan berlangsung atau kunci tidak tersedia.' ;;
+    upgrade_legacy) M='Versi ini tidak dapat menjeda penyuntingan. Minta semua pengguna menyimpan dan menutup berkas sebelum peningkatan.' ;;
     upgrade_pause) M='Penyuntingan dijeda. Tersisa {count} migrasi.' ;;
     upgrade_interrupted) M='Pembaruan terhenti. Jika pemulihan gagal, jalankan coltex recover.' ;;
     upgrade_restored) M='Layanan sebelumnya dipulihkan. Ulangi coltex update.' ;;
@@ -1565,6 +1579,10 @@ up() {
 deploy() {
   local before after old build=0 pg_id
   before="$(running_images)"
+  if [ "$#" = 0 ] && [ -n "$(docker compose ps -q server)" ]; then
+    upgrade_control announce
+    trap 'if [ ! -f "$upgrade_dir/state" ]; then upgrade_control cancel >/dev/null 2>&1 || true; fi; cursor_show; rm -f "$LOG"' EXIT
+  fi
   quiet_bind
   if [ "$(get COLTEX_BUILD)" = 1 ]; then
     build=1

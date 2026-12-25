@@ -386,7 +386,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  // A copy is deliberately in memory only. Guard both full unloads and hash navigation.
+  // Local draft storage is best effort. Guard both full unloads and hash navigation.
   const copy = tabs.copy
   const confirmDiscard = useCallback(async () => !copy || confirmDialog({
     title: t('Discard draft'),

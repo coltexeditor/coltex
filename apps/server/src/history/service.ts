@@ -133,6 +133,10 @@ export class HistoryService {
   }
 
   /** Record everything pending (server shutdown). */
+  async flushForUpgrade() {
+    await Promise.all([...this.inflight, ...[...this.pending.keys()].map(id => this.checkpoint(id))])
+  }
+
   async flushAll(): Promise<void> {
     await Promise.all([...this.pending.keys()].map(id => this.checkpoint(id).catch(() => {})))
   }
@@ -181,8 +185,12 @@ export class HistoryService {
 
   async versions(projectId: string, opts: { before?: string; limit: number }): Promise<HistoryPage> {
     // The first page always ends with the current state.
+    const start = startTiming()
     if (!opts.before) await this.checkpoint(projectId)
+    finishTiming('historyCheckpoint', start)
+    const listing = startTiming()
     const { versions, more } = await this.snapshots.log(projectId, opts)
+    finishTiming('historyList', listing)
     return { versions: await this.decorate(projectId, versions), more }
   }
 

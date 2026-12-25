@@ -1,6 +1,16 @@
 // Indonesian messages, keyed by their English text. See lib/i18n.ts.
 // Shell, settings, and words used all over the app.
 const messages: Record<string, string> = {
+  'System upgrade': 'Pembaruan sistem',
+  'Editing will pause shortly': 'Penyuntingan akan segera dijeda',
+  'Editing pauses in': 'Jeda dalam',
+  'Editing is paused while we check your changes.': 'Penyuntingan dijeda. Kami sedang memeriksa status penyimpanan.',
+  'Please keep this tab open.': 'Biarkan tab ini tetap terbuka.',
+  'Editing is paused. Your changes are saved.': 'Penyuntingan dijeda. Perubahan Anda tersimpan.',
+  'This tab will try to reconnect automatically.': 'Tab ini akan mencoba terhubung kembali secara otomatis.',
+  'Editing is paused.': 'Penyuntingan dijeda.',
+  'System upgrade in progress': 'Pembaruan sistem berlangsung',
+  'Local draft storage is unavailable. Keep this tab open until saved.': 'Draf lokal tidak dapat disimpan. Biarkan tab ini terbuka hingga perubahan tersimpan.',
   'Saved copy is up to date': 'Salinan tersimpan sudah terkini',
   'Refresh needed': 'Perlu diperbarui',
   'Sync status unknown': 'Status sinkronisasi tidak diketahui',

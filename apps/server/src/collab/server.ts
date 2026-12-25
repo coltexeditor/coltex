@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from 'node:timers/promises'
 import { liveAccess } from '../auth/live.ts'
 import type { Db } from '../db/client.ts'
 import { contentHash, SaveJournal } from './journal.ts'
@@ -130,6 +131,45 @@ export class CollabServer implements CollabHooks {
   private readonly retries = new Map<Y.Doc, NodeJS.Timeout>()
   private readonly sockets = new Set<Duplex>()
   private closing = false
+  private barrier?: { token: string; waiting: Set<object>; frozen: Set<object> }
+  private pauseAt = 0
+
+  startCountdown(until: number) {
+    this.pauseAt = until
+    this.notifyUpgrade('coltex/countdown:' + Math.max(0, until - Date.now()))
+  }
+
+  notifyUpgrade(message: string) {
+    for (const doc of this.hocuspocus.documents.values()) {
+      for (const c of doc.getConnections()) c.sendStateless(message)
+    }
+  }
+
+  pauseEditing() {
+    this.pauseAt = 0
+    const barrier = { token: crypto.randomUUID(), waiting: new Set<object>(), frozen: new Set<object>() }
+    this.barrier = barrier
+    for (const document of this.hocuspocus.documents.values()) {
+      for (const c of document.getConnections()) {
+        if (!c.readOnly && parseName(document.name)?.docId !== PROJECT_DOC) barrier.waiting.add(c)
+        c.sendStateless('coltex/pause:' + barrier.token)
+      }
+    }
+    // A closed, unacknowledged connection deliberately remains outstanding.
+    return () => this.barrier === barrier && barrier.waiting.size === 0
+  }
+
+  resumeEditing() {
+    this.barrier = undefined
+    this.pauseAt = 0
+    this.notifyUpgrade('coltex/resume')
+  }
+
+  async flushForUpgrade() {
+    const ids = new Set([...this.hocuspocus.documents.keys()].map(name => parseName(name)!.projectId))
+    for (const id of ids) await this.flushProject(id)
+    if (this.retries.size) throw new Error('Pending document writes')
+  }
   private readonly expiry: NodeJS.Timeout
   /** Cleared synchronously by any Yjs update, including review-only edits. */
   private readonly saved = new WeakSet<Y.Doc>()
@@ -169,9 +209,10 @@ export class CollabServer implements CollabHooks {
       name: 'coltex-collab',
       quiet: true,
       debounce: opts.debounceMs ?? 2000,
-      maxDebounce: opts.maxDebounceMs ?? 10_000,
+      maxDebounce: opts.maxDebounceMs ?? 7500,
 
       onAuthenticate: async ({ documentName, requestHeaders, token, connectionConfig }) => {
+        if (this.barrier) throw new Error('Maintenance')
         const target = parseName(documentName)
         if (!target) throw new Error('Unknown document')
         // Browsers authenticate with the session cookie on the upgrade request;
@@ -200,8 +241,9 @@ export class CollabServer implements CollabHooks {
         }
         context.unwatch = access.watch(context, revoke)
         const role = await projects.requireAccess(context.projectId, context.userId, 'viewer').catch(() => null)
-        if (context.revoked || role?.role !== context.role || !await access.active(context).catch(() => false)) return revoke()
+        if (context.revoked || this.barrier || role?.role !== context.role || !await access.active(context).catch(() => false)) return revoke()
         if (context.docId === PROJECT_DOC) connection.sendStateless('coltex/role:' + context.role)
+        if (this.pauseAt) connection.sendStateless('coltex/countdown:' + Math.max(0, this.pauseAt - Date.now()))
       },
 
       onDisconnect: async ({ context }) => { context?.unwatch?.() },
@@ -209,6 +251,11 @@ export class CollabServer implements CollabHooks {
       // The client requests a receipt only after the transport has acknowledged its updates.
       // Serialize the clean check with persistence, including a write already in flight.
       onStateless: async ({ connection, documentName, document, payload }) => {
+        const barrier = this.barrier
+        if (barrier && payload === 'coltex/paused:' + barrier.token && barrier.waiting.delete(connection)) {
+          barrier.frozen.add(connection.context)
+          return
+        }
         const match = /^coltex\/(watch|flush):(\d{1,16})$/.exec(payload)
         const target = parseName(documentName)
         if (!match || !target || target.docId === PROJECT_DOC || connection.readOnly) return
@@ -225,11 +272,41 @@ export class CollabServer implements CollabHooks {
         }).catch(() => {}) // persist already notified this connection and scheduled a retry
       },
 
-      beforeSync: async ({ context, document, documentName, type, payload }) => {
-        // 1 = sync step 2 (a client's pending changes), 2 = update.
-        if (context?.revoked || context?.expires <= Date.now() ||
-            (context?.sessionId && (type === 1 || type === 2) && !await access.active(context))) throw new Error('Session expired')
+      beforeSync: async ({ context, connection, document, documentName, type, payload }) => {
+        // A failed lookup is not a revoked session. Keep this connection's
+        // message queue ordered and unacknowledged until we can verify it.
+        if (context?.sessionId && (type === 1 || type === 2)) {
+          const deadline = Date.now() + 20000
+          let delay = 100
+          for (;;) {
+            if (context.revoked || context.expires <= Date.now() || this.closing) throw new Error('Session expired')
+            let valid: boolean
+            try {
+              valid = await access.active(context)
+            } catch {
+              if (Date.now() >= deadline) {
+                // A logical close alone does not reattach a multiplexed provider.
+                connection.webSocket.close(1013, 'Session service unavailable')
+                throw new Error('Session service unavailable')
+              }
+              await sleep(delay)
+              delay = Math.min(1000, delay * 2)
+              continue
+            }
+            if (!valid || context.revoked || context.expires <= Date.now()) {
+              connection.close({ code: 1000, reason: 'coltex/access-changed' })
+              throw new Error('Session expired')
+            }
+            break
+          }
+        }
+        if (this.barrier && (type === 1 || type === 2) &&
+            (!this.barrier.waiting.size || this.barrier.frozen.has(context) || context.docId === PROJECT_DOC)) {
+          throw new Error('Maintenance')
+        }
         if (context?.role !== 'reviewer' || (type !== 1 && type !== 2)) return
+        // Yjs v1 empty sync response, no structs and no deletions.
+        if (payload.length === 2 && payload[0] === 0 && payload[1] === 0) return
         if (parseName(documentName)?.docId === PROJECT_DOC) return
         const start = startTiming()
         const reason = checkSuggestionUpdate(document, payload, context.userId)
@@ -758,7 +835,10 @@ export class CollabServer implements CollabHooks {
     for (const document of this.hocuspocus.documents.values()) {
       for (const connection of document.getConnections()) {
         const c = connection.context as Context | undefined
-        if (c && matches(c)) connection.close({ code: 1000, reason: 'coltex/access-changed' })
+        if (c && matches(c)) {
+          c.revoked = true
+          connection.close({ code: 1000, reason: 'coltex/access-changed' })
+        }
       }
     }
   }
@@ -775,6 +855,7 @@ export class CollabServer implements CollabHooks {
     for (const [, document] of this.openDocuments(projectId)) {
       for (const connection of document.getConnections()) {
         if ((connection.context as Context | undefined)?.userId === userId) {
+          connection.context.revoked = true
           connection.close({ code: 1000, reason: 'coltex/access-changed' })
         }
       }

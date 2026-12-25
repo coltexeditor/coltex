@@ -4263,3 +4263,87 @@ test('a long revision keeps its entire text and can be rejected or accepted', as
     assert.equal(doc.getText(TEXT_KEY).toString(), decision === 'Accept' ? replacement : original)
   }
 })
+
+test('an upgrade warns both editors, freezes input and resumes with the last edit', async () => {
+  const page = await editor()
+  const peer = await editor()
+  const pages = [page, peer]
+  const marker = 'FINALUPGRADEEDIT'
+  const busy = {}
+  const dialog = (tab: Page) => tab.getByRole('dialog', { name: 'System upgrade in progress' })
+  let pending: Promise<void> | undefined
+  try {
+    await host.upgrade.command('announce')
+    const sizes = await Promise.all(pages.map(async tab => {
+      await tab.getByText('Editing will pause shortly').waitFor()
+      return tab.locator('.upgrade-notice').evaluate(n => [n.offsetWidth, n.offsetHeight])
+    }))
+    host.upgrade.begin(busy)
+    pending = host.upgrade.command('freeze', 15000, 3000)
+    await Promise.all(pages.map(async (tab, i) => {
+      await tab.getByRole('timer').waitFor()
+      assert.deepEqual(await tab.locator('.upgrade-notice').evaluate(n => [n.offsetWidth, n.offsetHeight]), sizes[i])
+      assert.equal(await tab.getByRole('timer').getAttribute('data-urgent'), 'true')
+    }))
+    await page.locator('.cm-content').first().click()
+    await page.keyboard.insertText(marker)
+    await Promise.all(pages.map(async tab => {
+      await dialog(tab).getByText(/Please keep this tab open/).waitFor()
+      await tab.keyboard.press('Escape')
+      await tab.keyboard.type('SHOULDBEBLOCKED')
+      assert.ok(await dialog(tab).isVisible())
+    }))
+    host.upgrade.end(busy)
+    await pending
+    await Promise.all(pages.map(tab => dialog(tab).getByText(/Your changes are saved/).waitFor()))
+    const reloaded = pages.map(tab => tab.waitForEvent('load', { timeout: 16000 }))
+    await host.upgrade.command('cancel')
+    await Promise.all(reloaded)
+    for (const tab of pages) {
+      await dialog(tab).waitFor({ state: 'hidden' })
+      const content = tab.locator('.cm-content').first()
+      await content.waitFor()
+      assert.ok((await content.innerText()).includes(marker))
+      assert.ok(!(await content.innerText()).includes('SHOULDBEBLOCKED'))
+    }
+  } finally {
+    host.upgrade.end(busy)
+    if (host.upgrade.phase !== 'ready') await host.upgrade.command('cancel')
+    await pending?.catch(() => {})
+    await Promise.all(pages.map(tab => tab.close()))
+  }
+})
+
+test('an interrupted edit survives closing the tab as a download only', async () => {
+  const page = await editor()
+  const marker = 'LOCALDRAFTNEVERSENT'
+  await page.locator('.cm-content').first().click()
+  await page.evaluate(() => { WebSocket.prototype.send = () => {} })
+  await page.keyboard.insertText(marker)
+  const stored = () => page.evaluate(async () => {
+    const db = await new Promise<any>(resolve => {
+      const req = (globalThis as any).indexedDB.open('coltex-pending-text')
+      req.onsuccess = () => resolve(req.result)
+    })
+    const tx = db.transaction('copies')
+    const req = tx.objectStore('copies').getAll()
+    return await new Promise<boolean>(resolve => {
+      tx.oncomplete = () => {
+        db.close()
+        resolve(req.result.some((copy: { text: string }) => copy.text.includes('LOCALDRAFTNEVERSENT')))
+      }
+    })
+  })
+  const deadline = Date.now() + 5000
+  while (!await stored() && Date.now() < deadline) await page.waitForTimeout(50)
+  assert.equal(await stored(), true)
+  await page.close()
+  const restored = await editor()
+  try {
+    await restored.getByText(/Unconfirmed edits in/).waitFor()
+    assert.ok(!(await restored.locator('.cm-content').first().innerText()).includes(marker))
+    const download = restored.waitForEvent('download')
+    await button(restored, 'Download copy').click()
+    assert.ok((await fs.readFile(await (await download).path(), 'utf8')).includes(marker))
+  } finally { await restored.close() }
+})

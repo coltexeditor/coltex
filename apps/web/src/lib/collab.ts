@@ -1,3 +1,6 @@
+import { localDraft, discardDraft } from './drafts.ts'
+import { editing, maintenanceMessage } from './maintenance.ts'
+import { t } from './i18n.ts'
 import { ProjectRole } from '@coltex/shared'
 import { useEffect, useRef, useState } from 'react'
 import { HocuspocusProvider, HocuspocusProviderWebsocket } from '@hocuspocus/provider'
@@ -115,6 +118,7 @@ export function useProjectPresence(
       // Auth uses the session cookie sent with the WebSocket upgrade.
       token: 'cookie',
       onStateless: ({ payload }) => {
+        maintenanceMessage(payload)
         if (!payload.startsWith(ROLE_PREFIX)) return
         const role = ProjectRole.safeParse(payload.slice(ROLE_PREFIX.length))
         if (role.success) setLiveRole(role.data)
@@ -189,7 +193,14 @@ export function useCollabDoc(
   const docId = file?.docId
   const path = useRef(file?.path)
   path.current = file?.path
-  const [copies, setCopies] = useState<{ path: string; text: string }[]>([])
+  const [copies, setCopies] = useState<{ path: string; text: string; id: string; revision: number }[]>([])
+  useEffect(() => {
+    if (!copies.length) return
+    // An unconfirmed recovery copy must survive an upgrade without an automatic reload.
+    const hasCopy = () => true
+    editing.add(hasCopy)
+    return () => { editing.delete(hasCopy) }
+  }, [copies.length])
   const [doc, setDoc] = useState<CollabDoc>()
   const [saveError, setSaveError] = useState<'failed' | 'full' | 'readonly'>()
   const [unsynced, setUnsynced] = useState(false)
@@ -210,6 +221,18 @@ export function useCollabDoc(
     let dirty = false
     let revision = 0
     let leaving = false
+    let active = true
+    let recovered = false
+    let token: string | undefined
+    let settle: ReturnType<typeof setTimeout> | undefined
+    const draft = localDraft(me.id, projectId, docId, () => ytext.toString(),
+      () => toast.warning(t('Local draft storage is unavailable. Keep this tab open until saved.')))
+    const isDirty = () => dirty || provider.hasUnsyncedChanges
+    const acknowledge = () => {
+      if (!token || settle || !provider.synced || isDirty()) return
+      provider.sendStateless('coltex/paused:' + token)
+      token = undefined
+    }
     const request = () => provider.sendStateless('coltex/' + (leaving ? 'flush:' : 'watch:') + revision)
     const retrySave = () => {
       if (dirty && !provider.hasUnsyncedChanges) provider.sendStateless('coltex/flush:' + revision)
@@ -221,7 +244,8 @@ export function useCollabDoc(
     }
     const keepCopy = () => {
       if (dirty) {
-        const copy = { path: path.current ?? docId, text: ytext.toString() }
+        draft.write()
+        const copy = { id: draft.id, revision, path: path.current ?? docId, text: ytext.toString() }
         setCopies(prev => [...prev, copy])
         dirty = false
       }
@@ -240,20 +264,51 @@ export function useCollabDoc(
       token: 'cookie',
       // Undo covers tracked-change records too, so undoing a tracked edit also drops its record.
       onSynced: () => {
+        if (!recovered) {
+          recovered = true
+          void draft.recover().then(found => {
+            if (active && found.length) setCopies(prev => [...prev, ...found.filter(c => !prev.some(x => x.id === c.id))
+              .map(({ id, text, revision }) => ({ id, text, revision, path: path.current ?? docId }))])
+          })
+        }
+        acknowledge()
         setDoc(prev => prev ?? { ydoc, ytext, provider, flush, retrySave, undoManager: new Y.UndoManager([ytext, changesMap(ydoc)]) })
         if (dirty && !provider.hasUnsyncedChanges) request()
       },
       onUnsyncedChanges: ({ number }) => {
         setUnsynced(number > 0 || dirty)
         if (number === 0 && dirty) request()
+        if (number === 0) acknowledge()
       },
       onStateless: ({ payload }) => {
+        maintenanceMessage(payload)
+        if (payload.startsWith('coltex/pause:')) {
+          token = payload.slice('coltex/pause:'.length)
+          // Let the editor finish a composition triggered by blur.
+          clearTimeout(settle)
+          settle = setTimeout(() => {
+            settle = undefined
+            draft.write()
+            flush()
+            acknowledge()
+          }, 50)
+          return
+        }
+        if (payload === 'coltex/resume') {
+          clearTimeout(settle)
+          settle = undefined
+          token = undefined
+          leaving = false
+          return
+        }
         if (!dirty || provider.hasUnsyncedChanges) return
         if (payload === 'coltex/failed:' + revision) setSaveError('failed')
         if (payload === 'coltex/storage-full:' + revision) setSaveError('full')
         if (payload === 'coltex/storage-readonly:' + revision) setSaveError('readonly')
         if (payload !== 'coltex/saved:' + revision) return
         dirty = false
+        draft.saved(revision)
+        acknowledge()
         setSaveError(undefined)
         setUnsynced(false)
       },
@@ -277,13 +332,19 @@ export function useCollabDoc(
     ydoc.on('update', (_, origin) => {
       if (origin !== provider) {
         revision++
+        draft.edited(revision)
         dirty = true
         setUnsynced(true)
       }
     })
+    editing.add(isDirty)
     provider.attach()
     provider.awareness?.setLocalStateField('user', me)
     return () => {
+      active = false
+      clearTimeout(settle)
+      editing.delete(isDirty)
+      draft.close()
       provider.destroy()
       ydoc.destroy()
     }
@@ -293,5 +354,9 @@ export function useCollabDoc(
 
   // During a tab change the previous effect has not been cleaned up yet.
   const current = doc?.provider.configuration.name === `${projectId}/${docId}` ? doc : undefined
-  return { doc: current, unsynced, saveError, failed, copy: copies[0], dismissCopy: () => setCopies(prev => prev.slice(1)) }
+  return { doc: current, unsynced, saveError, failed, copy: copies[0], dismissCopy: () => {
+    const copy = copies[0]
+    if (copy) void discardDraft(copy.id, copy.revision).catch(() => {})
+    setCopies(prev => prev.slice(1))
+  } }
 }

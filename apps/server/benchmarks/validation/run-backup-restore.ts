@@ -82,6 +82,7 @@ async function main() {
   const gitDir = path.join(scratch, 'git')
   let sourceAdmin: any
   try {
+    await waitHealthy(sourceEnv)
     sourceAdmin = await setupAdmin(sourceEnv)
     const runId = Date.now()
     const owner = await ensureUser(sourceAdmin, `owner+${runId}@validation.test`, 'Correct-horse-2', 'Owner')
@@ -171,9 +172,19 @@ Original backup content.
 
     const runBackup = async (label: string) => {
       const started = performance.now()
-      const res = await api(sourceEnv, sourceAdmin.jar, 'POST', '/admin/backup/run')
-      const startBody: any = await res.json().catch(() => ({}))
-      if (!res.ok) return { ok: false, status: 'request-failed', httpStatus: res.status, error: JSON.stringify(startBody), elapsedMs: round(performance.now() - started) }
+      // Run status is visible before archive cleanup and advisory unlock.
+      // Retry only the explicit pre-admission conflict, never a started run.
+      let startBody: any
+      for (;;) {
+        const res = await api(sourceEnv, sourceAdmin.jar, 'POST', '/admin/backup/run')
+        startBody = await res.json().catch(() => ({}))
+        if (res.ok) break
+        if (res.status === 409 && startBody.error === 'A backup is already running' && performance.now() - started < 10000) {
+          await sleep(150)
+          continue
+        }
+        return { ok: false, status: 'request-failed', httpStatus: res.status, error: JSON.stringify(startBody), elapsedMs: round(performance.now() - started) }
+      }
       let run: any = null
       const deadline = Date.now() + (label === 'encrypted' && flags.large === 'true' ? 180_000 : 60_000)
       while (Date.now() < deadline) {
@@ -241,13 +252,13 @@ Original backup content.
 
     // Retention: keep only the latest 2 archives and leave unrelated files.
     await sleep(1100)
-    await runBackup('retention2')
+    const previousRun = await runBackup('retention2')
     await sleep(1100)
     const retentionRun = await runBackup('retention3')
     const backupNames = [...dav.files.keys()].map(k => k.split('/').pop()!).filter(n => /^coltex-backup-/.test(n)).sort()
     const notesKept = dav.files.has('/backups/notes.txt')
     report.sections.retention = { latest: retentionRun.file, names: backupNames, notesKept, keep: 2 }
-    check('backup retention keeps configured count and unrelated files', backupNames.length === 2 && notesKept && backupNames.includes(retentionRun.file), report.sections.retention)
+    check('backup retention keeps configured count and unrelated files', previousRun.status === 'success' && retentionRun.status === 'success' && backupNames.length === 2 && notesKept && backupNames.includes(previousRun.file) && backupNames.includes(retentionRun.file), report.sections.retention)
 
     // Destination failures: unavailable, 507, interrupted upload, then recovery.
     dav.setMode('unavailable')

@@ -44,6 +44,13 @@ class LiveAccess {
     return () => this.leases.delete(lease)
   }
 
+  closeAll() {
+    for (const lease of this.leases) {
+      this.leases.delete(lease)
+      lease.stop()
+    }
+  }
+
   close(userId: string, sessionId?: string, projectId?: string) {
     for (const lease of this.leases) {
       if (lease.userId !== userId || (sessionId && lease.sessionId !== sessionId) ||
