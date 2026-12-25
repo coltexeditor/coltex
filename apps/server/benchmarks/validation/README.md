@@ -14,13 +14,13 @@ These scripts are manual release-validation tools. They are not part of `pnpm te
 | `lib.ts` | HTTP cookie jars, API helpers, real WebSocket/Yjs connections, Docker/Compose helpers, PostgreSQL/Redis helpers. |
 | `fake-webdav.ts` | Host-side disposable WebDAV fixture reachable from validation containers via `host.docker.internal`; supports unavailable/507/aborted-upload fault modes. |
 | `fake-s3.ts` | Host-side disposable S3-compatible fixture (path-style, no signature checks) for storage/restore/outage tests. |
-| `run-data-reliability.ts` | Autosave semantics and durability window; concurrent edits, undo/redo, 64 KiB paste, 1 MiB full replacement, rename/delete/recreate, stale offline rejoin, comments/tracked changes accept/reject/undo, history restore and git fsck. |
+| `run-data-reliability.ts` | Autosave semantics and durability window; concurrent edits, undo/redo, 64 KiB paste, 1 MiB full replacement, rename/delete/recreate, stale offline rejoin, comments and tracked changes, overlapping offline deletions, cross-file conflicts, dependent undo and retry, history restore and git fsck. |
 | `run-fault-injection.ts` | Graceful stop/start, container SIGKILL and explicit start (client connected vs closed), PostgreSQL outage, best-effort chmod probe, Valkey outage during compile, compiler SIGKILL mid-build. Run the separate snapshot fixture too. |
 | `run-pg-outage.ts` | Focused PostgreSQL stop/recovery: server crash behaviour, offline browser edit and convergence after PostgreSQL returns. |
 | `run-stale-first-open.ts` | Minimal reproduction of the first-open / offline stale Yjs document duplication finding. |
 | `run-snapshot-fault.ts` | Container SIGKILL after detecting an active import during large history snapshots (three rounds), git fsck and staging-directory inspection. |
-| `run-backup-restore.ts` | Real WebDAV plain/encrypted backups, retention, destination failures, restore into fresh stacks, wrong password/corrupt/non-empty protections, local and S3 target storage, Git bridge, secret/session behaviour, post-restore edit/compile/snapshot, RPO/RTO measurements. |
-| `run-security.ts` | Role permission matrix, WebSocket viewer/reviewer/live downgrade/removal, Git bridge, MCP/Origin, headers, traversal/zip-slip, session lifecycle, account suspend/delete, login rate limit, compiler network/container isolation and cleanup. |
+| `run-backup-restore.ts` | Real WebDAV plain/encrypted backups, retention, destination failures, restore into fresh stacks, wrong password/corrupt/non-empty protections, local and S3 target storage, Git bridge, secret/session behaviour, post-restore edit/compile/snapshot, RPO/RTO measurements. Use `--large` to verify file hashes, membership, pending proposal identity and author, write restrictions and compilation after encrypted restore. |
+| `run-security.ts` | Role permission matrix, withdrawal around ordinary edits, nested suggestions, rejoining with expired undo handles, WebSocket viewer/reviewer/live downgrade/removal, Git bridge, MCP/Origin, headers, traversal/zip-slip, session lifecycle, account suspend/delete, login rate limit, compiler network/container isolation and cleanup. |
 | `run-low-config.ts` | Seven shared-cgroup profiles (A–G): cold start, idle, project matrix, failure/timeout recovery, repeated 10-project waves, 20 WS connections / 4 writers / mixed load, comments, snapshots, compiles, cgroup peak/OOM/throttling. |
 | `run-soak.ts` | Recoverable continuous soak with JSONL samples/state, 20 WS connections, 4 writers, 2 reviewers, 14 readers, bounded edits, 100 comments/100 tracked suggestions, snapshots, compiles, backups, reconnects, file/project switches and release-phase sampling. |
 | `run-browser-resilience.ts` | Real Chromium + production web build: multi-user offline 5 s/30 s/optional 5 min, 1 s flapping, same-user multi-tab, refresh/close/reopen, convergence/duplication. |
@@ -255,3 +255,78 @@ The installation fixture also checks pause persistence across a server
 restart, cancellation after a failed image pull, and reopening on a
 same-image deployment. The browser suite exercises a real collaborative
 connection and downloads a local copy after withholding outbound updates.
+
+## Review recovery and release checks
+
+Run data reliability and permissions against separate disposable fixtures.
+Include legacy suggestions both on initial load and on a live connection.
+Verify ordinary text survives rejection, ambiguous ranges return 409 without
+rewriting stored state, and revoked sessions cannot redeem undo handles.
+
+For a hard power cut, use a dedicated empty Lima VM named `ctpower`
+(hostname `lima-ctpower`) with `mounts: []`, no port forwarding except SSH,
+Docker Compose, and no unrelated data, containers or volumes. Preload the
+candidate as `coltex-power-test:server` and `coltex-power-test:compiler`,
+plus `postgres:18-alpine` and `valkey/valkey:9-alpine`. Install workspace
+dependencies on the host and point LIMA_HOME at this isolated VM directory.
+The upgrade tests also need a local Git checkout with the v0.0.6 tag and
+the corresponding old server image tagged `ct-rc-local:old` in the guest.
+Use a fresh guest for each suite or remove only its disposable test stack
+and volumes between suites.
+
+```sh
+V=apps/server/benchmarks/validation
+# Set SERVER_IMAGE and COMPILER_IMAGE to the exact local builds exported
+# to the VM. Never read the expected IDs back from the guest.
+export VAL_POWER_SERVER_ID=$(docker image inspect -f '{{.Id}}' "$SERVER_IMAGE")
+export VAL_POWER_COMPILER_ID=$(docker image inspect -f '{{.Id}}' "$COMPILER_IMAGE")
+VAL_POWER_CUT=ctpower bash "$V/run-review-power-cut.sh"
+# On a separate empty guest with the same name and prerequisites
+VAL_POWER_CUT=ctpower bash "$V/run-power-cut.sh" cleanup
+# On another empty guest after testing cleanup
+VAL_POWER_CUT=ctpower bash "$V/run-power-cut.sh" opening
+# Use an empty disposable guest for the repair sequence as well
+VAL_POWER_CUT=ctpower bash "$V/run-repair-power-cut.sh"
+```
+
+For a short local check, set `VAL_SERVER_IMAGE` and `VAL_COMPILER_IMAGE`
+to locally available tags and run `bash "$V/run-repair.sh"` on a local
+Docker context with port 3897 free. Leave Compose overrides unset. It
+tests the installed command from outside its directory, rejects nonzero
+damage, cancels a proposed repair and tests the live maintenance barrier.
+The repair power suite injects 612 zero bytes after a clean stop and
+forces five successive power losses within one repair. The guest client
+pauses after copying the original, preparing the probe, creating the
+replacement, renaming it and acknowledging a new write during opening.
+Each cut requires a confirmed stage and a new boot ID. Check the retained
+original hash, both queue keys, database row, project file and restart
+policies. This synthetic corruption test is separate from the unattended
+recovery tests. Destroy the disposable guest after collecting evidence.
+
+The review suite mounts its fault hook only in the test server. It stops the
+VM forcibly at confirmed boundaries, checks that the boot ID changed and
+compares the recovered files, database, API, suggestions and permissions.
+Three cuts follow successful HTTP decisions while database persistence is
+blocked. The published journal must suffice without a client resending edits.
+Ten cases cover a draft, a retracted publication, a durable rename, live
+publication, file and database persistence, a partially saved group and the
+three acknowledged decisions. The eleventh cuts power again during replay.
+Use the argument `replay` to isolate it on a fresh guest. The upgrade suite
+covers seven separate boundaries around database cutover. Check image IDs,
+Valkey PING and startup logs. A damaged append-only file is a failed
+unattended recovery even if manual repair succeeds. Preserve the guest
+until evidence is collected. See the [operations guide](../../../../docs/operations/operations.md#valkey-startup-after-an-unclean-shutdown).
+
+Repeat the history benchmark with `REVIEW_FORMAT=legacy` (default),
+`modern` and `mixed`. Compare validation time separately from resolution.
+The benchmark checks unchanged source bytes and a refused direct edit.
+
+During load, retain pending journal file counts, review file counts and the
+age of the oldest file. Reject missing or invalid metrics, any age over
+60 seconds, or at least eight files in three consecutive samples.
+Require an empty journal at the end of release
+sampling. Inspect lock wait and single/batch review timings separately.
+Treat store errors and save failures or retries as failed acceptance.
+Record the release interval before starting. The standalone example uses
+1200 seconds and the dual-host plan uses 900 seconds after 28800 seconds
+of load on each host.

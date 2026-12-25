@@ -2,6 +2,7 @@
 # ColTex on this machine. Run from anywhere (install.sh links it into ~/.local/bin):
 #
 #   coltex check | recover
+#   coltex repair [--dry-run] [valkey|compiler|server|postgres]
 #   coltex start | stop | restart | status | logs [service] | version
 #   coltex update [VERSION]           to the latest release (or VERSION, e.g. v0.0.2, or main)
 #   coltex edition [standard | full]  show or switch the TeX Live edition
@@ -91,10 +92,20 @@ msg_en() {
     port_already) M='Already on port {port}' ;;
     port_switching) M='Moving ColTex to port {port} (recreates the server container)…' ;;
     port_url_hint) M='COLTEX_URL in .env is still {url}; update it if links should use the new port.' ;;
+    repair_aof) M='Valkey AOF error. Run coltex repair valkey.' ;;
+    repair_resume) M='Interrupted repair. Run coltex repair.' ;;
+    repair_action) M='Start or resume {service}?' ;;
+    repair_stop) M='Stop Valkey and inspect a backup?' ;;
+    repair_cut) M='Pause editors, restart services and remove {bytes} trailing zero bytes? Recent jobs may be lost.' ;;
+    repair_copy) M='Repair volume (verify original/ before use) {name}' ;;
+    repair_delete) M='Delete the repair volume?' ;;
+    repair_manual) M='Manual inspection required. Check mounts, permissions, disk space and AOF files.' ;;
     help) M='ColTex on this machine. Run from anywhere:
 
   Running it
     coltex check                      check configuration and services
+    coltex repair [--dry-run]         diagnose and repair
+    coltex repair [valkey|compiler|server|postgres]
     coltex recover                    finish an interrupted upgrade
     coltex status                     is it running, and at which address
     coltex start | stop | restart
@@ -176,10 +187,20 @@ msg_zh_CN() {
     port_already) M='已经在使用端口 {port}' ;;
     port_switching) M='正在把 ColTex 切换到端口 {port}（会重建 server 容器）…' ;;
     port_url_hint) M='.env 里的 COLTEX_URL 仍是 {url}，如果链接要使用新端口请一并修改。' ;;
+    repair_aof) M='Valkey 日志异常，请运行 coltex repair valkey。' ;;
+    repair_resume) M='修复中断，请运行 coltex repair。' ;;
+    repair_action) M='启动或继续 {service}？' ;;
+    repair_stop) M='停止 Valkey 并检查备份副本？' ;;
+    repair_cut) M='暂停编辑、重启服务并移除末尾 {bytes} 个零字节？近期任务可能丢失。' ;;
+    repair_copy) M='修复卷（使用前请核实 original/）{name}' ;;
+    repair_delete) M='删除修复卷？' ;;
+    repair_manual) M='需要人工检查挂载、权限、可用空间和 AOF 日志。' ;;
     help) M='本机上的 ColTex。可以在任何目录运行：
 
   运行
     coltex check                      检查部署配置和服务
+    coltex repair [--dry-run]         诊断和修复
+    coltex repair [valkey|compiler|server|postgres]
     coltex recover                    处理上次中断的升级
     coltex status                     是否在运行，以及访问地址
     coltex start | stop | restart     启动 | 停止 | 重启
@@ -261,10 +282,20 @@ msg_zh_TW() {
     port_already) M='已經在使用連接埠 {port}' ;;
     port_switching) M='正在將 ColTex 切換到連接埠 {port}（會重建 server 容器）…' ;;
     port_url_hint) M='.env 裡的 COLTEX_URL 仍是 {url}，如果連結要使用新連接埠請一併修改。' ;;
+    repair_aof) M='Valkey 日誌異常，請執行 coltex repair valkey。' ;;
+    repair_resume) M='修復中斷，請執行 coltex repair。' ;;
+    repair_action) M='啟動或繼續 {service}？' ;;
+    repair_stop) M='停止 Valkey 並檢查備份副本？' ;;
+    repair_cut) M='暫停編輯、重新啟動服務並移除末端 {bytes} 個零位元組？近期工作可能遺失。' ;;
+    repair_copy) M='修復磁碟區（使用前請確認 original/）{name}' ;;
+    repair_delete) M='刪除修復磁碟區？' ;;
+    repair_manual) M='請手動檢查掛載、權限、可用空間與 AOF 日誌。' ;;
     help) M='本機上的 ColTex。可以在任何目錄執行：
 
   執行
     coltex check                      檢查部署設定和服務
+    coltex repair [--dry-run]         診斷與修復
+    coltex repair [valkey|compiler|server|postgres]
     coltex recover                    處理上次中斷的升級
     coltex status                     是否正在執行，以及連線網址
     coltex start | stop | restart     啟動 | 停止 | 重新啟動
@@ -346,10 +377,20 @@ msg_ja() {
     port_already) M='すでにポート {port} を使用しています' ;;
     port_switching) M='ColTex をポート {port} に切り替えています（server コンテナを再作成します）…' ;;
     port_url_hint) M='.env の COLTEX_URL はまだ {url} です。リンクに新しいポートを使う場合は更新してください。' ;;
+    repair_aof) M='Valkey AOF エラー。coltex repair valkey を実行してください。' ;;
+    repair_resume) M='修復中断。coltex repair を実行してください。' ;;
+    repair_action) M='{service} を開始または再開しますか？' ;;
+    repair_stop) M='Valkey を停止してバックアップを検査しますか？' ;;
+    repair_cut) M='編集を一時停止し、末尾のゼロ {bytes} バイトを削除してサービスを再起動しますか？最近のジョブを失う恐れがあります。' ;;
+    repair_copy) M='修復ボリューム（使用前に original/ を確認）{name}' ;;
+    repair_delete) M='修復ボリュームを削除しますか？' ;;
+    repair_manual) M='マウント、権限、空き容量、AOF を手動で確認してください。' ;;
     help) M='このマシン上の ColTex。どこからでも実行できます：
 
   実行
     coltex check                      設定とサービスを確認
+    coltex repair [--dry-run]         診断と修復
+    coltex repair [valkey|compiler|server|postgres]
     coltex recover                    中断した更新を復旧
     coltex status                           稼働中かどうかと、そのアドレス
     coltex start | stop | restart
@@ -431,10 +472,20 @@ msg_ko() {
     port_already) M='이미 포트 {port}를 사용 중입니다' ;;
     port_switching) M='ColTex를 포트 {port}(으)로 옮기는 중입니다(server 컨테이너를 다시 만듭니다)…' ;;
     port_url_hint) M='.env의 COLTEX_URL이 아직 {url}입니다. 링크에 새 포트를 쓰려면 함께 바꾸세요.' ;;
+    repair_aof) M='Valkey AOF 오류입니다. coltex repair valkey 를 실행하세요.' ;;
+    repair_resume) M='복구가 중단되었습니다. coltex repair 를 실행하세요.' ;;
+    repair_action) M='{service} 시작 또는 재개할까요?' ;;
+    repair_stop) M='Valkey를 중지하고 백업을 검사할까요?' ;;
+    repair_cut) M='편집을 일시 중지하고 끝의 0 바이트 {bytes}개를 제거한 후 서비스를 재시작할까요? 최근 작업이 손실될 수 있습니다.' ;;
+    repair_copy) M='복구 볼륨 (사용 전 original/ 확인) {name}' ;;
+    repair_delete) M='복구 볼륨을 삭제할까요?' ;;
+    repair_manual) M='마운트, 권한, 여유 공간 및 AOF 파일을 직접 확인하세요.' ;;
     help) M='이 컴퓨터의 ColTex. 어디서나 실행할 수 있습니다:
 
   실행
     coltex check                      설정 및 서비스 확인
+    coltex repair [--dry-run]         진단 및 복구
+    coltex repair [valkey|compiler|server|postgres]
     coltex recover                    중단된 업데이트 복구
     coltex status                     실행 중인지, 어떤 주소인지 확인
     coltex start | stop | restart     시작 | 중지 | 다시 시작
@@ -516,10 +567,20 @@ msg_es() {
     port_already) M='Ya usa el puerto {port}' ;;
     port_switching) M='Moviendo ColTex al puerto {port} (vuelve a crear el contenedor server)…' ;;
     port_url_hint) M='COLTEX_URL en .env sigue siendo {url}; cámbialo si los enlaces deben usar el puerto nuevo.' ;;
+    repair_aof) M='Error AOF de Valkey. Ejecute coltex repair valkey.' ;;
+    repair_resume) M='Reparación interrumpida. Ejecute coltex repair.' ;;
+    repair_action) M='¿Iniciar o reanudar {service}?' ;;
+    repair_stop) M='¿Detener Valkey y comprobar la copia?' ;;
+    repair_cut) M='¿Pausar la edición, quitar {bytes} bytes nulos finales y reiniciar los servicios? Podría perder tareas recientes.' ;;
+    repair_copy) M='Volumen de reparación (verifique original/ antes de usarlo) {name}' ;;
+    repair_delete) M='¿Eliminar el volumen de reparación?' ;;
+    repair_manual) M='Revise montajes, permisos, espacio disponible y archivos AOF.' ;;
     help) M='ColTex en esta máquina. Se puede ejecutar desde cualquier carpeta:
 
   Uso
     coltex check                      comprobar configuración y servicios
+    coltex repair [--dry-run]         diagnosticar y reparar
+    coltex repair [valkey|compiler|server|postgres]
     coltex recover                    recuperar una actualización interrumpida
     coltex status                     si está en marcha y en qué dirección
     coltex start | stop | restart
@@ -601,10 +662,20 @@ msg_fr() {
     port_already) M='Déjà sur le port {port}' ;;
     port_switching) M='Déplacement de ColTex vers le port {port} (recrée le conteneur server)…' ;;
     port_url_hint) M='COLTEX_URL dans .env vaut toujours {url} ; modifiez-le si les liens doivent utiliser le nouveau port.' ;;
+    repair_aof) M='Erreur AOF de Valkey. Lancez coltex repair valkey.' ;;
+    repair_resume) M='Réparation interrompue. Lancez coltex repair.' ;;
+    repair_action) M='Démarrer ou reprendre {service} ?' ;;
+    repair_stop) M='Arrêter Valkey et vérifier la copie ?' ;;
+    repair_cut) M='Suspendre les modifications, supprimer les {bytes} octets nuls finaux et redémarrer les services ? Des tâches récentes peuvent être perdues.' ;;
+    repair_copy) M='Volume de réparation (vérifier original/ avant utilisation) {name}' ;;
+    repair_delete) M='Supprimer le volume de réparation ?' ;;
+    repair_manual) M='Vérifiez les montages, les permissions, l’espace libre et les fichiers AOF.' ;;
     help) M='ColTex sur cette machine. À lancer depuis n’importe où :
 
   Fonctionnement
     coltex check                      vérifier la configuration et les services
+    coltex repair [--dry-run]         diagnostic et réparation
+    coltex repair [valkey|compiler|server|postgres]
     coltex recover                    reprendre une mise à jour interrompue
     coltex status                     est-il en marche, et à quelle adresse
     coltex start | stop | restart
@@ -686,10 +757,20 @@ msg_de() {
     port_already) M='Läuft bereits auf Port {port}' ;;
     port_switching) M='ColTex wird auf Port {port} umgestellt (erstellt den server-Container neu)…' ;;
     port_url_hint) M='COLTEX_URL in .env ist noch {url}; ändern Sie es, wenn Links den neuen Port verwenden sollen.' ;;
+    repair_aof) M='Valkey-AOF-Fehler. Bitte coltex repair valkey ausführen.' ;;
+    repair_resume) M='Reparatur unterbrochen. Bitte coltex repair ausführen.' ;;
+    repair_action) M='{service} starten oder fortsetzen?' ;;
+    repair_stop) M='Valkey stoppen und Sicherung prüfen?' ;;
+    repair_cut) M='Bearbeitung pausieren, {bytes} Nullbytes am Ende entfernen und Dienste neu starten? Neue Aufträge können verloren gehen.' ;;
+    repair_copy) M='Reparaturvolume (vor Gebrauch original/ prüfen) {name}' ;;
+    repair_delete) M='Reparaturvolume löschen?' ;;
+    repair_manual) M='Mounts, Rechte, Speicherplatz und AOF-Dateien manuell prüfen.' ;;
     help) M='ColTex auf diesem Rechner. Von überall ausführbar:
 
   Betrieb
     coltex check                      Konfiguration und Dienste prüfen
+    coltex repair [--dry-run]         Diagnose und Reparatur
+    coltex repair [valkey|compiler|server|postgres]
     coltex recover                    unterbrochenes Update abschließen
     coltex status                     läuft es, und unter welcher Adresse
     coltex start | stop | restart
@@ -771,10 +852,20 @@ msg_pt_BR() {
     port_already) M='Já está na porta {port}' ;;
     port_switching) M='Movendo o ColTex para a porta {port} (recria o contêiner server)…' ;;
     port_url_hint) M='COLTEX_URL no .env ainda é {url}; atualize se os links devem usar a nova porta.' ;;
+    repair_aof) M='Erro de AOF do Valkey. Execute coltex repair valkey.' ;;
+    repair_resume) M='Reparo interrompido. Execute coltex repair.' ;;
+    repair_action) M='Iniciar ou retomar {service}?' ;;
+    repair_stop) M='Parar o Valkey e verificar a cópia?' ;;
+    repair_cut) M='Pausar a edição, remover {bytes} bytes nulos finais e reiniciar serviços? Tarefas recentes podem ser perdidas.' ;;
+    repair_copy) M='Volume de reparo (verifique original/ antes do uso) {name}' ;;
+    repair_delete) M='Excluir o volume de reparo?' ;;
+    repair_manual) M='Verifique montagens, permissões, espaço livre e arquivos AOF.' ;;
     help) M='ColTex nesta máquina. Execute de qualquer lugar:
 
   Em execução
     coltex check                      verificar configuração e serviços
+    coltex repair [--dry-run]         diagnóstico e reparo
+    coltex repair [valkey|compiler|server|postgres]
     coltex recover                    recuperar atualização interrompida
     coltex status                     se está em execução, e em qual endereço
     coltex start | stop | restart
@@ -856,10 +947,20 @@ msg_it() {
     port_already) M='Già sulla porta {port}' ;;
     port_switching) M='Spostando ColTex sulla porta {port} (ricrea il contenitore server)…' ;;
     port_url_hint) M='COLTEX_URL in .env è ancora {url}; aggiornala se i link devono usare la nuova porta.' ;;
+    repair_aof) M='Errore AOF di Valkey. Esegui coltex repair valkey.' ;;
+    repair_resume) M='Riparazione interrotta. Esegui coltex repair.' ;;
+    repair_action) M='Avviare o riprendere {service}?' ;;
+    repair_stop) M='Fermare Valkey e controllare la copia?' ;;
+    repair_cut) M='Sospendere le modifiche, rimuovere {bytes} byte nulli finali e riavviare i servizi? Le attività recenti potrebbero andare perse.' ;;
+    repair_copy) M='Volume di riparazione (verifica original/ prima dell’uso) {name}' ;;
+    repair_delete) M='Eliminare il volume di riparazione?' ;;
+    repair_manual) M='Verifica montaggi, permessi, spazio libero e file AOF.' ;;
     help) M='ColTex su questa macchina. Si può eseguire da qualsiasi cartella:
 
   In esecuzione
     coltex check                      verifica configurazione e servizi
+    coltex repair [--dry-run]         diagnosi e riparazione
+    coltex repair [valkey|compiler|server|postgres]
     coltex recover                    ripristinare un aggiornamento interrotto
     coltex status                     è in esecuzione, e a quale indirizzo
     coltex start | stop | restart
@@ -941,10 +1042,20 @@ msg_ru() {
     port_already) M='Уже используется порт {port}' ;;
     port_switching) M='Перенос ColTex на порт {port} (пересоздаёт контейнер server)…' ;;
     port_url_hint) M='COLTEX_URL в .env всё ещё {url}; измените его, если ссылки должны использовать новый порт.' ;;
+    repair_aof) M='Ошибка AOF Valkey. Выполните coltex repair valkey.' ;;
+    repair_resume) M='Восстановление прервано. Выполните coltex repair.' ;;
+    repair_action) M='Запустить или продолжить {service}?' ;;
+    repair_stop) M='Остановить Valkey и проверить копию?' ;;
+    repair_cut) M='Приостановить редактирование, удалить {bytes} нулевых байтов в конце и перезапустить службы? Возможна потеря последних задач.' ;;
+    repair_copy) M='Том восстановления (проверьте original/ перед использованием) {name}' ;;
+    repair_delete) M='Удалить том восстановления?' ;;
+    repair_manual) M='Проверьте монтирование, права, свободное место и файлы AOF.' ;;
     help) M='ColTex на этой машине. Запускается из любого каталога:
 
   Работа
     coltex check                      проверить настройки и службы
+    coltex repair [--dry-run]         диагностика и исправление
+    coltex repair [valkey|compiler|server|postgres]
     coltex recover                    завершить прерванное обновление
     coltex status                     запущен ли ColTex и по какому адресу
     coltex start | stop | restart
@@ -1026,10 +1137,20 @@ msg_tr() {
     port_already) M='Zaten {port} numaralı bağlantı noktasında' ;;
     port_switching) M='ColTex {port} numaralı bağlantı noktasına taşınıyor (server kapsayıcısı yeniden oluşturulur)…' ;;
     port_url_hint) M='.env içindeki COLTEX_URL hâlâ {url}; bağlantılar yeni bağlantı noktasını kullanacaksa güncelleyin.' ;;
+    repair_aof) M='Valkey AOF hatası. coltex repair valkey çalıştırın.' ;;
+    repair_resume) M='Onarım kesildi. coltex repair çalıştırın.' ;;
+    repair_action) M='{service} başlatılsın veya sürdürülsün mü?' ;;
+    repair_stop) M='Valkey durdurulup yedek kontrol edilsin mi?' ;;
+    repair_cut) M='Düzenleme duraklatılıp sondaki {bytes} sıfır bayt silinerek hizmetler yeniden başlatılsın mı? Son görevler kaybolabilir.' ;;
+    repair_copy) M='Onarım birimi (kullanmadan önce original/ kontrol edin) {name}' ;;
+    repair_delete) M='Onarım birimi silinsin mi?' ;;
+    repair_manual) M='Bağlamaları, izinleri, boş alanı ve AOF dosyalarını kontrol edin.' ;;
     help) M='Bu makinedeki ColTex. Her yerden çalıştırın:
 
   Çalıştırma
     coltex check                      yapılandırmayı ve hizmetleri denetle
+    coltex repair [--dry-run]         tanı ve onarım
+    coltex repair [valkey|compiler|server|postgres]
     coltex recover                    kesilen güncellemeyi kurtar
     coltex status                       çalışıyor mu, hangi adreste
     coltex start | stop | restart
@@ -1111,10 +1232,20 @@ msg_vi() {
     port_already) M='Đã dùng cổng {port}' ;;
     port_switching) M='Đang chuyển ColTex sang cổng {port} (tạo lại container server)…' ;;
     port_url_hint) M='COLTEX_URL trong .env vẫn là {url}; hãy cập nhật nếu liên kết cần dùng cổng mới.' ;;
+    repair_aof) M='Lỗi AOF Valkey. Chạy coltex repair valkey.' ;;
+    repair_resume) M='Sửa chữa bị gián đoạn. Chạy coltex repair.' ;;
+    repair_action) M='Bắt đầu hoặc tiếp tục {service}?' ;;
+    repair_stop) M='Dừng Valkey và kiểm tra bản sao?' ;;
+    repair_cut) M='Tạm dừng chỉnh sửa, xóa {bytes} byte 0 ở cuối và khởi động lại dịch vụ? Có thể mất tác vụ gần đây.' ;;
+    repair_copy) M='Ổ đĩa sửa chữa (kiểm tra original/ trước khi dùng) {name}' ;;
+    repair_delete) M='Xóa ổ đĩa sửa chữa?' ;;
+    repair_manual) M='Kiểm tra điểm gắn, quyền, dung lượng trống và tệp AOF.' ;;
     help) M='ColTex trên máy này. Chạy được từ bất kỳ thư mục nào:
 
   Vận hành
     coltex check                      kiểm tra cấu hình và dịch vụ
+    coltex repair [--dry-run]         chẩn đoán và sửa chữa
+    coltex repair [valkey|compiler|server|postgres]
     coltex recover                    khôi phục bản cập nhật bị gián đoạn
     coltex status                     có đang chạy không, và ở địa chỉ nào
     coltex start | stop | restart
@@ -1196,10 +1327,20 @@ msg_id() {
     port_already) M='Sudah di port {port}' ;;
     port_switching) M='Memindahkan ColTex ke port {port} (membuat ulang kontainer server)…' ;;
     port_url_hint) M='COLTEX_URL di .env masih {url}; perbarui jika tautan harus memakai port baru.' ;;
+    repair_aof) M='Kesalahan AOF Valkey. Jalankan coltex repair valkey.' ;;
+    repair_resume) M='Perbaikan terputus. Jalankan coltex repair.' ;;
+    repair_action) M='Mulai atau lanjutkan {service}?' ;;
+    repair_stop) M='Hentikan Valkey dan periksa cadangan?' ;;
+    repair_cut) M='Jeda penyuntingan, hapus {bytes} bita nol terakhir dan mulai ulang layanan? Tugas terbaru mungkin hilang.' ;;
+    repair_copy) M='Volume perbaikan (periksa original/ sebelum digunakan) {name}' ;;
+    repair_delete) M='Hapus volume perbaikan?' ;;
+    repair_manual) M='Periksa pemasangan, izin, ruang kosong dan berkas AOF.' ;;
     help) M='ColTex di mesin ini. Dapat dijalankan dari mana saja:
 
   Menjalankan
     coltex check                      periksa konfigurasi dan layanan
+    coltex repair [--dry-run]         diagnosis dan perbaikan
+    coltex repair [valkey|compiler|server|postgres]
     coltex recover                    pulihkan pembaruan yang terhenti
     coltex status                     apakah sedang berjalan, dan di alamat mana
     coltex start | stop | restart
@@ -1727,11 +1868,20 @@ upgrade_status() {
   else T retry_update; fi
 }
 
+repair_state="$(git rev-parse --git-path coltex-repair 2>/dev/null || echo .git/coltex-repair)"
 # Recover before checkout, container replacement or configuration changes.
 case "${1:-help}" in
-  status|logs|check|help|version) ;;
+  status|logs|help|version) ;;
+  check) if [ -e "$repair_state" ]; then T repair_resume >&2; exit 1; fi ;;
   *)
+    if [ "${1:-}" = repair ]; then
+      shift
+      . "$DIR/services/repair.sh"
+      repair_main "$@"
+      exit
+    fi
     deployment_lock || { T upgrade_busy >&2; exit 1; }
+    if [ -e "$repair_state" ]; then T repair_resume >&2; exit 1; fi
     if [ -f "$upgrade_dir/state" ]; then
       case "${1:-}" in start|update|recover) ;; *) T upgrade_interrupted >&2; exit 1 ;; esac
       protected_upgrade recover

@@ -3,8 +3,9 @@
 services:
   valkey:
     environment:
+      VALKEY_APPENDFSYNC: ${VALKEY_APPENDFSYNC:-always}
       VALKEY_PASSWORD: ${COLTEX_DEV_VALKEY-${VALKEY_PASSWORD:-}}
-    command: ["sh", "-c", 'exec valkey-server --appendonly yes $${VALKEY_PASSWORD:+--requirepass "$$VALKEY_PASSWORD"}']
+    command: ["sh", "-c", 'case "$$VALKEY_APPENDFSYNC" in always|everysec) ;; *) echo "Invalid VALKEY_APPENDFSYNC" >&2; exit 2 ;; esac; exec valkey-server --appendonly yes --appendfsync "$$VALKEY_APPENDFSYNC" --no-appendfsync-on-rewrite no $${VALKEY_PASSWORD:+--requirepass "$$VALKEY_PASSWORD"}']
     ports:
       - "127.0.0.1:6379:6379"
   postgres:

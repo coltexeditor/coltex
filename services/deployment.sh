@@ -22,15 +22,17 @@ deployment_inputs() {
   local values line
   values=$(docker compose --project-directory "$DIR" -f - config --environment \
     <<<'{"name":"coltex","services":{}}' 2>/dev/null |
-    grep -E '^(COMPOSE_PROJECT_NAME|POSTGRES_PASSWORD|VALKEY_PASSWORD)=') || return 1
-  project='' pg_password='' vk_password=''
+    grep -E '^(COMPOSE_PROJECT_NAME|POSTGRES_PASSWORD|VALKEY_PASSWORD|VALKEY_APPENDFSYNC)=') || return 1
+  project='' pg_password='' vk_password='' vk_sync=always
   while IFS= read -r line; do
     case "$line" in
       COMPOSE_PROJECT_NAME=*) project=${line#*=} ;;
       POSTGRES_PASSWORD=*) pg_password=${line#*=} ;;
+      VALKEY_APPENDFSYNC=*) vk_sync=${line#*=}; vk_sync=${vk_sync:-always} ;;
       VALKEY_PASSWORD=*) vk_password=${line#*=} ;;
     esac
   done <<<"$values"
+  case "$vk_sync" in always|everysec) ;; *) return 1 ;; esac
   [[ "$project" =~ ^[a-z0-9][a-z0-9_-]*$ ]]
 }
 
@@ -62,7 +64,7 @@ verify_database() {
 # A fresh installation must have no trace of an earlier instance. A lost
 # .env (including a lost custom project name) must not create a second DB.
 deployment_preflight() {
-  local mode="$1" project pg_password vk_password pg volume local_pg candidate=""
+  local mode="$1" project pg_password vk_password vk_sync pg volume local_pg candidate=""
   deployment_inputs || { T config_error >&2; return 1; }
   pg=$(docker ps -aq --filter "label=com.docker.compose.project=$project" --filter label=com.docker.compose.service=postgres) || return 1
   local_pg=$(docker ps -aq --filter "label=com.docker.compose.project.working_dir=$DIR" --filter label=com.docker.compose.service=postgres) || return 1
@@ -108,7 +110,7 @@ deployment_preflight() {
       IFS= read -r VALKEYCLI_AUTH
       export VALKEYCLI_AUTH
       test "$(valkey-cli ping)" = PONG
-    ' >/dev/null 2>&1 || { T service_error service=Valkey >&2; return 1; }
+    ' >/dev/null 2>&1 || { T service_error service=Valkey >&2; valkey_diagnosis; return 1; }
   fi
   T config_ok
 }
@@ -128,7 +130,7 @@ deployment_ready() {
     try {
       const r = await fetch("http://127.0.0.1:3690/api/health")
       const health = await r.json()
-      if (!r.ok || !health.ok || !!health.maintenance !== (process.argv[1] === "guarded")) process.exit(1)
+      if (!r.ok || !health.ok || (process.argv[1] !== "repair" && !!health.maintenance !== (process.argv[1] === "guarded"))) process.exit(1)
       code = 21
       const db = new pg.Client({connectionString: process.env.DATABASE_URL})
       await db.connect()
@@ -162,4 +164,28 @@ wait_for_deployment() {
     sleep 2
   done
   T services_ok
+}
+
+# An unclean Docker log may return old records without the latest boot.
+# Require a failure from this start. Never repair on stale log evidence.
+valkey_diagnosis() {
+  local id started lines logs
+  id=$(docker compose ps -aq valkey 2>/dev/null) || return 1
+  [ -n "$id" ] || return 1
+  started=$(docker inspect -f '{{.State.StartedAt}}' "$id") || return 1
+  [ -n "$started" ] || return 1
+  for lines in 20 100; do
+    logs=$(docker logs --timestamps --tail "$lines" "$id" 2>&1) || continue
+    if LC_ALL=C awk -v boot="$started" '
+      $1 ~ /^[0-9]+-/ && $1 >= boot {
+        if (/Bad file format reading the append only file/) bad=1
+        if (/Ready to accept connections/) bad=0
+      }
+      END {exit !bad}
+    ' <<<"$logs"; then
+      T repair_aof >&2
+      return 0
+    fi
+  done
+  return 1
 }

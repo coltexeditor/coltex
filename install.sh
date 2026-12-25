@@ -1374,6 +1374,10 @@ PREVIOUS_HEAD=""
 [ -f "$DIR/.env" ] && FRESH=0
 if [ -d "$DIR/.git" ]; then
   deployment_lock || die "$(T updating_to version="$VERSION")"
+  if [ -e "$DIR/.git/coltex-repair" ]; then
+    bash "$DIR/coltex" check
+    exit 1
+  fi
   if [ -e "$DIR/.git/coltex-upgrade/state" ]; then
     bash "$DIR/coltex" recover
     exit

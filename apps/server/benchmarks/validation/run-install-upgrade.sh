@@ -80,7 +80,7 @@ YAML
 }
 snapshot v0.0.6 "$OLD_SERVER_IMAGE" "$OLD_COMPILER_IMAGE"
 cp install.sh coltex docker-compose.yml "$repo/"
-cp services/{sample-resources,deployment,upgrade}.sh "$repo/services/"
+cp services/{sample-resources,deployment,upgrade,repair,valkey-repair}.sh "$repo/services/"
 snapshot v0.0.7 "$VAL_SERVER_IMAGE" "$VAL_COMPILER_IMAGE"
 export COMPOSE_PROJECT_NAME="coltex-install-$(openssl rand -hex 8)"
 dir="$scratch/instance"
@@ -245,6 +245,8 @@ grep '^VALKEY_PASSWORD=' .env | cmp - "$scratch/valkey"
 test ! -e .git/coltex-update-pending
 grep -Eq '^VALKEY_PASSWORD=[a-f0-9]{48}$' .env
 cp .env "$scratch/checked"
+./coltex repair --dry-run
+test "$(docker compose exec -T valkey sh -ec 'VALKEYCLI_AUTH="$VALKEY_PASSWORD" valkey-cli --raw config get appendfsync' | tail -1)" = always
 ./coltex check
 must_fail 'Valkey' env VALKEY_PASSWORD=invalid-test-password ./coltex check
 cmp .env "$scratch/checked"

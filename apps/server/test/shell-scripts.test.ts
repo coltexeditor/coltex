@@ -30,7 +30,9 @@ function messageKeys(text: string) {
 describe('install.sh and coltex', () => {
   test('parse with bash', () => {
     for (const { name } of scripts) execFileSync('bash', ['-n', path.join(root, name)])
-    for (const file of ['services/deployment.sh', 'services/upgrade.sh', 'apps/server/benchmarks/validation/run-install-upgrade.sh', 'apps/server/benchmarks/validation/run-power-cut.sh']) {
+    for (const file of ['services/deployment.sh', 'services/upgrade.sh', 'services/repair.sh', 'services/valkey-repair.sh',
+      'apps/server/benchmarks/validation/run-repair.sh', 'apps/server/benchmarks/validation/run-repair-power-cut.sh',
+      'apps/server/benchmarks/validation/run-install-upgrade.sh', 'apps/server/benchmarks/validation/run-power-cut.sh']) {
       execFileSync('bash', ['-n', path.join(root, file)])
     }
   })
@@ -63,10 +65,12 @@ describe('install.sh and coltex', () => {
 
   test('all deployment checks have messages and help entries', () => {
     const cli = scripts[1]!.text
-    const helper = ['deployment', 'upgrade'].map(name =>
+    const helper = ['deployment', 'upgrade', 'repair'].map(name =>
       fs.readFileSync(path.join(root, 'services', name + '.sh'), 'utf8')).join('\n')
     const keys = messageKeys(cli).get('en')!
     for (const match of helper.matchAll(/(?:^|\s)T ([a-z_]+)/gm)) assert.ok(keys.has(match[1]!), match[1])
+    assert.equal(cli.match(/^    coltex repair /gm)?.length, 28)
+    for (const match of helper.matchAll(/(?:^|\s)repair_confirm ([a-z_]+)/gm)) assert.ok(keys.has(match[1]!), match[1])
     assert.equal(cli.match(/^    coltex check +/gm)?.length, 14)
     assert.equal(cli.match(/^    coltex recover +/gm)?.length, 14)
   })
@@ -167,6 +171,29 @@ describe('install.sh and coltex', () => {
       assert.equal(result.status, 1)
       assert.equal(result.stderr.trim(), 'service_error service=' + service)
       assert.equal(result.stdout, '')
+    }
+  })
+
+  test('AOF diagnosis requires evidence from this boot even with stale Docker logs', () => {
+    for (const mode of ['stale', 'recent', 'short']) {
+      const result = spawnSync('bash', ['-ec', `
+        source services/deployment.sh
+        T() { echo "$1"; }
+        docker() {
+          case "$1" in
+            compose) echo container ;;
+            inspect) echo 2026-01-01T01:00:00.000000000Z ;;
+            logs)
+              echo "2026-01-01T00:59:00.000000000Z Bad file format reading the append only file"
+              if [ "$MODE" = recent ] || { [ "$MODE" = short ] && [ "$4" = 20 ]; }; then
+                echo "2026-01-01T01:00:01.000000000Z Bad file format reading the append only file"
+              fi ;;
+          esac
+        }
+        valkey_diagnosis
+      `], { cwd: root, encoding: 'utf8', env: { ...process.env, MODE: mode } })
+      assert.equal(result.status, mode === 'stale' ? 1 : 0)
+      assert.equal(result.stderr.trim(), mode === 'stale' ? '' : 'repair_aof')
     }
   })
 

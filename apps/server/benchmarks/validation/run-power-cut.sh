@@ -18,8 +18,33 @@ guest() { limactl shell --workdir / ctpower sudo -H "$@"; }
 [ -z "$(guest docker ps -q)" ]
 # A hard cut can leave a nameless exited container visible to "ps -a"
 # even after Compose removes the project. Never accept unrelated metadata.
-[ "$(guest docker ps -aq)" = "$(guest docker ps -aq --filter status=exited --filter label=com.docker.compose.project=powercheck)" ]
+# Also recognize nameless, exited clients left by the four HTTP response
+# cuts in run-review-power-cut.sh. Require their exact command and image.
+guest bash -se <<'INVENTORY'
+set -euo pipefail
+docker ps -a --no-trunc --format '{{.ID}}|{{.State}}|{{.Label "com.docker.compose.project"}}|{{.Names}}|{{.Image}}|{{.Command}}' |
+while IFS='|' read -r id state project name image cmd; do
+  test "$state" = exited
+  if [ "$project" = powercheck ]; then
+    # Only exact nameless remnants from the preceding suite in this VM.
+    test -z "$name"
+    printf '%s|%s|%s\n' "$id" "$image" "$cmd" | sha256sum | grep -Fxqf /root/power-inventory
+    continue
+  fi
+  test -z "$name"
+  # Compose builds can bake their project label into one-off clients.
+  inherited=$(docker image inspect -f '{{with .Config.Labels}}{{index . "com.docker.compose.project"}}{{end}}' coltex-power-test:server)
+  test "$project" = "$inherited"
+  test "$image" = coltex-power-test:server
+  case "$cmd" in
+    '"docker-entrypoint.sh node client.mjs fire sync-rollback"'|'"docker-entrypoint.sh node client.mjs fire ack-accept"'|'"docker-entrypoint.sh node client.mjs fire ack-reject"'|'"docker-entrypoint.sh node client.mjs fire ack-undo"') ;;
+    *) exit 1 ;;
+  esac
+done
+INVENTORY
 [ -z "$(guest docker volume ls -q)" ]
+. apps/server/benchmarks/validation/power-images.sh
+power_images
 guest docker image inspect ct-rc-local:old coltex-power-test:server coltex-power-test:compiler postgres:18-alpine valkey/valkey:9-alpine >/dev/null
 guest mkdir -m 700 /root/power-test
 base=/root/power-test
@@ -124,7 +149,7 @@ exec /usr/bin/docker "$@"
 SH
 chmod 700 /root/power-bin/docker
 SETUP
-tar -cf - coltex docker-compose.yml services/{sample-resources,deployment,upgrade}.sh | guest tar --no-same-owner -xf - -C "$base"
+tar -cf - coltex docker-compose.yml services/{sample-resources,deployment,upgrade,repair,valkey-repair}.sh | guest tar --no-same-owner -xf - -C "$base"
 guest_script <<'TARGET'
 set -eu
 cd /root/power-test
@@ -153,10 +178,13 @@ for point in "${points[@]}"; do
     guest tail -20 /root/upgrade.log
     exit 1
   fi
+  echo "Confirmed upgrade boundary $point boot=$boot"
   limactl stop --force ctpower
   wait "$runner" || true
   limactl start --tty=false ctpower
   test "$(guest cat /proc/sys/kernel/random/boot_id)" != "$boot"
+  power_images
+  power_valkey /root/power-test
   guest_script "$point" <<'VERIFY'
 set -euo pipefail
 cd /root/power-test
@@ -181,6 +209,7 @@ case "$1" in
   cleanup|opening)
     test "$oid" != "$(cat /root/source-oid)"
     image=coltex-power-test:server
+    test "$(docker compose exec -T valkey sh -ec 'VALKEYCLI_AUTH="$VALKEY_PASSWORD" valkey-cli --raw config get appendfsync' | tail -1)" = always
     test ! -e .git/coltex-update-pending
     ;;
   *)
@@ -192,6 +221,10 @@ esac
 sum=$(query 'SELECT sum(n) FROM sentinel')
 if [ "$1" = cleanup ]; then test "$sum" = 85; else test "$sum" = 42; fi
 test "$(docker inspect -f '{{.Image}}' "$(docker compose ps -q server)")" = "$(docker image inspect -f '{{.Id}}' "$image")"
+# Retain only digests. A command may contain a generated password.
+docker ps -a --no-trunc --filter label=com.docker.compose.project=powercheck --format '{{.ID}}|{{.Image}}|{{.Command}}' |
+while IFS= read -r identity; do printf '%s\n' "$identity" | sha256sum; done >>/root/power-inventory
+echo "Verified file, database, 250000 rows and running server $(docker image inspect -f '{{.Id}}' "$image")"
 echo "PASS power loss $1 boot=$(cat /proc/sys/kernel/random/boot_id) oid=$oid sum=$sum"
 VERIFY
 done
