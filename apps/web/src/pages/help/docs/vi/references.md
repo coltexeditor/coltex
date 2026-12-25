@@ -6,6 +6,8 @@
 
 **Trích dẫn** liệt kê mọi mục `.bib` trong dự án; tìm theo tác giả, tiêu đề, năm hoặc khóa. Nhấp vào một mục để chèn `\cite{key}` tại con trỏ. Gõ `\cite{` trong trình soạn thảo cũng sẽ gợi ý các khóa.
 
+Tìm theo DOI hoặc tên tệp và lọc các khóa hay DOI trùng nhau. Nhấp vào tên tệp và số dòng để mở mục tương ứng.
+
 ## Tìm và thêm
 
 Ở thẻ **Thêm**, gõ tiêu đề, tác giả hoặc từ khóa rồi nhấn Enter hoặc **Tìm kiếm**: ColTex tìm trong Crossref (tạp chí, kỷ yếu, sách) và arXiv (bản tiền ấn phẩm) rồi liệt kê kết quả, các kết quả khớp nhất của mỗi nguồn được xếp trước. **+** thêm một bài báo vào tệp `.bib` được chọn bên dưới ô nhập. Một bản tiền ấn phẩm mà arXiv biết phiên bản đã xuất bản sẽ được thêm bằng DOI của phiên bản đó.

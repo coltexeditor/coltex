@@ -1,5 +1,7 @@
 # Compilación y PDF
 
+Haz clic en **Recompilar** o pulsa `Mod+S` / `Mod+Enter`. La compilación automática está activada por defecto y compila cuando dejas de escribir.
+
 ## Compilador y documento principal
 
 La configuración del proyecto incluye el **Compilador** y el **Documento principal**:
@@ -13,7 +15,7 @@ Si eliges un motor, se usa siempre, sin detección.
 
 > Para el chino, carga `\usepackage[UTF8]{ctex}` (o usa la clase `ctexart`) y Automático cambia a XeLaTeX. El texto en chino sin ctex falla con pdfLaTeX con el mensaje “Unicode character … not set up for use with LaTeX”.
 
-El documento principal es el archivo desde el que empieza una compilación; elígelo en **Documento principal** en la configuración del proyecto.
+En **Documento principal**, el modo automático da prioridad a una directiva `% !TeX root` válida y luego al documento independiente activo. Si varios documentos incluyen un capítulo, se prefiere el predeterminado del proyecto, luego `main.tex`, la ruta menos profunda y el orden alfabético. Una selección fija se aplica a todo el proyecto.
 
 Las compilaciones usan TeX Live completo con latexmk, que ejecuta LaTeX, BibTeX/Biber y los índices tantas veces como haga falta. Se ejecutan aisladas, sin acceso a la red, y el shell escape está restringido.
 
@@ -30,11 +32,21 @@ Estas opciones se guardan por proyecto en este navegador.
 
 ## Registros
 
-El número en **Registros** es la cantidad de errores. El registro muestra errores, advertencias y problemas de composición:
+Haz clic en el estado de compilación bajo el PDF para ver los errores, las advertencias y los problemas de composición. Los contadores indican los errores y las advertencias.
 
 - cada uno con el mensaje de LaTeX y, para los problemas habituales, una explicación (si falta un paquete, por ejemplo, indica qué paquete añadir);
 - haz clic en uno para saltar a su archivo y línea;
 - también está el registro sin procesar, y la IA puede explicar o corregir los errores.
+
+Busca por mensaje, comando o `file.tex:42`. Usa Intro para ir a la siguiente coincidencia con ubicación en el código o Mayús+Intro para ir a la anterior.
+
+En **Archivos de compilación** puedes ver, copiar o descargar archivos de esta compilación, como `output.aux` y `output.bbl`.
+
+Los enlaces del registro a archivos de compilación disponibles abren la línea correspondiente en una vista previa de solo lectura.
+
+Descarga un archivo o usa **ZIP** para descargar todos los archivos disponibles de esta compilación. La vista previa carga los primeros 2 MiB. Puedes cargar otro bloque o el archivo completo. **Copiar todo** carga el archivo completo antes de copiarlo. En la vista previa, `Mod+F` busca en el texto cargado.
+
+Para enviar un artículo a una revista, si BibTeX generó un entorno `thebibliography` en `output.bbl`, puedes sustituir `\bibliography{…}` por ese entorno en una copia del manuscrito. Esto no funciona con el formato `.bbl` de Biber.
 
 > Cuando una compilación falla, el PDF de la última compilación correcta sigue en pantalla.
 
@@ -44,9 +56,19 @@ El número en **Registros** es la cantidad de errores. El registro muestra error
 - **PDF → código**: haz doble clic en el PDF; el editor abre el archivo en esa línea.
 - **Enlaces en el PDF**: las citas, las referencias a figuras, tablas, ecuaciones y secciones, y el índice saltan a su lugar en el PDF (con `hyperref`); las direcciones web se abren en una pestaña nueva.
 
-## Diseño: editor, PDF o ambos
+## Diseño
 
-El selector de vista (cuatro botones pequeños a la derecha de la barra del PDF) muestra **Solo el editor**, **Editor y PDF** uno al lado del otro o **Solo el PDF**, como en Overleaf, y el cuarto abre el PDF en una ventana nueva; este navegador recuerda la elección. Arrastrar el divisor del todo hacia un lado también oculta ese panel.
+Con `Mod+P` abre archivos recientes o busca por ruta. Arrastra las pestañas para ordenarlas. Al volver se recuperan el cursor y el desplazamiento.
+
+Escribe `chapter.tex:42` para abrir el archivo en la línea 42 o `:42` para ir a esa línea del archivo actual. Escribe `>` para buscar comandos o abre la paleta con `Mod+K`. `Mod+Alt+J` muestra la posición del cursor en el PDF. Cada pestaña del editor controla su propia ventana de PDF.
+
+Confirma la página con Enter. Amplía con − y + o elige una escala en el porcentaje (**Ajustar al ancho** / **Ajustar a la página**). Arrastra las barras inferior y derecha. La lupa busca en el PDF (`Enter` avanza y `Shift+Enter` retrocede). Los registros y archivos de compilación se abren debajo del PDF.
+
+Elige **Dos páginas en paralelo** en el menú de zoom. Al recompilar, cada ventana conserva su propia vista.
+
+El menú de vista a la derecha de la barra del PDF muestra **Solo el editor**, **Editor y PDF** uno al lado del otro o **Solo el PDF**; este navegador recuerda la elección. Arrastrar el divisor del todo hacia un lado también oculta ese panel.
+
+Elige **Vista** → **Solo agente**. Usa **Revisión** para revisar cambios pendientes y **Volver al editor** para volver a la vista anterior.
 
 - Con solo el editor, **Recompilar** y el mismo selector están al final de la barra de herramientas del editor.
 - **Ir al PDF** desde el editor muestra el PDF cuando está oculto.
@@ -54,10 +76,10 @@ El selector de vista (cuatro botones pequeños a la derecha de la barra del PDF)
 
 ## El PDF en su propia ventana
 
-**Abrir el PDF en una ventana nueva** (el último botón del selector de vista) abre el PDF en una ventana aparte que puedes llevar a otra pantalla:
+**Abrir el PDF en una ventana nueva** (en el menú de vista) abre el PDF en una ventana aparte que puedes llevar a otra pantalla:
 
 - La ventana del editor quita su panel del PDF y el editor la ocupa entera; **Recompilar** pasa al final de la barra de herramientas del editor.
-- La ventana del PDF tiene Recompilar, Registros, ir al PDF y descargar. Al hacer doble clic en su PDF se salta al código en la ventana del editor.
+- La ventana del PDF tiene Recompilar, ir al PDF y descargar. Al hacer doble clic en su PDF se salta al código en la ventana del editor.
 - **Mostrar el PDF aquí** en la barra de herramientas del editor, o cerrar la ventana, recupera el panel del PDF.
 
 ## Descargas

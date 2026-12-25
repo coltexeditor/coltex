@@ -19,7 +19,7 @@ curl -fsSL https://coltexeditor.github.io/install.sh | bash
 | **standard**（既定） | 約 3 GB | 約 12 GB | 20 GB |
 | **full**（`--edition full`） | 約 8 GB | 約 23 GB | 35 GB |
 
-どちらも完全な TeX Live で、同じ文書をコンパイルでき、AI エージェントもどちらでも使えます。standard エディションにはパッケージのマニュアルとソースが含まれません。full エディションではそれらが加わり、AI エージェントはマニュアルも読めます。standard エディションでは、AI エージェントはパッケージのファイルと自身の知識から回答します。後から `coltex edition full` または `coltex edition standard` で切り替えられます。
+両版とも同じ TeX Live パッケージを含み、AI エージェントを利用できます。標準版には一般的なフォントが、完全版にはさらに Noto CJK の追加ウェイト、ソース、エージェントが参照できるマニュアルが入ります。`coltex edition full` または `coltex edition standard` で切り替えます。
 
 リモートアクセス（Tailscale、Cloudflare Tunnel）は、インストール後に **設定 → ネットワーク** でオンにします（下記参照）。スクリプトでインストールする場合は、オプションでインストール時にオンにすることもできます。
 
@@ -35,13 +35,20 @@ curl -fsSL https://coltexeditor.github.io/install.sh | bash -s -- --domain tex.e
 | --- | --- |
 | `coltex status` / `logs` | 状態 / ログ |
 | `coltex edition [standard\|full]` | TeX Live のエディションを表示または切り替え（もう一方のコンパイライメージをダウンロードします） |
+| `coltex set-port <PORT>` | ColTex が待ち受けるポートを変更（server コンテナを再作成します） |
 | `coltex update` | 最新のリリースに更新（変わった部分だけをダウンロードします。新しい TeX Live を含む年に一度の更新は時間がかかります）。データと設定はそのまま残ります |
+| `coltex check` | 設定とサービスを確認 |
+| `coltex recover` | 中断した更新を復旧 |
+| `coltex repair --dry-run` | 変更せず修復内容を確認 |
+| `coltex repair valkey` | Valkey AOF の異常を確認した場合のみ運用ガイドに従って実行 |
 | `coltex stop` / `start` | 停止 / 起動 |
 | `coltex tailscale up` | tailnet に参加（ログインリンクと QR コードを表示します） |
 | `coltex cloudflare quick` | Cloudflare の一時的な公開アドレス |
 | `coltex cloudflare token` | 独自ドメインを使う Cloudflare トンネル（トークンを尋ねます） |
-| `coltex reset` | すべて（アカウント、プロジェクト、データベース）を削除し、セットアップページからやり直します。実行前に `reset` と入力するよう求められます |
+| `coltex reset` | ローカルのアカウント、プロジェクト、データベースを削除し `.env` は保持。`reset` を入力して確定 |
 | `coltex uninstall` | このマシンから ColTex を削除します：コンテナ、データベース、データ、イメージ、`coltex` コマンドとそのフォルダー（Docker は残ります）。実行前に `uninstall` と入力するよう求められます |
+
+リセットでもアンインストールでも外部の S3 オブジェクトと WebDAV バックアップは残ります。
 
 ## どのアドレスからでもログインできる
 
@@ -96,7 +103,7 @@ ColTex には Cloudflare Tunnel も組み込まれています。トンネルと
 
 | 変数 | 内容 |
 | --- | --- |
-| `COLTEX_PORT` | ポート。既定は 3690 |
+| `COLTEX_PORT` | ポート。既定は 3690（`coltex set-port <PORT>` で変更できます） |
 | `COLTEX_URL` | すべてのリンクで提示される公開アドレス。例：`https://tex.example.org` |
 | `TRUSTED_ORIGINS` | ログインを受け付けるその他のアドレス（カンマ区切り）。ページと API が別のアドレスにある場合にのみ必要です |
 | `TRUST_PROXY` | 前段にリバースプロキシ（Caddy、Nginx）がある場合：`uniquelocal`（プライベートネットワーク上のプロキシ）または `true`。設定しないと、サーバーはプロキシを訪問者とみなします。全員が 1 つのアドレスを共有するため、1 人のログイン失敗が全員に影響し、ログイン履歴にはプロキシのアドレスが表示されます。組み込みの Tailscale と Cloudflare Tunnel では設定は不要です |
@@ -108,7 +115,7 @@ ColTex には Cloudflare Tunnel も組み込まれています。トンネルと
 
 | 構成 | 方法 |
 | --- | --- |
-| このコンピューターのみ | 既定のまま：`http://localhost:3690` |
+| この端末のみ | ホストでは `http://localhost:3690` を開きます。初期設定では LAN からも接続できる場合があります。この端末に限定するには `.env` に `COLTEX_BIND=127.0.0.1` を設定し、`coltex start` を実行します。トンネルとリバースプロキシも無効にします。 |
 | LAN | サーバーの LAN アドレスで開きます。例：`http://192.168.1.20:3690`。LAN のアドレスは変わることがあるため、長く使う場合はルーターでアドレスを予約してください |
 | Tailscale | 上記の Tailscale を参照してください |
 | Cloudflare Tunnel | 上記の Cloudflare Tunnel を参照してください |

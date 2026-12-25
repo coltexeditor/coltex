@@ -2,7 +2,8 @@
 
 ## Der Dateibaum
 
-- Die Schaltflächen in seiner Kopfzeile: neue Datei, neuer Ordner, hochladen und verknüpfte Datei hinzufügen.
+- **Neue Datei** · **Neuer Ordner** · **Dateien hochladen** · **Verknüpfte Datei hinzufügen** · **Quelltext herunterladen** (.zip)
+- Ziehen Sie die Trennlinie über **Gliederung**. Zeigen Sie auf das Linksymbol, um Quelle und Synchronisierungsstatus zu sehen. Bei unbekanntem Status ist die Aktualität unklar.
 - Ziehen Sie eine Datei auf einen Ordner, um sie zu verschieben; ein Doppelklick auf einen Namen benennt ihn um. Dateien, die Sie von Ihrem Computer hineinziehen, werden hochgeladen.
 - Ein Rechtsklick auf eine Datei oder einen Ordner bietet Erstellen, Hochladen, Umbenennen und Löschen.
 - Ein farbiger Punkt neben einer Datei bedeutet, dass jemand anderes sie geöffnet hat.
@@ -16,7 +17,9 @@ Eine verknüpfte Datei stammt von anderswo und lässt sich jederzeit aus ihrer Q
 - **Aus einem anderen Projekt**: eine beliebige Datei eines anderen Projekts oder dessen kompiliertes PDF (das vorher gebaut wird). Nützlich für gemeinsame Abbildungen oder eine gemeinsame `.bib` oder um das PDF eines Projekts als Abbildung in einem anderen zu verwenden.
 - **Von einer URL**: von einer öffentlichen Adresse heruntergeladen (bis 50 MB). Adressen im lokalen oder privaten Netzwerk können nicht verwendet werden.
 
-> Verknüpfte Dateien tragen im Baum ein Link-Symbol; fahren Sie mit der Maus darüber, um zu sehen, woher sie stammen. Rechtsklick und **Verknüpfte Datei aktualisieren** holt sie erneut und ersetzt sie. Zum Hinzufügen oder Aktualisieren brauchen Sie selbst Zugriff auf das Quellprojekt.
+> Verknüpfte Dateien tragen im Baum ein Link-Symbol; fahren Sie mit der Maus darüber, um zu sehen, woher sie stammen. Rechtsklick und **Verknüpfte Datei aktualisieren** holt sie erneut. Zum Hinzufügen oder Aktualisieren brauchen Sie selbst Zugriff auf das Quellprojekt.
+
+Prüfen Sie Quelle und Status. Bestätigen Sie bei Konflikten das Ersetzen nur, wenn Sie lokale Änderungen verwerfen können. Bei erneuten Änderungen oder ausstehender Synchronisierung später nochmals prüfen und erneut versuchen.
 
 ## Git
 
@@ -32,4 +35,4 @@ Gut zu wissen:
 - Hat jemand das Projekt seit Ihrem letzten Pull geändert, lehnt git den Push ab: Zuerst `git pull`, dann erneut pushen.
 - Bevor ein Push übernommen wird, wird der Stand des Projekts als Version gespeichert.
 - Prüfer und Betrachter können nicht pushen.
-- Damit Sie das Token nicht jedes Mal eingeben müssen: `git config --global credential.helper store` (oder `osxkeychain` auf einem Mac).
+- Nutzen Sie die Anmeldeinformationsverwaltung des Systems. Beschränken Sie das Token auf benötigte Projekte und wählen Sie für Clone und Pull reinen Lesezugriff.

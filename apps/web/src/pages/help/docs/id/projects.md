@@ -2,6 +2,10 @@
 
 ## Daftar proyek
 
+Tekan `/` untuk mencari nama, pemilik, atau tag. Pisahkan kata dengan spasi. Kedua tampilan bisa diurutkan berdasarkan nama, pemilik, atau waktu penyuntingan terakhir. Peramban mengingat urutannya. Klik kanan untuk membuka menu. Tahan `Shift` saat mencentang untuk memilih rentang. Hanya proyek yang terlihat yang tetap dipilih.
+
+Dari pencarian, `↓` menuju proyek pertama. Gunakan panah untuk berpindah, `Enter` untuk membuka, spasi untuk memilih, `Esc` untuk membatalkan pilihan, dan `F2` untuk mengganti nama jika Anda dapat menyunting.
+
 - **Ruang kerja**: setiap proyek yang Anda miliki atau yang Anda ikuti sebagai anggota; cari, beralih antara daftar dan kartu, saring berdasarkan pemilik.
 - **Dibagikan dengan saya**: proyek yang orang lain undang Anda ke dalamnya.
 
@@ -25,3 +29,7 @@ Pemilik dan editor mengganti nama proyek dengan **Ganti nama…** di menunya, at
 ## Salinan
 
 **Buat salinan** membuat proyek baru milik Anda dengan semua file dan pengaturannya, tetapi tanpa kolaborator, riwayat, atau komentar. Pelihat juga dapat membuat salinan.
+
+## Impor ZIP dari Overleaf
+
+Untuk memindahkan proyek dari Overleaf, pilih **Download Source** di sana lalu **Impor** file zip-nya di sini (maksimal 200 MB). Dokumen utama terdeteksi, dan kompilatornya juga Otomatis. Berkas kompilasi yang ditinggalkan editor lain (`.aux`, `.log`, `.synctex.gz`, dan sejenisnya) serta folder seperti `.vscode` dilewati, sama seperti di Overleaf; berkas `latexmkrc` dan `.bbl` tetap disimpan.

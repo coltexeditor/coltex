@@ -6,6 +6,8 @@
 
 **Citar** lista todas as entradas `.bib` do projeto; busque por autor, título, ano ou chave. Clique em uma entrada para inserir `\cite{key}` no cursor. Ao digitar `\cite{` no editor, as chaves também são sugeridas.
 
+Pesquise por DOI ou nome de arquivo e filtre chaves ou DOIs duplicados. Clique no arquivo e na linha para abrir a entrada.
+
 ## Buscar e adicionar
 
 Na aba **Adicionar**, digite um título, autores ou palavras-chave e pressione Enter ou **Buscar**: o ColTex busca no Crossref (periódicos, anais, livros) e no arXiv (preprints) e lista o que encontrar, com as melhores correspondências de cada um primeiro. **+** adiciona um artigo ao arquivo `.bib` escolhido abaixo do campo. Um preprint cuja versão publicada o arXiv conhece é adicionado pelo DOI dessa versão.

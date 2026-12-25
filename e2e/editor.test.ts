@@ -4485,6 +4485,109 @@ test('a long revision keeps its entire text and can be rejected or accepted', as
   }
 })
 
+test('help opens a linked section, copies the example and searches locally on desktop and mobile', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  const origin = new URL(url).origin
+  await page.goto(origin + '/#/help')
+  await page.locator('article .katex').first().waitFor()
+  await page.locator('body').evaluate(el => Object.defineProperty(el.ownerDocument.defaultView!.navigator, 'clipboard', {
+    value: { writeText: async (value: string) => { el.setAttribute('data-copied', value) } },
+  }))
+  await button(page, 'Copy').click()
+  assert.equal(await page.locator('body').getAttribute('data-copied'), await page.locator('article pre').textContent())
+  await page.locator('#doc-write button').click()
+  assert.equal(await page.locator('body').getAttribute('data-copied'), origin + '/#/help/getting-started?section=write')
+  await page.locator('aside a[href$="section=share"]').click()
+  await page.locator('aside a[aria-current="location"][href$="section=share"]').waitFor()
+  await page.keyboard.press('Control+k')
+  const input = page.getByRole('combobox')
+  await input.fill('overleaf latexmkrc')
+  await page.getByRole('option', { name: /Import a ZIP/ }).waitFor()
+  await input.press('Enter')
+  await page.waitForURL('**/#/help/projects?section=import')
+  await page.locator('aside a[aria-current="location"][href$="section=import"]').waitFor()
+  await page.goBack()
+  await page.waitForURL('**/#/help/getting-started?section=share')
+  await page.locator('#doc-share').waitFor()
+  await page.locator('article').evaluate(async article => {
+    const chapter = article.closest('.overflow-y-auto')?.firstElementChild
+    await Promise.allSettled((chapter?.getAnimations() ?? []).map((animation: { finished: Promise<unknown> }) => animation.finished))
+    const frame = article.ownerDocument.defaultView!.requestAnimationFrame.bind(article.ownerDocument.defaultView)
+    await new Promise<void>(resolve => frame(() => frame(() => resolve())))
+  })
+  await page.locator('aside a[aria-current="location"][href$="section=share"]').waitFor()
+
+  await page.setViewportSize({ width: 360, height: 740 })
+  await page.locator('details summary').click()
+  await page.locator('details a[href$="section=compile"]').click()
+  await page.waitForURL('**/#/help/getting-started?section=compile')
+  await page.waitForFunction(el => el.getBoundingClientRect().top < 130, await page.locator('#doc-compile').elementHandle())
+  assert.equal(await page.locator('article').evaluate(e => e.scrollWidth <= e.clientWidth), true)
+  await button(page, 'Search help').click()
+  await input.fill('no-such-help-section')
+  await page.getByText('No results').waitFor()
+  await input.press('Escape')
+  await page.getByRole('dialog').waitFor({ state: 'hidden' })
+})
+
+test('help navigation and search respect the member view', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  await page.route('**/api/auth/get-session*', async route => {
+    const response = await route.fetch()
+    const session = await response.json()
+    session.user.role = 'user'
+    await route.fulfill({ response, json: session })
+  })
+  await page.goto(new URL(url).origin + '/#/help/collaboration')
+  await page.locator('#doc-invite').waitFor()
+  assert.equal(await page.locator('a[href="#/help/admin"],a[href="#/help/deployment"]').count(), 0)
+  await button(page, 'Search help').click()
+  await page.getByRole('combobox').fill('Zotero')
+  await page.getByRole('option').first().waitFor()
+  await page.getByRole('combobox').fill('cloudflared')
+  await page.getByText('No results').waitFor()
+})
+
+test('help moves the article as well as its active link on same-chapter navigation', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  await page.goto(new URL(url).origin + '/#/help/ai')
+  const link = (id: string) => page.locator(`aside a[href$="section=${id}"]`)
+  async function atSection(id: string) {
+    await page.waitForURL('**/#/help/ai?section=' + id)
+    // A changed URL and aria-current alone can mask a detached heading.
+    await page.waitForFunction(el => {
+      const y = el.getBoundingClientRect().top - el.closest('.overflow-y-auto')!.getBoundingClientRect().top
+      return y >= 30 && y <= 34
+    }, await page.locator('#doc-' + id).elementHandle())
+    assert.equal(await link(id).getAttribute('aria-current'), 'location')
+  }
+  await link('skills').click()
+  await atSection('skills')
+  await page.locator('article').evaluate(el => { el.closest('.overflow-y-auto')!.scrollTop = 0 })
+  await page.locator('aside a[aria-current="location"][href$="section=overview"]').waitFor()
+  await link('skills').click()
+  await atSection('skills')
+
+  await button(page, 'Search help').click()
+  await page.getByRole('combobox').fill('permissions')
+  await page.getByRole('option', { name: /Agent › Permissions/ }).click()
+  await atSection('permissions')
+  await page.goBack()
+  await atSection('skills')
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.reload()
+  await atSection('skills')
+  await link('permissions').click()
+  await atSection('permissions')
+  await page.locator('article a[rel=prev]').click()
+  await page.locator('article #doc-compare').waitFor()
+  await page.locator('article a[rel=next]').click()
+  await page.locator('article #doc-skills').waitFor()
+})
+
 test('an upgrade warns both editors, freezes input and resumes with the last edit', async () => {
   const page = await editor()
   const peer = await editor()

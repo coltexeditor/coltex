@@ -19,7 +19,7 @@ Komut dili ve TeX Live sürümünü (edition) sorar (ok tuşlarıyla; `--edition
 | **standard** (varsayılan) | yaklaşık 3 GB | yaklaşık 12 GB | 20 GB |
 | **full** (`--edition full`) | yaklaşık 8 GB | yaklaşık 23 GB | 35 GB |
 
-İkisinde de tam TeX Live vardır ve aynı biçimde derler; YZ ajanı ikisiyle de çalışır. standard sürümünde paket kılavuzları ve kaynakları yoktur; full sürümü bunları ekler ve YZ ajanı kılavuzları da okuyabilir. standard sürümde YZ ajanı paket dosyalarından ve kendi bilgisinden yanıt verir. Daha sonra `coltex edition full` veya `coltex edition standard` ile geçiş yapın.
+İki sürüm de aynı TeX Live paketlerini ve yapay zekâ aracısını içerir. Standard yaygın yazı tiplerini, Full ayrıca ek Noto CJK kalınlıklarını, kaynakları ve aracının okuyabileceği kılavuzları içerir. `coltex edition full` veya `coltex edition standard` ile geçiş yapın.
 
 Uzaktan erişim (Tailscale, Cloudflare Tunnel) kurulumdan sonra **Ayarlar → Ağ** bölümünden açılır (aşağıya bakın). Betikle yapılan kurulumlarda seçeneklerle kurulum sırasında da ayarlanabilir:
 
@@ -35,13 +35,20 @@ Ardından `coltex` ile yönetin:
 | --- | --- |
 | `coltex status` / `logs` | Durum / günlükler |
 | `coltex edition [standard\|full]` | TeX Live sürümünü gösterir veya değiştirir (diğer derleyici imajını indirir) |
+| `coltex set-port <PORT>` | ColTex'in dinlediği bağlantı noktasını değiştirir (server kapsayıcısını yeniden oluşturur) |
 | `coltex update` | En son sürüme günceller, yalnızca değişenleri indirir (yeni TeX Live getiren yıllık güncelleme daha uzun sürer); veriler ve ayarlar kalır |
+| `coltex check` | Ayarları ve hizmetleri denetle |
+| `coltex recover` | Yarım kalan güncellemeyi sürdür |
+| `coltex repair --dry-run` | Değişiklik yapmadan onarımları göster |
+| `coltex repair valkey` | Yalnızca Valkey AOF hatası doğrulanırsa işletim kılavuzunu izleyin |
 | `coltex stop` / `start` | Durdurur / başlatır |
 | `coltex tailscale up` | tailnet’inize katılır (bir oturum açma bağlantısı ve QR kodu yazdırır) |
 | `coltex cloudflare quick` | Geçici bir genel Cloudflare adresi |
 | `coltex cloudflare token` | Kendi alan adınızla bir Cloudflare tüneli (belirteci sorar) |
-| `coltex reset` | Her şeyi (hesaplar, projeler, veritabanı) siler ve kurulum sayfasından yeniden başlar; önce `reset` yazmanızı ister |
+| `coltex reset` | Yerel hesapları, projeleri ve veritabanını siler, `.env` dosyasını korur. `reset` yazarak onaylayın |
 | `coltex uninstall` | ColTex’i bu makineden kaldırır: kapsayıcılar, veritabanı, veriler, imajlar, `coltex` komutu ve klasörü (Docker kalır); önce `uninstall` yazmanızı ister |
+
+Sıfırlama ve kaldırma işlemleri harici S3 nesnelerini ve WebDAV yedeklerini silmez.
 
 ## Herhangi bir adresten oturum açma
 
@@ -96,7 +103,7 @@ Bunlar sunucunun ortam değişkenleridir. Docker ile bunları `docker-compose.ym
 
 | Değişken | Ne yapar |
 | --- | --- |
-| `COLTEX_PORT` | Bağlantı noktası, varsayılan 3690 |
+| `COLTEX_PORT` | Bağlantı noktası, varsayılan 3690 (`coltex set-port <PORT>` ile değiştirilir) |
 | `COLTEX_URL` | Her bağlantıda sunulan genel bir adres, ör. `https://tex.example.org` |
 | `TRUSTED_ORIGINS` | Oturum açmanın kabul ettiği diğer adresler, virgülle ayrılmış. Yalnızca sayfalar ve API farklı adreslerdeyse gerekir |
 | `TRUST_PROXY` | Önünde bir ters vekil sunucu (Caddy, Nginx) varken: `uniquelocal` (özel ağdaki vekil sunucu) veya `true`. Ayarlanmazsa sunucu vekil sunucuyu ziyaretçi sanar: herkes tek bir adresi paylaşır; bu yüzden bir kişinin başarısız oturum açmaları herkesin aleyhine sayılır ve oturum açma kayıtları vekil sunucunun adresini gösterir. Yerleşik Tailscale ve Cloudflare Tunnel için burada bir şey gerekmez |
@@ -108,7 +115,7 @@ Bunlar sunucunun ortam değişkenleridir. Docker ile bunları `docker-compose.ym
 
 | Kurulum | Nasıl |
 | --- | --- |
-| Yalnızca bu bilgisayar | Varsayılanlar: `http://localhost:3690` |
+| Yalnızca bu bilgisayar | Sunucuda `http://localhost:3690` adresini açın. Bağlantı noktasına yerel ağdan da erişilebilir. Erişimi bu bilgisayarla sınırlamak için `.env` dosyasında `COLTEX_BIND=127.0.0.1` ayarını yapıp `coltex start` komutunu çalıştırın. Tünelleri ve ters proxy’leri de devre dışı bırakın. |
 | Yerel ağ | Sunucunun yerel ağ adresiyle açın, ör. `http://192.168.1.20:3690`. Yerel ağ adresleri değişebilir; uzun süreli kullanım için yönlendiricide bir adres ayırın |
 | Tailscale | Yukarıdaki Tailscale bölümüne bakın |
 | Cloudflare Tunnel | Yukarıdaki Cloudflare Tunnel bölümüne bakın |

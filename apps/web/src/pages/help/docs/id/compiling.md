@@ -1,5 +1,7 @@
 # Kompilasi dan PDF
 
+Klik **Kompilasi ulang** atau tekan `Mod+S` / `Mod+Enter`. Kompilasi otomatis aktif secara bawaan dan berjalan saat Anda berhenti mengetik.
+
 ## Kompilator dan dokumen utama
 
 Pengaturan proyek berisi **Kompilator** dan **Dokumen utama**:
@@ -13,7 +15,7 @@ Memilih sebuah mesin berarti mesin itu selalu digunakan, tanpa deteksi.
 
 > Untuk bahasa Tionghoa, muat `\usepackage[UTF8]{ctex}` (atau gunakan kelas `ctexart`) dan Otomatis akan beralih ke XeLaTeX. Teks Tionghoa tanpa ctex gagal di pdfLaTeX dengan “Unicode character … not set up for use with LaTeX”.
 
-Dokumen utama adalah file tempat kompilasi dimulai; pilih di **Dokumen utama** pada pengaturan proyek.
+Mode otomatis di **Dokumen utama** mengutamakan arahan `% !TeX root` yang valid, lalu dokumen mandiri yang aktif. Jika beberapa dokumen menyertakan suatu bab, urutannya adalah dokumen bawaan proyek di antara dokumen tersebut, lalu `main.tex`, jalur paling dangkal dan urutan abjad. Pilihan tetap berlaku untuk seluruh proyek.
 
 Kompilasi menggunakan TeX Live lengkap dengan latexmk, yang menjalankan LaTeX, BibTeX/Biber, dan indeks sesering yang diperlukan. Kompilasi berjalan terisolasi, tanpa akses jaringan, dan shell escape dibatasi.
 
@@ -30,11 +32,21 @@ Opsi ini disimpan per proyek di peramban ini.
 
 ## Log
 
-Angka pada **Log** adalah jumlah galat. Log mencantumkan galat, peringatan, dan masalah penataan huruf:
+Klik status kompilasi di bawah PDF untuk melihat galat, peringatan, dan masalah penataan huruf. Angka di samping status menunjukkan jumlah galat dan peringatan.
 
 - masing-masing dengan pesan LaTeX-nya, dan untuk masalah umum disertai penjelasan (paket yang hilang, misalnya, menyebutkan paket yang perlu ditambahkan);
 - klik salah satunya untuk melompat ke file dan barisnya;
 - log mentah juga tersedia, dan AI dapat menjelaskan atau memperbaiki galat.
+
+Cari pesan, perintah, atau `file.tex:42`. Tekan Enter untuk menuju hasil berikutnya yang memiliki lokasi sumber atau Shift+Enter untuk hasil sebelumnya.
+
+Buka **Berkas kompilasi** untuk melihat, menyalin, atau mengunduh berkas hasil kompilasi ini, seperti `output.aux` dan `output.bbl`.
+
+Tautan log ke berkas kompilasi yang tersedia membuka baris terkait dalam pratinjau hanya baca.
+
+Unduh satu berkas atau pilih **ZIP** untuk mengunduh semua berkas kompilasi yang tersedia. Pratinjau memuat 2 MiB pertama. Anda dapat memuat bagian berikutnya atau seluruh berkas. **Salin semua** memuat seluruh berkas sebelum menyalinnya. Di pratinjau, tekan `Mod+F` untuk mencari dalam teks yang sudah dimuat.
+
+Saat mengirim naskah ke jurnal, jika BibTeX menghasilkan lingkungan `thebibliography` di `output.bbl`, Anda dapat mengganti `\bibliography{…}` dengan lingkungan tersebut dalam salinan naskah. Cara ini tidak berlaku untuk format `.bbl` Biber.
 
 > Ketika kompilasi gagal, PDF dari kompilasi terakhir yang berhasil tetap ditampilkan.
 
@@ -44,9 +56,19 @@ Angka pada **Log** adalah jumlah galat. Log mencantumkan galat, peringatan, dan 
 - **PDF → sumber**: klik dua kali PDF; editor membuka file di baris tersebut.
 - **Tautan di PDF**: sitasi, rujukan ke gambar, tabel, persamaan dan bagian, serta daftar isi melompat ke tempatnya di PDF (dengan `hyperref`); alamat web terbuka di tab baru.
 
-## Tata letak: editor, PDF, atau keduanya
+## Tata letak
 
-Pengalih tampilan (empat tombol kecil di kanan bilah PDF) menampilkan **Hanya editor**, **Editor & PDF** berdampingan, atau **Hanya PDF**, seperti di Overleaf, dan tombol keempat membuka PDF di jendela baru; peramban ini mengingat pilihan Anda. Menyeret pembatas sepenuhnya ke satu sisi juga menyembunyikan panel itu.
+Gunakan `Mod+P` untuk membuka berkas terbaru atau mencari berdasarkan jalur. Seret tab untuk mengurutkan. Saat kembali, posisi kursor dan guliran dipulihkan.
+
+Ketik `chapter.tex:42` untuk membuka berkas di baris 42 atau `:42` untuk menuju baris itu di berkas saat ini. Ketik `>` untuk mencari perintah atau buka palet perintah dengan `Mod+K`. `Mod+Alt+J` menunjukkan posisi kursor di PDF. Setiap tab editor mengendalikan jendela PDF sendiri.
+
+Konfirmasi halaman dengan Enter. Atur zoom memakai − dan + atau klik persentase untuk memilih skala (**Sesuaikan lebar** / **Sesuaikan halaman**). Seret bilah bawah dan kanan saat memperbesar. Kaca pembesar mencari dalam PDF (`Enter` maju, `Shift+Enter` mundur). Log dan berkas kompilasi terbuka di bawah PDF.
+
+Pilih **Dua halaman berdampingan** di menu zoom. Saat dikompilasi ulang, setiap jendela mempertahankan tata letaknya.
+
+Menu tampilan di kanan bilah PDF menampilkan **Hanya editor**, **Editor & PDF** berdampingan, atau **Hanya PDF**; peramban ini mengingat pilihan Anda. Menyeret pembatas sepenuhnya ke satu sisi juga menyembunyikan panel itu.
+
+Pilih **Tampilan** → **Hanya agen**. Gunakan **Tinjauan** untuk memeriksa perubahan tertunda dan **Kembali ke editor** untuk kembali ke tata letak sebelumnya.
 
 - Saat hanya editor yang tampil, **Kompilasi ulang** dan pengalih yang sama ada di ujung bilah alat editor.
 - **Ke PDF** dari editor menampilkan PDF ketika PDF tersembunyi.
@@ -54,10 +76,10 @@ Pengalih tampilan (empat tombol kecil di kanan bilah PDF) menampilkan **Hanya ed
 
 ## PDF di jendelanya sendiri
 
-**Buka PDF di jendela baru** (tombol terakhir pengalih tampilan) membuka PDF di jendela terpisah yang dapat Anda pindahkan ke layar lain:
+**Buka PDF di jendela baru** (di menu tampilan) membuka PDF di jendela terpisah yang dapat Anda pindahkan ke layar lain:
 
 - Jendela editor melepas panel PDF-nya dan editor memenuhi jendela; **Kompilasi ulang** pindah ke ujung bilah alat editor.
-- Jendela PDF berisi Kompilasi ulang, Log, ke PDF, dan unduh. Klik dua kali PDF-nya untuk melompat ke kode sumber di jendela editor.
+- Jendela PDF berisi Kompilasi ulang, status kompilasi, ke PDF, dan unduh. Klik dua kali PDF-nya untuk melompat ke kode sumber di jendela editor.
 - **Tampilkan PDF di sini** di bilah alat editor, atau menutup jendela itu, mengembalikan panel PDF.
 
 ## Unduhan

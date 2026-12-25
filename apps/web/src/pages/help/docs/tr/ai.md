@@ -1,8 +1,10 @@
 # YZ ajanı
 
-Sol çubuktaki **YZ**, YZ ajanını açar. Bir yönetici bir model hizmeti bağladığında ve sizi bir YZ grubuna eklediğinde kullanılabilir; hangi modelleri kullanabileceğinize grup karar verir.
+Sol tarafta **Agent** seçeneğini açın. Modelleri yönetici belirler. **Sohbet** proje ekibiyle paylaşılır. Agent görüşmeleriniz size özeldir.
 
 ## Ne yapar
+
+Kaynakta veya PDF’de bir cümle seçip **Agent’a sor** düğmesine basın. Birden çok alıntı için tekrarlayın. Yanıttan bir bölüm seçip **Devamını sor** ile devam edin. Giriş alanının üstündeki listeyi açıp × ile alıntıları kaldırın. Yalnızca seçmek metni eklemez. `main.tex:12` gibi bağlantılar kaynağa götürür.
 
 - LaTeX sorularını yanıtlar ve seçili kodu açıklar.
 - Derleme hatalarını açıklar veya düzeltir (günlükte de bir "YZ ile düzelt" düğmesi vardır).
@@ -10,45 +12,47 @@ Sol çubuktaki **YZ**, YZ ajanını açar. Bir yönetici bir model hizmeti bağl
 - Projeye genel bir bakış sunar, başvurulmayan etiketleri bulur vb.
 - Düzeni kontrol etmek için PDF sayfalarına bakar; şekil ve tabloların sütunlarına sığıp sığmadığı ya da taşan denklemler gibi (görüntü görebilen modellerle).
 
-Açık dosya, seçim ve son derleme hataları mesajınıza eklenir; bir eki dışarıda bırakmak için ona tıklayın.
+Dosya yolu ve varsa imlecin satırı gönderilir. Tanıları çıkarmak için hata sayısına, tek bir hata hakkında soru sormak için günlükteki ilgili düğmeye basın. Alıntı ekleyince tanılar kapatılır. Yeniden eklemek için hata sayısına basın.
 
 Bir iletide YZ ajanı en fazla 60 adım atabilir (okuma, düzenleme, derleme, arama…). Sınıra ulaşınca durur ve ne yaptığını, nelerin kaldığını söyler; devam etmesi için “devam” yazın.
 
 ## İzinler
 
-YZ ajanının neleri değiştirebileceği size kalmıştır: **Ayarlar → YZ ajanı** bölümünde veya panelin altındaki model seçicide (düşünme düzeyinin altında) seçin; mesaj kutusunun altındaki satır seçiminizi gösterir. Aynı seçim, MCP üzerinden bağlanan kendi ajanlarınız için de geçerlidir (aşağıya bakın).
+**Ayarlar** → **Agent** veya model menüsünden **İzinler** ayarını değiştirin. Geçerli izin giriş alanının altında görünür. Aynı satırları eş zamanlı düzenlemekten kaçının.
 
 - **Elle** (varsayılan): YZ ajanının değişiklikleri bir taslağa gider ve siz uygulayana kadar hiçbir şey değişmez.
-  1. İşini bitirdiğinde taslak deneme amaçlı derlenir ve hata ekleyip eklemediği size bildirilir.
-  2. **Değişiklikleri incele**, farkı dosya başına gösterir; yalnızca bir kısmını uygulayabilirsiniz.
-  3. **Seçilenleri uygula**, değişiklikleri projeye yazar ve derler; derleme kötüleşirse geri alınır. Uygulamadan önce bir sürüm kaydedilir.
-  4. Uyguladıktan sonra **Geri al**, değişiklikleri geri alır ve bu arada başkalarının yaptığı düzenlemeleri korur.
-- **Otomatik**: taslak, YZ ajanı yanıtını bitirir bitirmez aynı güvencelerle uygulanır: önce bir sürüm kaydedilir, proje derlenir, kötüleşen bir derleme geri alınır ve sonrasında **Geri al** kullanılabilir. Bu arada biri aynı satırları değiştirdiyse hiçbir şey uygulanmaz ve taslak sizi bekler. YZ ajanını durdurduğunuzda da taslağı sizi bekler.
+  1. **İnceleme** — **Son değişiklikler** taslağın son düzenlemesinde yapılan değişiklikleri gösterir. **Tüm değişiklikler** bekleyen tüm değişiklikleri gösterir. Özgün metne gitmek için satır numarasına tıklayın. Metin değişmediyse kod modunda satırın yanında değişiklikleri reddedebilir veya yeniden seçebilirsiniz. Dosya ancak seçimi uyguladığınızda değişir. Oklarla değişiklikler, yorumlar veya geçmişteki farklar arasında geçiş yapabilirsiniz.
+  2. **Tüm değişiklikler** altında düzenlemeleri seçip **Seçilenleri uygula** düğmesine basın. Seçilmeyen değişiklikler atılır.
+  3. **Seçilenleri uygula** ile sürüm kaydedilir, değişiklikler uygulanır ve derlenir. Hatalar artarsa veya PDF kaybolursa yalnızca güvenle geri alınabilecek değişiklikler geri alınır. Sonuçta çakışmaları kontrol edin. Kontrol derlemesini durdurmak uygulanan değişiklikleri geri almaz.
+  4. **Geri al** çakışan dosyaları atlar. Geri alınan değişiklikleri sonuç kartında kontrol edin.
+- **Otomatik** — Yanıt bitince taslak aynı kontroller ve geri alma seçeneğiyle uygulanır. Yanıtı durdurursanız veya aynı satırlar değişirse taslak inceleme bekler.
 - **Tam erişim**: Otomatik ile aynı; ayrıca YZ ajanı dosyaları silebilir, taşıyabilir ve yeniden adlandırabilir. Bunlar taslakta değil, hemen gerçekleşir; her yanıttaki ilk işlemden önce bir sürüm kaydedilir. Yanıt bunları değiştirdiği dosyalarla birlikte listeler.
 
 Görüntüleyiciler ve inceleyiciler YZ ajanına soru sorabilir, ancak ajan onlar için hiçbir şeyi değiştiremez.
 
 ## Web
 
-Web araması ayarlandığında YZ ajanı web’de arama yapıp web sayfalarını okuyabilir: bir derginin güncel yazar yönergeleri, bir paketin sürüm notları, bir iddiayı doğrulamak için bir kaynak. Anthropic, OpenAI ve ChatGPT modelleri kendi yerleşik aramalarını kullanır; diğer modeller yöneticinin bağladığı arama hizmetini kullanır. Yaptığı aramalar ve okuduğu sayfalar konuşmada adım olarak görünür ve bir yanıtın hangi sayfalara dayandığını söyler.
+Web araması varsayılan olarak kapalıdır. Ajanın model menüsünden geçerli sohbet için açabilirsiniz. Sohbet değiştirilince veya sayfa yenilenince kapanır.
 
-Projenizden hiçbir şey bu yoldan dışarı çıkmasın diye:
-- Aramalar yalnızca yöneticinin seçtiği arama hizmetine (ya da modelin kendi aramasına) gider ve en fazla 128 karakterdir.
-- Yalnızca konuşmada sizin yazdığınız ya da aramalarının döndürdüğü adresleri, olduğu gibi okur; kendisi adres uyduramaz.
-- Yalnızca okur: hiçbir şey yüklenmez ya da gönderilmez.
+Web aramasını açtığınızda YZ ajanı web’de arama yapıp web sayfalarını okuyabilir: bir derginin güncel yazar yönergeleri, bir paketin sürüm notları, bir iddiayı doğrulamak için bir kaynak. Anthropic, OpenAI ve ChatGPT modelleri kendi yerleşik aramalarını kullanır; diğer modeller yöneticinin bağladığı arama hizmetini kullanır. Yaptığı aramalar ve okuduğu sayfalar konuşmada adım olarak görünür ve bir yanıtın hangi sayfalara dayandığını söyler.
 
-Web sayfalarını herkes yazabilir ve YZ ajanını yanıltmaya yönelik talimatlar içerebilir. Bu yüzden web’i kullanabildiğiniz sürece, **Otomatik** ya da **Tam erişim** olsa bile YZ ajanının değişiklikleri her zaman incelemenizi bekler ve dosya silmez ya da taşımaz. YZ araçlarınız (MCP) sizin izninizle çalışmaya devam eder.
+Arama hizmeti sorguyu alır. Gizli bilgiler eklemeyin. ColTex harici arama aracında sorgular 128 karakterle sınırlıdır.
+
+Web sayfalarını herkes yazabilir ve YZ ajanını yanıltmaya yönelik talimatlar içerebilir. Arama açıkken veya sohbette web sonuçları varken değişiklikler elle incelenir. Ajan dosyaları silemez veya taşıyamaz. YZ araçlarınız (MCP) sizin izninizle çalışmaya devam eder.
 
 ## Modeller ve düşünme
 
 - Modeli panelin altında seçin. **Otomatik** ile ColTex soruya göre hafif veya güçlü bir model seçer.
-- Düşünebilen modellerde düzey aynı seçicide ayarlanır; mesaj kutusunun altındaki satır onu gösterir.
+- Modeli elle seçtiğinizde model destekliyorsa aynı menüden düşünme düzeyini ayarlayabilirsiniz. **Otomatik** modda yönetici her rol için ayrı bir düzey belirler.
 
 ## Sohbetler ve bağlam
 
 - Sohbetler sizin için proje başına kaydedilir (başkaları asla görmez). **Yeni sohbet** yeni bir sohbet başlatır; **Sohbetler** öncekileri listeler: açın, yeniden adlandırın veya silin. Bir sohbeti yeniden açmak onu kaldığı yerden sürdürür; uygulanmamış bir taslak saklanmaz, bu yüzden böyle bir sohbetten ayrılırken önce sorulur.
+- **Sohbetler** içinde başlığa göre arayın. Soruyu görmek için soldaki çizginin üzerine gelin, gitmek için tıklayın. Tek bir kod bloğunu veya son yanıtın tamamını kopyalayabilirsiniz.
+- **Görünüm** → **Yalnızca ajan** seçeneğini açın. Bekleyen değişiklikleri **İnceleme** ile inceleyin ve **Düzenleyiciye dön** ile önceki görünüme dönün.
 - Mesaj kutusunun altındaki halka, sohbetin modelin bağlam penceresinin ne kadarını kullandığını gösterir (ör. `12k / 200k`). %70’te kehribar, %90’da kırmızı olur.
-- YZ grubunuzun bir kullanım sınırı varsa yanındaki bir çubuk bu gün, hafta veya ay ne kadar kullandığınızı gösterir (ayrıntılar için üzerine gelin). Sınıra ulaştığınızda mesajlar sonraki döneme kadar bekler. **Ayarlar → YZ ajanı**, son 30 gündeki kullanımınızı ve kalanı gösterir.
+- **Bağlam** kullanımı ve kapasiteyi gösterir. Toplam token sayısı görüşmenin tamamına aittir. Bekleme dahil çıkış hızı (tok/s) ve önbellek isabet oranı son isteğe aittir. Dar ekranda **Bağlam** alanına dokunun. Çizgi, veri olmadığını gösterir.
+- Model menüsünde kotayı, **Ayarlar** → **Agent** altında 7, 30 veya 90 günlük kullanımı kontrol edin. Sınıra ulaşırsanız sonraki dönemi bekleyin.
 - Komutlar için mesaj kutusuna `/` yazın:
   - `/compact`: şimdiye kadarki sohbeti özetleyip özetten devam ederek bağlamı boşaltır. Mesajlar görünür kalır; YZ ajanı onları özet aracılığıyla hatırlar.
   - `/new`: yeni bir sohbet başlatır.
@@ -72,9 +76,9 @@ Skill, tekrar tekrar yaptığınız bir görev için bir talimat kümesidir; ör
 
 Claude Code, Codex, Cursor, VS Code (Copilot), Windsurf, Gemini CLI, Cline veya OpenCode gibi YZ araçları projeleriniz üzerinde doğrudan çalışabilir: projeleri listeleyebilir, dosyalarını okuyup arayabilir, düzenleyebilir, derleyip günlüğü okuyabilir, geçmişi görebilir ve yorumları okuyabilir, ekleyebilir ve yanıtlayabilir. ColTex onlar için tüm projeleriniz için tek bir adresi olan bir MCP sunucusudur; araç üzerinde çalıştığı projeyi adıyla belirtir.
 
-**Ayarlar → YZ ajanı** bölümünde, **YZ araçlarınız (MCP)** altında solda aracınızı seçin ve üç adımı izleyin: adres, bir belirteç (**Belirteç oluştur**; bir kez gösterilir) ve ikisi de doldurulmuş olarak kopyalanacak yapılandırma. HTTP üzerinden, belirteç için bir başlıkla MCP sunucularına bağlanan başka herhangi bir araç da çalışır (**Diğer**). Yalnızca OAuth ile oturum açan sunucuları kabul eden uygulamalar (Claude’un veya ChatGPT’nin özel bağlayıcıları gibi) henüz bağlanamaz.
+**Ayarlar → Agent** bölümünde, **YZ araçlarınız (MCP)** altında solda aracınızı seçin ve üç adımı izleyin: adres, bir belirteç (**Belirteç oluştur**; bir kez gösterilir) ve ikisi de doldurulmuş olarak kopyalanacak yapılandırma. HTTP üzerinden, belirteç için bir başlıkla MCP sunucularına bağlanan başka herhangi bir araç da çalışır (**Diğer**). Yalnızca OAuth ile oturum açan sunucuları kabul eden uygulamalar (Claude’un veya ChatGPT’nin özel bağlayıcıları gibi) henüz bağlanamaz.
 
-Araçlarınızın neleri değiştirebileceği **Ayarlar → YZ ajanı** bölümündeki izninize göre belirlenir:
+Araçlarınızın neleri değiştirebileceği **Ayarlar → Agent** bölümündeki izninize göre belirlenir:
 
 - **Elle** (varsayılan): düzenlemeleri sizin önerileriniz olur; siz ve ortak çalışanlarınız bunları **İnceleme** bölümünde kabul eder veya reddeder. Yeni dosyalar doğrudan oluşturulur.
 - **Otomatik**: düzenlemeleri sizin düzenlemeleriniz gibi doğrudan uygulanır. Sizin için değişiklik izleme açıksa yine de öneri olurlar.

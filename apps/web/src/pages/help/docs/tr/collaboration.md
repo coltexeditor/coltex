@@ -27,11 +27,19 @@ Sahip, projeyi üyesi olduğu bir grupla paylaşabilir: **Paylaş** içinde grub
 
 ## Birlikte düzenleme
 
-Birden çok kişi aynı dosyayı aynı anda düzenleyebilir; her imlecin kendi rengi vardır ve üst bilgi kimlerin burada olduğunu gösterir. Değişiklikler canlı olarak eşitlenir; kaydedilecek bir şey yoktur.
+Birden çok kişi aynı dosyayı aynı anda düzenleyebilir; her imlecin kendi rengi vardır ve üst bilgi kimlerin burada olduğunu gösterir. Değişiklikler canlı olarak eşitlenir.
+
+## Kaydetme ve kurtarma
+
+Sekmeyi kapatmadan önce kayıt onayını bekleyin. Kayıt, yeniden bağlanma ve güncelleme sırasında değişikliklerin kontrolü tamamlanana kadar sekmeyi açık tutun. Geri sayım olmayan eski sürümlerde güncellemeden önce düzenlemeyi durdurun.
+
+Aynı tarayıcı ve hesapla aynı adrese dönün. Varsa yerel kopyayı indirin veya silin. Yalnızca onaylanmamış metni içerir ve sunucudaki metnin üzerine otomatik yazılmaz. Kopya oluşturulması garanti değildir. 24 saat sonra süresi dolar ve oturumu kapatınca silinir.
 
 ## Yorumlar
 
-Metni seçin ve araç çubuğundaki yorum düğmesine tıklayın (veya `Mod+Alt+M` tuşlarına basın). Yorumlar soldaki **İnceleme** panelinde bulunur; orada yanıtlayabilir, düzenleyebilir ve çözebilirsiniz. Birinden bahsetmek için `@` yazın; o kişiye bildirim gider.
+Metni seçip **Yorum ekle** düğmesine basın (`Mod+Alt+M`). **İnceleme** içinde alıntıya tıklayarak metne dönün. Alttaki **Çözülen yorumlar** bölümünden tartışmaları yeniden açabilirsiniz.
+
+Yorumlar soldaki **İnceleme** panelinde bulunur; orada yanıtlayabilir, düzenleyebilir ve çözebilirsiniz. Birinden bahsetmek için `@` yazın; o kişiye bildirim gider.
 
 ## Değişiklikleri izleme
 
@@ -40,7 +48,7 @@ Metni seçin ve araç çubuğundaki yorum düğmesine tıklayın (veya `Mod+Alt+
 - silinen metnin üstü çizilir, yeni metin vurgulanır;
 - düzenleyiciler önerileri tek tek ya da hepsini birden **kabul eder** veya **reddeder**; yanlışlıkla verilen bir karar, ardından gelen mesajdaki **Geri al** ile (15 dakika boyunca) geri alınabilir;
 - inceleyicilerin düzenlemeleri her zaman izlenir; kendi önerilerini paneldeki **Geri çek** ile geri çekebilirler;
-- kendi hatalarınız: `Ctrl/Cmd+Z` izlenen düzenlemelerinizi geri alır; sildiğiniz metni bulunduğu yere geri yazmak da yeni bir öneri eklemek yerine onu geri getirir;
+- kendi hatalarınız: `Mod+Z` izlenen düzenlemelerinizi geri alır; sildiğiniz metni bulunduğu yere geri yazmak da yeni bir öneri eklemek yerine onu geri getirir;
 - PDF, metni öneriler işlenmiş hâliyle gösterir.
 
 ## Sohbet

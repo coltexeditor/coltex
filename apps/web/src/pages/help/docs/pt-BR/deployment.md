@@ -19,7 +19,7 @@ Ele pergunta o idioma e a edição do TeX Live (com as setas do teclado; `--edit
 | **standard** (padrão) | cerca de 3 GB | cerca de 12 GB | 20 GB |
 | **full** (`--edition full`) | cerca de 8 GB | cerca de 23 GB | 35 GB |
 
-As duas têm o TeX Live completo e compilam da mesma forma, e o agente de IA funciona com qualquer uma. A standard não traz os manuais nem os códigos-fonte dos pacotes; a full os acrescenta, e o agente de IA também pode ler os manuais. Com a standard, ele responde a partir dos arquivos dos pacotes e do próprio conhecimento. Troque depois com `coltex edition full` ou `coltex edition standard`.
+As duas edições incluem os mesmos pacotes TeX Live e o agente de IA. Standard traz fontes comuns. Full acrescenta pesos de Noto CJK, código-fonte e manuais para consulta pelo agente. Alterne com `coltex edition full` ou `coltex edition standard`.
 
 O acesso remoto (Tailscale, Cloudflare Tunnel) é ativado depois da instalação, em **Configurações → Rede** (veja abaixo). Em instalações automatizadas, opções também podem configurá-lo já na instalação:
 
@@ -35,13 +35,20 @@ Depois, gerencie-o com `coltex`:
 | --- | --- |
 | `coltex status` / `logs` | Estado / logs |
 | `coltex edition [standard\|full]` | Mostra ou troca a edição do TeX Live (baixa a outra imagem do compilador) |
+| `coltex set-port <PORT>` | Muda a porta em que o ColTex escuta (recria o contêiner server) |
 | `coltex update` | Atualiza para a versão mais recente, baixando só o que mudou (a atualização anual que traz um TeX Live novo demora mais); os dados e as configurações são mantidos |
+| `coltex check` | Verificar configuração e serviços |
+| `coltex recover` | Retomar uma atualização interrompida |
+| `coltex repair --dry-run` | Ver os reparos sem alterar nada |
+| `coltex repair valkey` | Somente para erro de AOF do Valkey confirmado, siga o guia de operações |
 | `coltex stop` / `start` | Para / inicia |
 | `coltex tailscale up` | Entra na sua tailnet (mostra um link de login e um QR code) |
 | `coltex cloudflare quick` | Um endereço público temporário da Cloudflare |
 | `coltex cloudflare token` | Um túnel da Cloudflare com o seu próprio domínio (pede o token) |
-| `coltex reset` | Exclui tudo (contas, projetos, o banco de dados) e recomeça a partir da página de configuração inicial; antes, pede que você digite `reset` |
+| `coltex reset` | Excluir contas locais, projetos e banco de dados preservando `.env`. Confirme com `reset` |
 | `coltex uninstall` | Remove o ColTex desta máquina: contêineres, banco de dados, dados, imagens, o comando `coltex` e a pasta dele (o Docker permanece); antes, pede que você digite `uninstall` |
+
+A redefinição e a desinstalação preservam objetos S3 externos e backups WebDAV.
 
 ## Login a partir de qualquer endereço
 
@@ -96,7 +103,7 @@ Estas são variáveis de ambiente do servidor. Com Docker, coloque-as no arquivo
 
 | Variável | O que faz |
 | --- | --- |
-| `COLTEX_PORT` | A porta, 3690 por padrão |
+| `COLTEX_PORT` | A porta, 3690 por padrão (`coltex set-port <PORT>` a altera) |
 | `COLTEX_URL` | Um endereço público oferecido em todos os links, ex.: `https://tex.example.org` |
 | `TRUSTED_ORIGINS` | Outros endereços que o login aceita, separados por vírgula. Necessário só quando as páginas e a API estão em endereços diferentes |
 | `TRUST_PROXY` | Com um proxy reverso na frente (Caddy, Nginx): `uniquelocal` (proxy em uma rede privada) ou `true`. Sem ela, o servidor toma o proxy pelo visitante: todos compartilham um único endereço, então as falhas de login de uma pessoa contam contra todos, e os registros de login mostram o endereço do proxy. O Tailscale e o Cloudflare Tunnel integrados não precisam de nada aqui |
@@ -108,7 +115,7 @@ Estas são variáveis de ambiente do servidor. Com Docker, coloque-as no arquivo
 
 | Cenário | Como |
 | --- | --- |
-| Só este computador | Os padrões: `http://localhost:3690` |
+| Somente acesso local | No servidor, abra `http://localhost:3690`. A porta também pode estar acessível na rede local. Para restringir o acesso ao computador, defina `COLTEX_BIND=127.0.0.1` em `.env` e execute `coltex start`. Desative também túneis e proxies reversos. |
 | Rede local | Abra pelo endereço do servidor na rede local, ex.: `http://192.168.1.20:3690`. Os endereços da rede local podem mudar; reserve um no roteador para uso prolongado |
 | Tailscale | Veja Tailscale acima |
 | Cloudflare Tunnel | Veja Cloudflare Tunnel acima |

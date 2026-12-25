@@ -2,6 +2,10 @@
 
 ## L’elenco dei progetti
 
+Premi `/` per cercare per nome, proprietario o tag. Separa le parole con spazi. Entrambe le viste si possono ordinare per nome, proprietario o ultima modifica. Il browser ricorda l’ordine. Il clic destro apre il menu. Tieni premuto `Maiusc` mentre spunti una casella per selezionare un intervallo. Restano selezionati solo i progetti visibili.
+
+Dalla ricerca, `↓` porta al primo progetto. Usa le frecce per spostarti, `Invio` per aprire, `Spazio` per selezionare, `Esc` per deselezionare e `F2` per rinominare se hai il permesso di modifica.
+
 - **Area di lavoro**: tutti i progetti di cui sei proprietario o membro; cerca, passa dalla vista elenco alle schede, filtra per proprietario.
 - **Condivisi con me**: i progetti a cui altre persone ti hanno invitato.
 
@@ -25,3 +29,7 @@ Proprietari ed editor rinominano un progetto con **Rinomina…** nel suo menu, o
 ## Copie
 
 **Crea una copia** crea un nuovo progetto tuo con tutti i file e le impostazioni, ma senza collaboratori, cronologia o commenti. Anche i visualizzatori possono creare copie.
+
+## Importare uno ZIP da Overleaf
+
+Per portare un progetto da Overleaf, scegli lì **Download Source** e usa **Importa** qui con lo zip (fino a 200 MB). Il documento principale viene rilevato e anche il compilatore è Automatico. I file di compilazione lasciati da altri editor (`.aux`, `.log`, `.synctex.gz` e simili) e le cartelle come `.vscode` vengono tralasciati, come su Overleaf; i file `latexmkrc` e `.bbl` restano.

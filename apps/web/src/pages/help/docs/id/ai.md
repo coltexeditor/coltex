@@ -1,8 +1,10 @@
 # Agen AI
 
-**AI** di rel kiri membuka agen AI. Agen ini tersedia setelah administrator menghubungkan layanan model dan menambahkan Anda ke sebuah grup AI; grup itu menentukan model mana yang boleh Anda gunakan.
+Buka **Agent** di kiri. Administrator menentukan akses model. **Obrolan** dibagikan dengan tim proyek. Percakapan Agent bersifat pribadi.
 
 ## Apa yang dilakukannya
+
+Pilih kalimat di sumber atau PDF lalu klik **Tanya Agent**. Ulangi untuk menambahkan kutipan lain. Pilih bagian jawaban dan klik **Tanya lagi** untuk bertanya lebih lanjut. Buka daftar di atas kotak masukan dan hapus kutipan dengan ×. Memilih teks saja tidak melampirkannya. Klik rujukan seperti `main.tex:12` untuk membuka kode sumber.
 
 - Menjawab pertanyaan LaTeX dan menjelaskan kode yang dipilih.
 - Menjelaskan atau memperbaiki galat kompilasi (log juga memiliki tombol "Perbaiki dengan AI").
@@ -10,45 +12,47 @@
 - Memberikan gambaran umum proyek, menemukan label yang tidak pernah dirujuk, dan sebagainya.
 - Melihat halaman PDF untuk memeriksa tata letak, seperti gambar dan tabel di kolomnya atau persamaan yang melewati batas (dengan model yang dapat melihat gambar).
 
-File yang terbuka, bagian yang dipilih, dan galat kompilasi terbaru dilampirkan ke pesan Anda; klik sebuah lampiran untuk tidak menyertakannya.
+Pesan menyertakan jalur berkas dan baris kursor jika tersedia. Klik jumlah kesalahan untuk mengecualikan diagnostik atau gunakan tombol di samping satu kesalahan dalam log. Menambah kutipan menonaktifkan diagnostik. Klik jumlah kesalahan untuk menyertakannya kembali.
 
 Dalam satu pesan, agen AI bisa menjalankan hingga 60 langkah (membaca, mengedit, mengompilasi, mencari…). Saat sampai di sana, ia berhenti dan memberi tahu apa yang sudah dan belum dikerjakan; kirim “lanjutkan” agar ia meneruskan.
 
 ## Izin
 
-Apa yang boleh diubah agen AI terserah Anda: pilih di **Pengaturan → Agen AI**, atau di pemilih model di bagian bawah panel (di bawah tingkat penalaran); baris di bawah kotak pesan menampilkannya. Pilihan yang sama berlaku untuk agen Anda sendiri yang terhubung melalui MCP (lihat di bawah).
+Ubah **Izin** di **Pengaturan** → **Agent** atau menu model. Izin yang berlaku terlihat di bawah kotak masukan. Hindari menyunting baris yang sama secara bersamaan.
 
 - **Manual** (bawaan): perubahan agen AI masuk ke draf, dan tidak ada yang berubah sampai Anda menerapkannya.
-  1. Setelah selesai, draf dikompilasi uji dan Anda diberi tahu apakah draf itu menambah galat.
-  2. **Tinjau perubahan** menampilkan diff per file; Anda dapat menerapkan sebagian saja.
-  3. **Terapkan yang dipilih** menulis perubahan ke proyek dan mengompilasinya; jika hasil kompilasi memburuk, perubahan dikembalikan. Sebuah versi disimpan sebelum penerapan.
-  4. Setelah penerapan, **Urungkan** membatalkan perubahan dan mempertahankan suntingan yang dibuat orang lain sementara itu.
-- **Otomatis**: draf diterapkan begitu agen AI selesai menjawab, dengan pengaman yang sama: sebuah versi disimpan terlebih dahulu, proyek dikompilasi, hasil kompilasi yang memburuk dikembalikan, dan **Urungkan** tersedia sesudahnya. Jika seseorang mengubah baris yang sama sementara itu, tidak ada yang diterapkan dan draf menunggu Anda. Saat Anda menghentikan agen AI, drafnya juga menunggu Anda.
+  1. **Tinjauan** — **Perubahan terbaru** menampilkan suntingan terakhir pada draf. **Semua perubahan** menampilkan semua suntingan yang menunggu persetujuan. Klik nomor baris di sana untuk membuka teks asli. Jika teks belum berubah, dalam mode kode Anda dapat menolak atau memilih kembali perubahan di samping baris. Berkas baru berubah setelah pilihan diterapkan. Gunakan panah untuk menelusuri perubahan, komentar, atau perbedaan dalam riwayat.
+  2. Pilih perubahan di **Semua perubahan** lalu klik **Terapkan yang dipilih**. Perubahan yang tidak dipilih akan dibuang.
+  3. **Terapkan yang dipilih** menyimpan versi, menerapkan perubahan lalu mengompilasi. Jika galat bertambah atau PDF hilang, hanya perubahan yang aman dibatalkan yang akan diurungkan. Periksa konflik pada hasilnya. Menghentikan kompilasi pemeriksaan tidak membatalkan perubahan yang diterapkan.
+  4. **Urungkan** melewati berkas yang berkonflik. Periksa kartu hasil untuk melihat perubahan yang dibatalkan.
+- **Otomatis** — Draf diterapkan begitu jawaban selesai dengan pemeriksaan dan opsi urungkan yang sama. Jika Anda menghentikan jawaban atau baris yang sama berubah, draf menunggu tinjauan.
 - **Akses penuh**: seperti Otomatis, dan agen AI juga dapat menghapus, memindahkan, dan mengganti nama file. Tindakan ini langsung dilakukan, tidak masuk ke draf; sebuah versi disimpan sebelum tindakan pertama dalam setiap jawaban. Jawaban mencantumkannya bersama file yang diubah.
 
 Pelihat dan peninjau dapat bertanya kepada agen AI, tetapi agen itu tidak dapat mengubah apa pun untuk mereka.
 
 ## Web
 
-Setelah pencarian web disiapkan, agen AI dapat mencari di web dan membaca halaman web: pedoman penulis terbaru sebuah jurnal, catatan rilis sebuah paket, sumber untuk memeriksa suatu klaim. Model Anthropic, OpenAI, dan ChatGPT memakai pencarian bawaannya sendiri; model lain memakai layanan pencarian yang dihubungkan administrator. Pencarian dan halaman yang dibacanya tampil sebagai langkah dalam percakapan, dan ia menyebutkan halaman mana yang menjadi dasar jawabannya.
+Pencarian web awalnya nonaktif. Aktifkan untuk percakapan ini di menu model agen. Beralih percakapan atau memuat ulang halaman akan menonaktifkannya.
 
-Agar tidak ada isi proyek Anda yang keluar lewat jalan ini:
-- Pencarian hanya dikirim ke layanan pencarian yang dipilih administrator (atau pencarian bawaan model), paling panjang 128 karakter.
-- Ia hanya membaca alamat yang Anda tulis di percakapan atau yang dikembalikan pencariannya, persis seperti itu; ia tidak dapat mengarang alamat.
-- Ia hanya membaca: tidak ada yang diunggah atau dikirim.
+Setelah diaktifkan, agen AI dapat mencari di web dan membaca halaman web: pedoman penulis terbaru sebuah jurnal, catatan rilis sebuah paket, sumber untuk memeriksa suatu klaim. Model Anthropic, OpenAI, dan ChatGPT memakai pencarian bawaannya sendiri; model lain memakai layanan pencarian yang dihubungkan administrator. Pencarian dan halaman yang dibacanya tampil sebagai langkah dalam percakapan, dan ia menyebutkan halaman mana yang menjadi dasar jawabannya.
 
-Halaman web dapat ditulis siapa saja dan bisa berisi instruksi untuk menyesatkan agen AI. Karena itu, selama Anda bisa memakai web, perubahan agen AI selalu menunggu tinjauan Anda, meskipun dengan **Otomatis** atau **Akses penuh**, dan ia tidak menghapus atau memindahkan file. Alat AI Anda (MCP) tetap mengikuti izin Anda.
+Layanan pencarian menerima kueri. Hindari informasi rahasia. Alat pencarian eksternal ColTex membatasi kueri hingga 128 karakter.
+
+Halaman web dapat ditulis siapa saja dan bisa berisi instruksi untuk menyesatkan agen AI. Saat pencarian aktif atau percakapan berisi hasil web, perubahan harus ditinjau secara manual dan agen tidak dapat menghapus atau memindahkan berkas. Alat AI Anda (MCP) tetap mengikuti izin Anda.
 
 ## Model dan penalaran
 
 - Pilih model di bagian bawah panel. Dengan **Otomatis**, ColTex memilih model ringan atau kuat tergantung pertanyaannya.
-- Untuk model yang dapat bernalar, tingkatnya diatur di pemilih yang sama; baris di bawah kotak pesan menampilkannya.
+- Saat memilih model secara manual, Anda dapat mengatur tingkat penalaran di menu yang sama jika didukung. Dalam mode **Otomatis**, administrator menetapkan tingkat untuk setiap peran secara terpisah.
 
 ## Obrolan dan konteks
 
 - Percakapan disimpan untuk Anda, per proyek (orang lain tidak pernah melihatnya). **Obrolan baru** memulai obrolan lain; **Obrolan** mencantumkan obrolan sebelumnya: buka, ganti nama, atau hapus. Membuka kembali sebuah obrolan melanjutkannya dari tempat terakhir; draf yang belum diterapkan tidak disimpan, jadi berpindah dari obrolan yang memiliki draf akan meminta konfirmasi terlebih dahulu.
+- Cari judul di **Obrolan**. Arahkan penunjuk ke garis di kiri untuk melihat pertanyaan, lalu klik untuk menuju ke sana. Salin satu blok kode atau seluruh jawaban akhir.
+- Pilih **Tampilan** → **Hanya agen**. Gunakan **Tinjauan** untuk memeriksa perubahan tertunda dan **Kembali ke editor** untuk kembali ke tata letak sebelumnya.
 - Cincin di bawah kotak pesan menunjukkan seberapa banyak jendela konteks model yang dipakai obrolan (mis. `12k / 200k`). Warnanya menjadi kuning di 70% dan merah di 90%.
-- Jika grup AI Anda memiliki batas penggunaan, bilah di sampingnya menunjukkan penggunaan Anda hari, minggu, atau bulan ini (arahkan kursor untuk detail). Setelah batas tercapai, pesan menunggu sampai periode berikutnya. **Pengaturan → Agen AI** menampilkan penggunaan Anda selama 30 hari terakhir dan sisanya.
+- **Konteks** menunjukkan penggunaan dan kapasitas. Total token mencakup seluruh percakapan. Kecepatan keluaran dalam tok/s termasuk waktu tunggu dan rasio hit cache mengacu pada permintaan terakhir. Di layar kecil ketuk **Konteks**. Tanda pisah berarti data tidak tersedia.
+- Periksa kuota di menu model dan penggunaan 7, 30, atau 90 hari di **Pengaturan** → **Agent**. Jika batas tercapai, tunggu periode berikutnya.
 - Ketik `/` di kotak pesan untuk perintah:
   - `/compact`: meringkas obrolan sejauh ini dan melanjutkan dari ringkasan itu, sehingga konteks menjadi lega. Pesan-pesan tetap terlihat; agen AI mengingatnya melalui ringkasan.
   - `/new`: memulai obrolan baru.
@@ -72,9 +76,9 @@ Skill adalah sekumpulan instruksi untuk tugas yang Anda lakukan berulang kali, m
 
 Alat AI seperti Claude Code, Codex, Cursor, VS Code (Copilot), Windsurf, Gemini CLI, Cline, atau OpenCode dapat langsung bekerja pada proyek Anda: mencantumkannya, membaca dan mencari filenya, mengeditnya, mengompilasi dan membaca log, melihat riwayat, serta membaca, menambah, dan menjawab komentar. ColTex adalah server MCP untuk alat-alat itu, dengan satu alamat untuk semua proyek Anda; alat tersebut menyebutkan proyek yang dikerjakannya.
 
-Di **Pengaturan → Agen AI**, di bawah **Alat AI Anda (MCP)**, pilih alat Anda di sebelah kiri dan ikuti tiga langkahnya: alamat, token (**Buat token**; hanya ditampilkan sekali), dan konfigurasi untuk disalin, dengan keduanya sudah terisi. Alat lain apa pun yang terhubung ke server MCP melalui HTTP dengan header untuk token juga berfungsi (**Lainnya**). Aplikasi yang hanya menerima server yang masuk melalui OAuth (seperti konektor kustom Claude atau ChatGPT) belum dapat terhubung.
+Di **Pengaturan → Agent**, di bawah **Alat AI Anda (MCP)**, pilih alat Anda di sebelah kiri dan ikuti tiga langkahnya: alamat, token (**Buat token**; hanya ditampilkan sekali), dan konfigurasi untuk disalin, dengan keduanya sudah terisi. Alat lain apa pun yang terhubung ke server MCP melalui HTTP dengan header untuk token juga berfungsi (**Lainnya**). Aplikasi yang hanya menerima server yang masuk melalui OAuth (seperti konektor kustom Claude atau ChatGPT) belum dapat terhubung.
 
-Apa yang boleh diubah alat Anda mengikuti izin Anda di **Pengaturan → Agen AI**:
+Apa yang boleh diubah alat Anda mengikuti izin Anda di **Pengaturan → Agent**:
 
 - **Manual** (bawaan): suntingannya menjadi saran Anda, yang Anda dan kolaborator Anda terima atau tolak di **Tinjauan**. File baru dibuat langsung.
 - **Otomatis**: suntingannya langsung diterapkan, sebagai suntingan Anda sendiri. Jika lacak perubahan aktif untuk Anda, suntingan itu tetap menjadi saran.

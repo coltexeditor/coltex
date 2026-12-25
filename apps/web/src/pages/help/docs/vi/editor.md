@@ -1,11 +1,20 @@
 # Trình soạn thảo
 
+## Trình soạn thảo
+
+- **Phía trên**: tên dự án, những ai đang có mặt, **Lịch sử** và **Chia sẻ**.
+- **Thanh bên trái**: chuyển bảng bên trái giữa tệp, tìm kiếm, tài liệu tham khảo, duyệt, trò chuyện và Agent; phím tắt và cài đặt dự án nằm ở cuối thanh.
+- **Ở giữa**: trình soạn thảo, với **Mã / Trực quan** trên thanh công cụ.
+- **Bên phải**: PDF, với **Biên dịch lại**, nút đến vị trí trong PDF, mở trong cửa sổ mới và tải xuống.
+
 ## Chế độ mã và chế độ trực quan
 
 **Mã / Trực quan** trên thanh công cụ chuyển cách bạn soạn thảo; cả hai đều chỉnh sửa cùng một mã nguồn LaTeX.
 
 - **Mã**: chính mã nguồn, có tô sáng cú pháp, tự động hoàn thành và ghép cặp dấu ngoặc. Khi con trỏ ở trong công thức, công thức đã dàn trang được hiện phía trên (`Esc` để ẩn).
 - **Trực quan**: tiêu đề, chữ đậm, danh sách, công thức, bảng và hình trông như đã dàn trang; mã nguồn hiện ra ở chỗ con trỏ đang đứng. Thích hợp để đọc và chỉnh sửa văn bản.
+
+> Trong văn bản thường, nhấn Enter hai lần để bắt đầu đoạn mới trong PDF.
 
 ## Thanh công cụ
 
@@ -43,12 +52,15 @@ Cắt, sao chép, dán, chọn tất cả, xóa, đến vị trí trong PDF và 
 
 `Mod+F` (hoặc `Mod+Shift+F`, hoặc nút tìm kiếm trên thanh công cụ) mở bảng **Tìm kiếm** ở bên trái, với văn bản đang chọn được điền sẵn. Nó tìm trong toàn bộ dự án, các kết quả của tệp đang mở được xếp trước, hỗ trợ biểu thức chính quy, phân biệt hoa thường và khớp nguyên từ, và thay thế một kết quả hoặc tất cả. Một phiên bản được lưu trước khi thay thế tất cả.
 
+Nếu kết quả bị cắt bớt hoặc có trong hơn 1000 tệp, hãy thu hẹp tìm kiếm trước khi thay thế tất cả.
+
 ## Cài đặt trình soạn thảo
 
 **Cài đặt** ở cuối thanh bên trái nhóm các cài đặt thành các mục ở bên trái:
 
 - **Dự án**: trình biên dịch, tài liệu chính, ngôn ngữ kiểm tra chính tả (người chỉnh sửa thay đổi chúng, cho mọi người), và địa chỉ clone Git;
 - **Giao diện**: cỡ chữ, phông chữ (đơn cách hoặc không chân), chiều cao dòng, **Màu mã** (GitHub, Solarized, Monokai, Dracula, Nord, One Dark và nhiều hơn nữa, chỉ ở chế độ mã), đường dẫn điều hướng;
+  - **Cỡ chữ** — Nhập số nguyên từ 10 đến 36 hoặc dùng mũi tên. Mặc định là 16 px.
 - **Soạn thảo**: tổ hợp phím (mặc định, Vim hoặc Emacs) và các công tắc cho kiểm tra mã, xem trước công thức, tự động đóng ngoặc và tự động hoàn thành;
 - **Phím tắt**: xem bên dưới;
 - **Thao tác**: đếm từ, sao chép, xuất sang Word, chuyển đổi mẫu, xuất bản thành mẫu.

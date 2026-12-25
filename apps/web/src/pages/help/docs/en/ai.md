@@ -1,8 +1,10 @@
 # AI agent
 
-**AI** in the left rail opens the AI agent. It's available once an administrator has connected a model service and added you to an AI group; the group decides which models you may use.
+Open **Agent** in the left rail. Your administrator controls model access. **Chat** is shared with collaborators, while your Agent chats are private.
 
 ## What it does
+
+Select a sentence in the source or PDF and click **Ask Agent**. Repeat to collect several passages. For a question about an answer, select part of the reply and click **Follow up**. Expand the list above the input to check each excerpt or remove it with ×. Selecting text alone attaches nothing. Click a reference like `main.tex:12` in a reply to jump to the source.
 
 - Answers LaTeX questions and explains selected code.
 - Explains or fixes compile errors (the log has a "Fix with AI" button too).
@@ -10,45 +12,47 @@
 - Gives an overview of the project, finds unreferenced labels, and so on.
 - Looks at pages of the PDF to check the layout, such as figures and tables in their columns or equations that run over (with models that can see images).
 
-The open file, the selection and recent compile errors are attached to your message; click an attachment to leave it out.
+The message includes the open file’s path and cursor line when available. Adding a quote turns off diagnostics. Click the error count to include them again. To ask about one error, use its button in the build log.
 
 One message can take the AI agent up to 60 steps (reading, editing, compiling, searching…). When it gets there, it stops and tells you what it did and what is left; send “continue” to let it go on.
 
 ## Permissions
 
-What the AI agent may change is up to you: choose in **Settings → AI agent**, or in the model picker at the bottom of the panel (under the thinking level); the line under the message box shows it. The same choice applies to your own agents connected over MCP (see below).
+Change **Permissions** in **Settings** → **Agent** or in the model menu. The status below the input shows the permission in effect. Avoid editing the same lines while the Agent works.
 
 - **Manual** (the default): the AI agent's changes go into a draft, and nothing changes until you apply it.
-  1. When it's done, the draft is test-compiled and you're told whether it adds errors.
-  2. **Review changes** shows the diff per file; you can apply only some of it.
-  3. **Apply** writes the changes into the project and compiles; if the build gets worse, it's rolled back. A version is saved before applying.
-  4. After applying, **Undo** reverts the changes and keeps edits other people made in the meantime.
-- **Auto**: the draft is applied as soon as the AI agent finishes its answer, with the same safeguards: a version is saved first, the project is compiled, a worse build is rolled back, and **Undo** is there afterwards. If someone changed the same lines meanwhile, nothing is applied and the draft waits for you. When you stop the AI agent, its draft also waits for you.
+  1. **Review** — **Latest changes** shows what the Agent changed the last time it edited the draft. **All changes** shows every pending edit. Click a line number there to jump to the source. In code mode, when the source still matches the original, you can also reject or reselect edits inline. The arrows move between edits, comments in the review panel, or differences in history.
+  2. Use **All changes** to select edits across the draft, then click **Apply selected**. Unselected edits are discarded.
+  3. **Apply selected** saves a version, applies the edits and compiles. If errors increase or the PDF disappears, ColTex reverts what it safely can. Check the result for conflicts. Stopping the build leaves applied edits in place.
+  4. **Undo** skips files with conflicting edits. Check the result card to see which changes were undone.
+- **Auto** — The draft is applied when the answer ends, with the same checks and undo option. If you stop the answer or someone edits the same lines, the draft waits for review.
 - **Full access**: as Auto, and the AI agent can also delete, move and rename files. These happen at once, not in the draft; a version is saved before the first one in each answer. The answer lists them with the files it changed.
 
 Viewers and reviewers can ask the AI agent, but it can't change anything for them.
 
 ## The web
 
-Once web search is set up, the AI agent can search the web and read web pages: a journal's current author guidelines, a package's release notes, a source to check a claim. Anthropic, OpenAI and ChatGPT models use their own built-in search; other models use the search service the administrator connected. Its searches and the pages it read show as steps in the conversation, and it says which pages an answer comes from.
+Web search is off by default. Turn it on for the current chat in the Agent model menu. Changing chats or reloading turns it off.
 
-So that nothing of your project leaves this way:
-- Searches go only to the search service the administrator chose (or the model's own search), and are at most 128 characters long.
-- It reads only addresses you wrote in the conversation or that its searches returned, exactly as given; it can't make up an address.
-- It only reads: nothing is uploaded or sent.
+Once you turn it on, the AI agent can search the web and read web pages: a journal's current author guidelines, a package's release notes, a source to check a claim. Anthropic, OpenAI and ChatGPT models use their own built-in search; other models use the search service the administrator connected. Its searches and the pages it read show as steps in the conversation, and it says which pages an answer comes from.
 
-Pages on the web are written by anyone and may contain instructions meant to mislead the AI agent. So while you have the web, the AI agent's changes always wait for your review, even with **Auto** or **Full access**, and it doesn't delete or move files. Your AI tools (MCP) keep your permission.
+The search service receives your query. Avoid including confidential information. ColTex limits queries to its external search tool to 128 characters.
+
+Pages on the web are written by anyone and may contain instructions meant to mislead the AI agent. While search is on or the chat contains web results, changes require manual review and the agent cannot delete or move files. Your AI tools (MCP) keep your permission.
 
 ## Models and thinking
 
 - Choose the model at the bottom of the panel. With **Auto**, ColTex picks a light or a strong model depending on the question.
-- For models that can think, the level is set in the same picker; the line under the message box shows it.
+- When you choose a model manually, you can set its thinking level in the same menu if supported. In **Auto**, the administrator sets the level separately for the judge, light and strong models.
 
 ## Chats and context
 
 - Conversations are saved for you, per project (others never see them). **New chat** starts another; **Chats** lists the previous ones: open, rename or delete them. Reopening a chat continues it where it stopped; a draft that wasn't applied is not kept, so switching away from one asks first.
+- Search **Chats** by title. Hover over a mark on the left to preview a turn, then click to jump to it. Copy a code block with its own copy button or copy the final reply in full.
+- Choose **View** → **Agent only** to focus on the conversation. Use **Review** to inspect pending changes or **Back to editor** to return to your previous layout.
 - The ring under the message box shows how much of the model's context window the chat uses (e.g. `12k / 200k`). It turns amber at 70% and red at 90%.
-- If your AI group has a usage limit, a bar beside it shows what you've used this day, week or month (hover for details). Once you reach it, messages wait until the next period. **Settings → AI agent** shows your usage over the last 30 days and what is left.
+- **Context** shows tokens used and the window size. The token total covers the conversation. Output speed in tok/s includes waiting time. Speed and cache hit rate refer to the last model request. On a small screen, tap **Context** for details. A dash means no data.
+- Check your allowance in the model menu. **Settings** → **Agent** shows usage for 7, 30 or 90 days. If you reach a limit, wait for the next period.
 - Type `/` in the message box for commands:
   - `/compact`: summarise the chat so far and continue from the summary, freeing the context. The messages stay visible; the AI agent remembers them through the summary.
   - `/new`: start a new chat.
@@ -72,9 +76,9 @@ A skill is a set of instructions for a task you do again and again, for example 
 
 AI tools such as Claude Code, Codex, Cursor, VS Code (Copilot), Windsurf, Gemini CLI, Cline or OpenCode can work on your projects directly: list them, read and search their files, edit them, compile and read the log, see the history, and read, add and answer comments. ColTex is an MCP server for them, with one address for all your projects; the tool names the project it works on.
 
-In **Settings → AI agent**, under **Your AI tools (MCP)**, pick your tool on the left and follow the three steps: the address, a token (**Create token**; it's shown once), and the configuration to copy, with both filled in. Any other tool that connects to MCP servers over HTTP with a header for the token works too (**Other**). Apps that only accept servers signing in through OAuth (such as Claude's or ChatGPT's custom connectors) can't connect yet.
+In **Settings → Agent**, under **Your AI tools (MCP)**, pick your tool on the left and follow the three steps: the address, a token (**Create token**; it's shown once), and the configuration to copy, with both filled in. Any other tool that connects to MCP servers over HTTP with a header for the token works too (**Other**). Apps that only accept servers signing in through OAuth (such as Claude's or ChatGPT's custom connectors) can't connect yet.
 
-What your tools may change follows your permission in **Settings → AI agent**:
+What your tools may change follows your permission in **Settings → Agent**:
 
 - **Manual** (the default): their edits become your suggestions, which you and your collaborators accept or reject in **Review**. New files are created directly.
 - **Auto**: their edits are applied directly, as your own. If track changes is on for you, they are suggestions anyway.

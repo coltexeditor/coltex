@@ -6,6 +6,8 @@ Sol çubuktaki **Kaynaklar**, projenin `.bib` dosyalarıyla çalışır.
 
 **Atıf yap**, projedeki her `.bib` girdisini listeler; yazar, başlık, yıl veya anahtara göre arayın. İmlecin bulunduğu yere `\cite{key}` eklemek için bir girdiye tıklayın. Düzenleyicide `\cite{` yazdığınızda da anahtarlar önerilir.
 
+DOI veya dosya adına göre arayın ve yinelenen anahtarları ya da DOI’leri filtreleyin. Kaydı açmak için dosya ve satır numarasına tıklayın.
+
 ## Arama ve ekleme
 
 **Ekle** sekmesinde bir başlık, yazarlar veya anahtar sözcükler yazıp Enter’a veya **Ara** düğmesine basın: ColTex, Crossref’te (dergiler, bildiriler, kitaplar) ve arXiv’de (ön baskılar) arama yapar ve bulduklarını, her birinin en iyi eşleşmeleri önce gelecek şekilde listeler. **+**, bir makaleyi alanın altında seçilen `.bib` dosyasına ekler. arXiv’in yayımlanmış sürümünü bildiği bir ön baskı, o sürümün DOI’siyle eklenir.

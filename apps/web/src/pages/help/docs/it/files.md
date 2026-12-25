@@ -2,7 +2,8 @@
 
 ## L’albero dei file
 
-- I pulsanti nella sua intestazione: nuovo file, nuova cartella, caricamento e aggiunta di un file collegato.
+- **Nuovo file** · **Nuova cartella** · **Carica file** · **Aggiungi un file collegato** · **Scarica il sorgente** (.zip)
+- Trascina il divisore sopra **Struttura del file**. Passa sul collegamento per controllare origine e sincronizzazione. Uno stato sconosciuto non garantisce che la copia sia aggiornata.
 - Trascina un file su una cartella per spostarlo; fai doppio clic su un nome per rinominarlo. I file trascinati dal tuo computer vengono caricati.
 - Fai clic con il tasto destro su un file o una cartella per creare, caricare, rinominare o eliminare.
 - Un punto colorato accanto a un file indica che qualcun altro lo ha aperto.
@@ -16,7 +17,9 @@ Un file collegato proviene da un’altra fonte e può essere aggiornato da essa 
 - **Da un altro progetto**: qualsiasi file di un altro progetto, o il suo PDF compilato (viene prima compilato). Utile per figure o un `.bib` condivisi, o per usare il PDF di un progetto come figura in un altro.
 - **Da un URL**: scaricato da un indirizzo pubblico (fino a 50 MB). Non si possono usare indirizzi della rete locale o privata.
 
-> I file collegati hanno un simbolo di collegamento nell’albero; passaci sopra con il mouse per vedere da dove provengono. Con il tasto destro, **Aggiorna il file collegato** lo scarica di nuovo e lo sostituisce. Per aggiungere o aggiornare devi avere tu stesso accesso al progetto di origine.
+> I file collegati hanno un simbolo di collegamento nell’albero; passaci sopra con il mouse per vedere da dove provengono. Con il tasto destro, **Aggiorna il file collegato** lo scarica di nuovo. Per aggiungere o aggiornare devi avere tu stesso accesso al progetto di origine.
+
+Controlla origine e stato. In caso di conflitto conferma solo se puoi scartare le modifiche locali. Se il file cambia ancora o la sincronizzazione è in sospeso, ricontrolla più tardi prima di riprovare.
 
 ## Git
 
@@ -32,4 +35,4 @@ Da sapere:
 - Se qualcuno ha modificato il progetto dopo il tuo ultimo pull, git rifiuta il push: prima `git pull`, poi di nuovo push.
 - Prima di applicare un push, lo stato del progetto viene salvato come versione.
 - Revisori e visualizzatori non possono fare push.
-- Per non dover digitare il token ogni volta: `git config --global credential.helper store` (o `osxkeychain` su Mac).
+- Usa il gestore delle credenziali del sistema. Limita il token ai progetti necessari e scegli la sola lettura se esegui solo clone e pull.

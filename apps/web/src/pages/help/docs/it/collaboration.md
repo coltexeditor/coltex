@@ -27,11 +27,19 @@ Il proprietario può condividere un progetto con un gruppo di cui fa parte: in *
 
 ## Modificare insieme
 
-Più persone possono modificare lo stesso file contemporaneamente; ogni cursore ha il suo colore e l’intestazione mostra chi è presente. Le modifiche si sincronizzano in tempo reale; non c’è niente da salvare.
+Più persone possono modificare lo stesso file contemporaneamente; ogni cursore ha il suo colore e l’intestazione mostra chi è presente. Le modifiche si sincronizzano in tempo reale.
+
+## Salvataggio e recupero
+
+Attendi la conferma del salvataggio prima di chiudere la scheda. Tienila aperta durante il salvataggio, la riconnessione o la verifica delle modifiche durante un aggiornamento. Con versioni precedenti senza conto alla rovescia, sospendi la modifica prima di aggiornare.
+
+Riapri lo stesso indirizzo con lo stesso browser e account. Scarica o scarta l’eventuale copia locale. Contiene solo testo non confermato e non sovrascrive automaticamente la versione sul server. La copia non è garantita, scade dopo 24 ore e viene eliminata quando esci dall’account.
 
 ## Commenti
 
-Seleziona del testo e fai clic sul pulsante dei commenti nella barra degli strumenti (o premi `Mod+Alt+M`). I commenti sono nel pannello **Revisione** a sinistra, dove puoi rispondere, modificarli e risolverli. Scrivi `@` per menzionare qualcuno; riceverà una notifica.
+Seleziona il testo e premi **Aggiungi commento** (`Mod+Alt+M`). In **Revisione**, fai clic sulla citazione per tornare al testo. Riapri le discussioni da **Commenti risolti** in basso.
+
+I commenti sono nel pannello **Revisione** a sinistra, dove puoi rispondere, modificarli e risolverli. Scrivi `@` per menzionare qualcuno; riceverà una notifica.
 
 ## Rileva modifiche
 
@@ -40,7 +48,7 @@ Nel pannello Revisione, attiva il rilevamento delle modifiche per tutti o per al
 - il testo eliminato appare barrato e quello nuovo evidenziato;
 - gli editor li **accettano** o li **rifiutano**, uno alla volta o tutti insieme; una decisione presa per errore si può revocare con **Annulla** nel messaggio che segue (per 15 minuti);
 - le modifiche dei revisori sono sempre registrate; possono **ritirare** i propri suggerimenti nel pannello;
-- i tuoi errori: `Ctrl/Cmd+Z` annulla le tue modifiche registrate, e riscrivere al suo posto un testo che hai eliminato lo ripristina invece di aggiungere un nuovo suggerimento;
+- i tuoi errori: `Mod+Z` annulla le tue modifiche registrate, e riscrivere al suo posto un testo che hai eliminato lo ripristina invece di aggiungere un nuovo suggerimento;
 - il PDF mostra il testo con i suggerimenti inclusi.
 
 ## Chat

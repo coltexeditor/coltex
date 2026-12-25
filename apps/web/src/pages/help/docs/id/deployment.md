@@ -19,7 +19,7 @@ Perintah ini menanyakan bahasa dan edisi TeX Live (tombol panah; opsi `--edition
 | **standard** (bawaan) | sekitar 3 GB | sekitar 12 GB | 20 GB |
 | **full** (`--edition full`) | sekitar 8 GB | sekitar 23 GB | 35 GB |
 
-Keduanya berisi TeX Live lengkap dan mengompilasi dengan sama, dan agen AI bekerja dengan keduanya. Edisi standard tidak menyertakan manual dan sumber paket; edisi full menambahkannya, dan agen AI juga dapat membaca manualnya. Dengan edisi standard, agen menjawab dari file paket dan pengetahuannya sendiri. Ganti kemudian dengan `coltex edition full` atau `coltex edition standard`.
+Kedua edisi menyertakan paket TeX Live yang sama dan agen AI. Standard berisi fon umum. Full menambahkan variasi ketebalan Noto CJK, kode sumber dan manual yang dapat dibaca agen. Beralih dengan `coltex edition full` atau `coltex edition standard`.
 
 Akses jarak jauh (Tailscale, Cloudflare Tunnel) diaktifkan setelah instalasi, di **Pengaturan → Jaringan** (lihat di bawah). Untuk instalasi lewat skrip, opsi juga dapat menyiapkannya saat instalasi:
 
@@ -35,13 +35,20 @@ Lalu kelola dengan `coltex`:
 | --- | --- |
 | `coltex status` / `logs` | Status / log |
 | `coltex edition [standard\|full]` | Tampilkan atau ganti edisi TeX Live (mengunduh image kompilator yang lain) |
+| `coltex set-port <PORT>` | Mengubah port yang didengarkan ColTex (membuat ulang kontainer server) |
 | `coltex update` | Perbarui ke rilis terbaru, hanya mengunduh yang berubah (pembaruan tahunan yang membawa TeX Live baru lebih lama); data dan pengaturan tetap |
+| `coltex check` | Periksa konfigurasi dan layanan |
+| `coltex recover` | Lanjutkan pembaruan yang terputus |
+| `coltex repair --dry-run` | Lihat rencana perbaikan tanpa mengubah apa pun |
+| `coltex repair valkey` | Ikuti panduan operasi hanya jika galat AOF Valkey sudah dikonfirmasi |
 | `coltex stop` / `start` | Hentikan / jalankan |
 | `coltex tailscale up` | Bergabung dengan tailnet Anda (mencetak tautan masuk dan kode QR) |
 | `coltex cloudflare quick` | Alamat Cloudflare publik sementara |
 | `coltex cloudflare token` | Terowongan Cloudflare dengan domain Anda sendiri (meminta token) |
-| `coltex reset` | Hapus semuanya (akun, proyek, basis data) dan mulai lagi dari halaman penyiapan; Anda diminta mengetik `reset` terlebih dahulu |
+| `coltex reset` | Hapus akun lokal, proyek, dan basis data dengan tetap menyimpan `.env`. Ketik `reset` untuk mengonfirmasi |
 | `coltex uninstall` | Hapus ColTex dari mesin ini: kontainer, basis data, data, image, perintah `coltex` beserta foldernya (Docker tetap ada); Anda diminta mengetik `uninstall` terlebih dahulu |
+
+Penyetelan ulang dan pencopotan tidak menghapus objek S3 eksternal atau cadangan WebDAV.
 
 ## Masuk dari alamat mana pun
 
@@ -96,7 +103,7 @@ Ini adalah variabel lingkungan server. Dengan Docker, letakkan di file `.env` di
 
 | Variabel | Fungsinya |
 | --- | --- |
-| `COLTEX_PORT` | Port, 3690 secara bawaan |
+| `COLTEX_PORT` | Port, 3690 secara bawaan (`coltex set-port <PORT>` mengubahnya) |
 | `COLTEX_URL` | Alamat publik yang ditawarkan di setiap tautan, mis. `https://tex.example.org` |
 | `TRUSTED_ORIGINS` | Alamat lain yang diterima untuk masuk, dipisahkan koma. Hanya diperlukan ketika halaman dan API berada di alamat yang berbeda |
 | `TRUST_PROXY` | Dengan proksi balik di depan (Caddy, Nginx): `uniquelocal` (proksi di jaringan privat) atau `true`. Jika tidak diatur, server menganggap proksi sebagai pengunjung: semua orang berbagi satu alamat, sehingga kegagalan masuk satu orang dihitung untuk semua orang, dan catatan masuk menampilkan alamat proksi. Tailscale dan Cloudflare Tunnel bawaan tidak memerlukan apa pun di sini |
@@ -108,7 +115,7 @@ Ini adalah variabel lingkungan server. Dengan Docker, letakkan di file `.env` di
 
 | Penyiapan | Caranya |
 | --- | --- |
-| Hanya komputer ini | Bawaan: `http://localhost:3690` |
+| Hanya komputer ini | Di komputer host, buka `http://localhost:3690`. Port ini mungkin juga dapat diakses lewat LAN. Untuk membatasi akses ke komputer ini, atur `COLTEX_BIND=127.0.0.1` di `.env` lalu jalankan `coltex start`. Nonaktifkan juga terowongan dan proksi balik. |
 | LAN | Buka di alamat LAN server, mis. `http://192.168.1.20:3690`. Alamat LAN dapat berubah; cadangkan satu alamat di router untuk penggunaan jangka panjang |
 | Tailscale | Lihat Tailscale di atas |
 | Cloudflare Tunnel | Lihat Cloudflare Tunnel di atas |

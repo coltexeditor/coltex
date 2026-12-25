@@ -27,11 +27,19 @@ Le propriétaire peut partager un projet avec un groupe dont il fait partie : da
 
 ## Modifier ensemble
 
-Plusieurs personnes peuvent modifier le même fichier en même temps ; chaque curseur a sa propre couleur et l’en-tête montre qui est présent. Les modifications se synchronisent en direct ; il n’y a rien à enregistrer.
+Plusieurs personnes peuvent modifier le même fichier en même temps ; chaque curseur a sa propre couleur et l’en-tête montre qui est présent. Les modifications se synchronisent en direct.
+
+## Enregistrement et récupération
+
+Attendez la confirmation d’enregistrement avant de fermer l’onglet. Gardez-le ouvert pendant l’enregistrement, la reconnexion ou la vérification des modifications lors d’une mise à jour. Sur les anciennes versions sans compte à rebours, suspendez la rédaction avant la mise à jour.
+
+Reconnectez-vous à la même adresse avec le même navigateur et le même compte. Téléchargez ou supprimez la copie proposée. Elle contient seulement le texte non confirmé et ne remplace jamais automatiquement la version du serveur. Sa création reste incertaine. Elle expire après 24 heures et disparaît à la déconnexion du compte.
 
 ## Commentaires
 
-Sélectionnez du texte et cliquez sur le bouton de commentaire dans la barre d’outils (ou appuyez sur `Mod+Alt+M`). Les commentaires se trouvent dans le panneau **Relecture** à gauche, où vous pouvez y répondre, les modifier et les résoudre. Tapez `@` pour mentionner quelqu’un ; la personne reçoit une notification.
+Sélectionnez le texte et cliquez sur **Ajouter un commentaire** (`Mod+Alt+M`). Dans **Relecture**, cliquez sur la citation pour retrouver le passage. En bas, **Commentaires résolus** permet de rouvrir une discussion.
+
+Les commentaires se trouvent dans le panneau **Relecture** à gauche, où vous pouvez y répondre, les modifier et les résoudre. Tapez `@` pour mentionner quelqu’un ; la personne reçoit une notification.
 
 ## Suivi des modifications
 
@@ -40,7 +48,7 @@ Dans le panneau Relecture, activez le suivi des modifications pour tout le monde
 - le texte supprimé est barré et le nouveau texte surligné ;
 - les éditeurs les **acceptent** ou les **refusent**, une par une ou toutes à la fois ; une décision prise par erreur peut être reprise avec **Annuler** dans le message qui suit (pendant 15 minutes) ;
 - les modifications des relecteurs sont toujours suivies ; ils peuvent **retirer** leurs propres suggestions dans le panneau ;
-- vos propres erreurs : `Ctrl/Cmd+Z` annule vos modifications suivies, et retaper un texte que vous avez supprimé, à son emplacement, le rétablit au lieu d’ajouter une nouvelle suggestion ;
+- vos propres erreurs : `Mod+Z` annule vos modifications suivies, et retaper un texte que vous avez supprimé, à son emplacement, le rétablit au lieu d’ajouter une nouvelle suggestion ;
 - le PDF montre le texte avec les suggestions incluses.
 
 ## Discussion

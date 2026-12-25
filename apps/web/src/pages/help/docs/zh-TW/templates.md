@@ -56,3 +56,22 @@
 - 標題、作者、所屬機構、摘要、套件和參考文獻會在一個 **新專案** 中重建，接著進行編譯。原專案維持原狀。
 - 以 Springer Nature 的 `sn-jnl` 範本撰寫的論文也能讀取，BMC、OUP 和 Elsevier CAS 的同樣可以：包括分開標示的作者名和姓、所屬機構、`\abstract{}` 和結構化摘要、關鍵詞以及文末的聲明部分。
 - 轉換報告會列出改了什麼、要檢查什麼。如果編譯有錯誤，或報告中有警告，按 **開啟並用 AI 修正** 會開啟新專案，AI 代理依內建的 **template-conversion** Skill 進行：先問你要投哪個期刊或會議，再查詢其最新的投稿要求，讓論文能編譯成功，然後依要求調整格式，不改論文的內容。它的修改都要等你審閱後才套用。
+
+## 依領域瀏覽內建範本
+
+除空白文章外，每個範本都附有摘要、範例章節和 `references.bib`，可以直接編譯。這些文件類別都是 TeX Live 內建的官方版本。
+
+| 領域 | 範本 |
+| --- | --- |
+| 通用 | 空白文章、arXiv 預印本、Elsevier 期刊、Elsevier 期刊（作者–年份）、Elsevier 期刊（雙欄）、Elsevier CAS 期刊（雙欄）、Nature、綜述文章、短篇通訊 |
+| 電腦與電子工程 | IEEE 會議、IEEE 期刊、IEEE 電腦學會會議、IEEE 電腦學會期刊、IEEE 通訊學會期刊、ACM 會議、ACM 期刊、ACM 投稿（匿名）、ACM SIGPLAN 會議、ACM Transactions on Graphics、Springer LNCS、PMLR 會議論文集 |
+| 工程 | ASME 會議、ASCE 期刊、AIAA 會議論文、SPIE 會議論文集 |
+| 物理 | APS (REVTeX 4.2)、Physical Review Letters、AIP 期刊、日本物理學會誌（JPSJ）、JACoW 會議論文 |
+| 天文 | AAS 期刊（AASTeX）、Monthly Notices of the RAS |
+| 化學 | ACS 期刊論文、ACS 快報 |
+| 生命科學 | 生命科學研究論文、生物資訊應用說明 |
+| 醫學 | 臨床試驗報告、臨床試驗計畫書、觀察性研究、診斷準確性研究、系統性回顧與統合分析、病例報告、醫學研究快報、Elsevier CAS 期刊、牛津大學出版社期刊 |
+| 數學與統計 | AMS 論文、AMS 會議論文集、Annals of Mathematics、統計方法論文 |
+| 經濟 | 經濟學論文（AEA 格式）、計量經濟學論文 |
+| 社會科學與人文 | APA 7 稿件、APA 7 期刊版式、APA 7 學生報告、人文學科論文（芝加哥註釋）、文學論文（MLA）、法學論文（OSCOLA） |
+| 地球與環境 | 地球科學論文（AGU 格式）、生態學野外研究、加拿大科學出版社期刊 |

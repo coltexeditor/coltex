@@ -56,3 +56,22 @@ Daftarnya sama dengan di **Proyek baru**. Templat bawaan ditulis dengan aturan y
 - Judul, penulis, afiliasi, abstrak, paket, dan bibliografi dibangun ulang dalam **proyek baru**, yang kemudian dikompilasi. Proyek asli tetap seperti semula.
 - Makalah yang ditulis dengan templat `sn-jnl` dari Springer Nature juga dibaca, begitu pula templat BMC, OUP, dan Elsevier CAS: penulis dengan nama depan dan nama belakang, afiliasi, `\abstract{}` dan abstrak terstruktur, kata kunci, serta bagian akhir berisi pernyataan.
 - Laporan mencantumkan apa yang diubah dan apa yang perlu diperiksa. Jika kompilasi ada galat atau laporan ada peringatan, **Buka dan perbaiki dengan AI** membuka proyek baru dengan agen AI mengikuti Skill bawaan **template-conversion**: pertama ia menanyakan jurnal atau konferensi tujuan Anda, mencari pedoman penulis terbarunya, membuat makalah dapat dikompilasi, lalu menyesuaikannya dengan pedoman tanpa mengubah isinya. Perubahannya menunggu tinjauan Anda.
+
+## Templat bawaan menurut bidang
+
+Kecuali artikel kosong, setiap templat berisi abstrak, contoh bagian, dan `references.bib`, dan langsung bisa dikompilasi. Kelasnya adalah kelas resmi yang disertakan TeX Live.
+
+| Bidang | Templat |
+| --- | --- |
+| Umum | Artikel kosong, Pracetak arXiv, Jurnal Elsevier, Jurnal Elsevier (penulis–tahun), Jurnal Elsevier (dua kolom), Jurnal Elsevier CAS (dua kolom), Nature, Artikel ulasan, Komunikasi singkat |
+| Komputer dan teknik elektro | Konferensi IEEE, Jurnal IEEE, Konferensi IEEE Computer Society, Jurnal IEEE Computer Society, Jurnal IEEE Communications Society, Konferensi ACM, Jurnal ACM, Kiriman ACM (anonim), Konferensi ACM SIGPLAN, ACM Transactions on Graphics, Springer LNCS, Prosiding PMLR |
+| Teknik | Konferensi ASME, Jurnal ASCE, Makalah konferensi AIAA, Prosiding SPIE |
+| Fisika | APS (REVTeX 4.2), Physical Review Letters, Jurnal AIP, Journal of the Physical Society of Japan, Makalah konferensi JACoW |
+| Astronomi | Jurnal AAS (AASTeX), Monthly Notices of the RAS |
+| Kimia | Artikel jurnal ACS, Letter ACS |
+| Ilmu hayati | Artikel penelitian ilmu hayati, Catatan aplikasi bioinformatika |
+| Kedokteran | Laporan uji klinis, Protokol uji klinis, Studi observasional, Studi akurasi diagnostik, Tinjauan sistematis dan meta-analisis, Laporan kasus, Surat penelitian medis, Jurnal Elsevier CAS, Jurnal Oxford University Press |
+| Matematika dan statistika | Artikel AMS, Prosiding AMS, Annals of Mathematics, Artikel metode statistik |
+| Ekonomi | Makalah ekonomi (gaya AEA), Makalah ekonometrika |
+| Ilmu sosial dan humaniora | Naskah APA 7, Tata letak jurnal APA 7, Makalah mahasiswa APA 7, Artikel humaniora (catatan Chicago), Esai sastra (MLA), Artikel hukum (OSCOLA) |
+| Bumi dan lingkungan | Artikel geosains (gaya AGU), Studi lapangan ekologi, Jurnal Canadian Science Publishing |

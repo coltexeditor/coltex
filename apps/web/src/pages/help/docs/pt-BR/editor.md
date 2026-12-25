@@ -1,11 +1,20 @@
 # Editor
 
+## O editor
+
+- **Em cima**: o nome do projeto, quem está presente, **Histórico** e **Compartilhar**.
+- **Barra lateral esquerda**: alterna o painel esquerdo entre arquivos, busca, referências, revisão, chat e Agent; os atalhos de teclado e as configurações do projeto ficam embaixo.
+- **No meio**: o editor, com **Código / Visual** na barra de ferramentas.
+- **À direita**: o PDF, com **Recompilar**, o botão de ir para o PDF, abrir em uma nova janela e baixar.
+
 ## Modo código e modo visual
 
 **Código / Visual**, na barra de ferramentas, alterna a forma de edição; os dois editam o mesmo código LaTeX.
 
 - **Código**: o próprio código-fonte, com destaque de sintaxe, preenchimento automático e correspondência de parênteses. Com o cursor dentro da matemática, a equação renderizada aparece acima dele (`Esc` a oculta).
 - **Visual**: títulos, negrito, listas, matemática, tabelas e figuras aparecem como no documento final; o código aparece onde está o cursor. Bom para ler e editar texto.
+
+> No texto normal, pressione Enter duas vezes para iniciar um novo parágrafo no PDF.
 
 ## Barra de ferramentas
 
@@ -43,12 +52,15 @@ Recortar, copiar, colar, selecionar tudo, excluir, ir para o PDF e adicionar um 
 
 `Mod+F` (ou `Mod+Shift+F`, ou o botão de busca da barra de ferramentas) abre o painel **Buscar** à esquerda com o texto selecionado já preenchido. Ele busca no projeto inteiro, com as ocorrências do arquivo aberto primeiro, com expressões regulares, diferenciação de maiúsculas e palavra inteira, e substitui uma ocorrência ou todas. Uma versão é salva antes de substituir tudo.
 
+Se os resultados estiverem truncados ou abrangerem mais de 1000 arquivos, refine a busca antes de substituir tudo.
+
 ## Configurações do editor
 
 **Configurações**, embaixo da barra lateral esquerda, agrupa as configurações em categorias à esquerda:
 
 - **Projeto**: compilador, documento principal, idioma da verificação ortográfica (os editores os alteram, para todos) e o endereço de clone do Git;
 - **Aparência**: tamanho da fonte, fonte (monoespaçada ou sem serifa), altura da linha, **Cores do código** (GitHub, Solarized, Monokai, Dracula, Nord, One Dark e outras, só no modo código), trilha de navegação;
+  - **Tamanho da fonte** — Insira um inteiro de 10 a 36 ou use as setas. O padrão é 16 px.
 - **Edição**: atalhos de teclas (padrão, Vim ou Emacs) e chaves para a verificação de código, a pré-visualização de equações, o fechamento automático de parênteses e o preenchimento automático;
 - **Atalhos de teclado**: veja abaixo;
 - **Ações**: contagem de palavras, cópia, exportação para o Word, conversão de modelo, publicação como modelo.

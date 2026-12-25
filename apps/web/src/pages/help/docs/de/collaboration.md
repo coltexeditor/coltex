@@ -27,11 +27,19 @@ Der Eigentümer kann ein Projekt mit einer Gruppe teilen, in der er ist: In **Te
 
 ## Gemeinsam bearbeiten
 
-Mehrere Personen können dieselbe Datei gleichzeitig bearbeiten; jeder Cursor hat eine eigene Farbe, und die Kopfzeile zeigt, wer gerade da ist. Änderungen werden live synchronisiert; es gibt nichts zu speichern.
+Mehrere Personen können dieselbe Datei gleichzeitig bearbeiten; jeder Cursor hat eine eigene Farbe, und die Kopfzeile zeigt, wer gerade da ist. Änderungen werden live synchronisiert.
+
+## Speichern und Wiederherstellen
+
+Schließen Sie den Tab erst nach der Speicherbestätigung. Lassen Sie ihn beim Speichern, bei erneuter Verbindung und während der Prüfung Ihrer Änderungen beim Update offen. Bei älteren Versionen ohne Countdown vor dem Update die Bearbeitung pausieren.
+
+Rufen Sie dieselbe Adresse im selben Browser mit demselben Konto auf. Falls angeboten, laden Sie die lokale Kopie herunter oder verwerfen Sie sie. Sie enthält nur unbestätigten Text und überschreibt nie automatisch die Serverfassung. Kopien sind nicht garantiert, verfallen nach 24 Stunden und werden beim Abmelden gelöscht.
 
 ## Kommentare
 
-Markieren Sie Text und klicken Sie auf die Kommentar-Schaltfläche in der Werkzeugleiste (oder drücken Sie `Mod+Alt+M`). Kommentare stehen im Bereich **Prüfen** links, wo Sie antworten, sie bearbeiten und erledigen können. Mit `@` erwähnen Sie jemanden; die Person erhält eine Benachrichtigung.
+Markieren Sie Text und wählen Sie **Kommentar hinzufügen** (`Mod+Alt+M`). Klicken Sie in **Prüfen** auf das Zitat, um zum Text zu springen. Unter **Erledigte Kommentare** unten können Sie Diskussionen wieder öffnen.
+
+Kommentare stehen im Bereich **Prüfen** links, wo Sie antworten, sie bearbeiten und erledigen können. Mit `@` erwähnen Sie jemanden; die Person erhält eine Benachrichtigung.
 
 ## Änderungen nachverfolgen
 
@@ -40,7 +48,7 @@ Schalten Sie im Bereich Prüfen das Nachverfolgen von Änderungen für alle oder
 - gelöschter Text wird durchgestrichen und neuer Text hervorgehoben;
 - Bearbeiter wählen **Annehmen** oder **Ablehnen**, einzeln oder alle auf einmal; eine versehentliche Entscheidung lässt sich mit **Rückgängig** in der folgenden Meldung zurücknehmen (15 Minuten lang);
 - Änderungen von Prüfern werden immer nachverfolgt; ihre eigenen Vorschläge können sie im Bereich mit **Zurückziehen** zurücknehmen;
-- eigene Fehler: `Ctrl/Cmd+Z` macht Ihre nachverfolgten Änderungen rückgängig, und wenn Sie gelöschten Text an seiner Stelle wieder eintippen, wird er wiederhergestellt statt als neuer Vorschlag hinzugefügt;
+- eigene Fehler: `Mod+Z` macht Ihre nachverfolgten Änderungen rückgängig, und wenn Sie gelöschten Text an seiner Stelle wieder eintippen, wird er wiederhergestellt statt als neuer Vorschlag hinzugefügt;
 - das PDF zeigt den Text mit den Vorschlägen.
 
 ## Chat

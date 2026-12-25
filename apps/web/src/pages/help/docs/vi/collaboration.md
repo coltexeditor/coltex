@@ -27,11 +27,19 @@ Chủ sở hữu có thể chia sẻ dự án với một nhóm mà họ tham gi
 
 ## Cùng chỉnh sửa
 
-Nhiều người có thể cùng chỉnh sửa một tệp cùng lúc; mỗi con trỏ có màu riêng và phần đầu trang hiện những ai đang có mặt. Thay đổi được đồng bộ trực tiếp; không cần lưu gì cả.
+Nhiều người có thể cùng chỉnh sửa một tệp cùng lúc; mỗi con trỏ có màu riêng và phần đầu trang hiện những ai đang có mặt. Thay đổi được đồng bộ trực tiếp.
+
+## Lưu và khôi phục
+
+Chờ xác nhận đã lưu trước khi đóng thẻ. Giữ thẻ mở trong lúc lưu, kết nối lại hoặc kiểm tra thay đổi khi nâng cấp. Với phiên bản cũ không có đếm ngược, hãy tạm ngừng chỉnh sửa trước khi nâng cấp.
+
+Truy cập lại cùng địa chỉ bằng cùng trình duyệt và tài khoản. Nếu có bản sao cục bộ, bạn có thể tải xuống hoặc bỏ đi. Bản sao chỉ chứa văn bản chưa được xác nhận và không tự ghi đè lên máy chủ. Không phải lúc nào cũng có bản sao. Bản sao hết hạn sau 24 giờ và bị xóa khi đăng xuất.
 
 ## Bình luận
 
-Chọn văn bản rồi nhấp nút bình luận trên thanh công cụ (hoặc nhấn `Mod+Alt+M`). Bình luận nằm trong bảng **Duyệt** ở bên trái, nơi bạn có thể trả lời, sửa và giải quyết chúng. Gõ `@` để nhắc đến ai đó; người đó sẽ nhận được thông báo.
+Chọn văn bản và nhấn **Thêm bình luận** (`Mod+Alt+M`). Trong **Duyệt**, nhấn trích đoạn để về văn bản gốc. Mở lại thảo luận ở **Bình luận đã giải quyết** phía dưới.
+
+Bình luận nằm trong bảng **Duyệt** ở bên trái, nơi bạn có thể trả lời, sửa và giải quyết chúng. Gõ `@` để nhắc đến ai đó; người đó sẽ nhận được thông báo.
 
 ## Theo dõi thay đổi
 
@@ -40,7 +48,7 @@ Trong bảng Duyệt, bật theo dõi thay đổi cho mọi người hoặc cho 
 - văn bản bị xóa được gạch ngang và văn bản mới được tô sáng;
 - người chỉnh sửa **chấp nhận** hoặc **từ chối** chúng, từng cái một hoặc tất cả cùng lúc; một quyết định nhầm có thể được rút lại bằng **Hoàn tác** trên thông báo hiện ra sau đó (trong 15 phút);
 - chỉnh sửa của người duyệt luôn được theo dõi; họ có thể **rút lại** đề xuất của chính mình trong bảng;
-- với lỗi của chính bạn: `Ctrl/Cmd+Z` hoàn tác các chỉnh sửa được theo dõi của bạn, và gõ lại đoạn văn bản bạn đã xóa ngay tại chỗ cũ sẽ khôi phục nó thay vì thêm một đề xuất mới;
+- với lỗi của chính bạn: `Mod+Z` hoàn tác các chỉnh sửa được theo dõi của bạn, và gõ lại đoạn văn bản bạn đã xóa ngay tại chỗ cũ sẽ khôi phục nó thay vì thêm một đề xuất mới;
 - PDF hiển thị văn bản đã bao gồm các đề xuất.
 
 ## Trò chuyện

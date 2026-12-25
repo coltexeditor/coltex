@@ -1,5 +1,5 @@
 import { forgetDrafts } from '@/lib/drafts'
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import {
   Archive,
@@ -64,7 +64,7 @@ import { useUnreadNotifications } from '@/lib/notifications'
 import { navigate } from '@/lib/router'
 import { settingsTabs, settingsResults, adminItems, isSettingsRoute, personalItems, settingsItemActive, settingsTitle, type SettingsItem } from '@/pages/settings/nav'
 import { useAiAvailable } from '@/lib/ai'
-import { helpSection, helpSections, helpTitle, isHelpRoute } from '@/pages/help/nav'
+import { helpGroups, helpSection, helpTitle, isHelpRoute } from '@/pages/help/nav'
 import { useTags } from '@/lib/tags'
 import { forgetTheme } from '@/lib/theme'
 import { ProjectList, useProjectList, useProjects } from '@/pages/projects-data'
@@ -223,12 +223,14 @@ function SettingsNav({ user, route }: { user: SessionUser; route: string }) {
   )
 }
 
+const HelpSearch = lazy(() => import('@/pages/help/help-search'))
+
 /** The sidebar while the help is open: a way back and the sections. */
 function HelpNav({ user, route }: { user: SessionUser; route: string }) {
   const current = helpSection(route, user)
   return (
     <>
-      <SidebarGroup>
+      <SidebarGroup className="mb-3 border-b px-3 pb-3">
         <SidebarMenu>
           <SidebarMenuItem>
             <SidebarMenuButton asChild className="text-muted-foreground">
@@ -240,20 +242,22 @@ function HelpNav({ user, route }: { user: SessionUser; route: string }) {
           </SidebarMenuItem>
         </SidebarMenu>
       </SidebarGroup>
-      <SidebarGroup>
-        <SidebarGroupLabel>{t('Help documentation')}</SidebarGroupLabel>
-        <SidebarMenu>
-          {helpSections(user).map(section => (
-            <SidebarMenuItem key={section.id}>
-              <SidebarMenuButton asChild isActive={section.id === current.id}>
-                <a href={`#/help/${section.id}`}>
-                  <span>{t(section.title)}</span>
-                </a>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-          ))}
-        </SidebarMenu>
-      </SidebarGroup>
+      {helpGroups(user).map(group => (
+        <SidebarGroup key={group.label} className="px-3 pt-0 pb-4">
+          <SidebarGroupLabel className="mb-1 h-7 text-[13px] font-semibold text-sidebar-foreground">{t(group.label)}</SidebarGroupLabel>
+          <SidebarMenu>
+            {group.sections.map(section => (
+              <SidebarMenuItem key={section.id}>
+                <SidebarMenuButton asChild isActive={section.id === current.id} className="h-auto min-h-8 py-1.5 pl-4 text-[14px] leading-5 text-muted-foreground data-active:font-semibold">
+                  <a href={`#/help/${section.id}`} aria-current={section.id === current.id ? 'page' : undefined}>
+                    {t(section.title)}
+                  </a>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            ))}
+          </SidebarMenu>
+        </SidebarGroup>
+      ))}
     </>
   )
 }
@@ -423,8 +427,10 @@ export function AppShell({ user, route, children }: { user: SessionUser; route: 
       document.removeEventListener('click', repeat)
     }
   }, [route, user])
-  const pageKey = route
-  const inWorkspace = !isSettingsRoute(route, user) && !isHelpRoute(route)
+  const inHelp = isHelpRoute(route)
+  // Both /help and its first chapter share one scroll container.
+  const pageKey = inHelp ? '/help/' + helpSection(route, user).id : route
+  const inWorkspace = !isSettingsRoute(route, user) && !inHelp
   const list = useProjectList(inWorkspace ? route : null)
   const projectHeading = inWorkspace && route !== '/notifications' && !route.startsWith('/tag/')
   const canCreate = projectHeading && trail.length === 1
@@ -440,19 +446,20 @@ export function AppShell({ user, route, children }: { user: SessionUser; route: 
             {projectHeading ? (
               <h1 className="truncate text-lg font-semibold tracking-tight sm:text-xl">{trail.at(-1)?.label}</h1>
             ) : (
-              <Breadcrumb>
-                <BreadcrumbList>
+              <Breadcrumb className={inHelp ? 'min-w-0 flex-1' : undefined}>
+                <BreadcrumbList className={inHelp ? 'flex-nowrap' : undefined}>
                   {trail.map((c, i) => (
                     <Fragment key={c.label}>
-                      {i > 0 && <BreadcrumbSeparator />}
-                      <BreadcrumbItem>
-                        {c.href && i < trail.length - 1 ? <BreadcrumbLink href={c.href}>{c.label}</BreadcrumbLink> : <BreadcrumbPage className="text-base font-semibold tracking-tight">{c.label}</BreadcrumbPage>}
+                      {i > 0 && <BreadcrumbSeparator className={inHelp ? 'max-md:hidden' : undefined} />}
+                      <BreadcrumbItem className={inHelp ? (i === 0 ? 'min-w-0' : 'min-w-0 max-md:hidden') : undefined}>
+                        {c.href && i < trail.length - 1 ? <BreadcrumbLink className={inHelp ? 'truncate max-md:font-medium max-md:text-foreground' : undefined} href={c.href}>{c.label}</BreadcrumbLink> : <BreadcrumbPage className={cn('text-base font-semibold tracking-tight', inHelp && 'truncate')}>{c.label}</BreadcrumbPage>}
                       </BreadcrumbItem>
                     </Fragment>
                   ))}
                 </BreadcrumbList>
               </Breadcrumb>
             )}
+            {inHelp && <Suspense fallback={null}><HelpSearch user={user} /></Suspense>}
             {canCreate && (
               <div className="ml-auto flex items-center gap-2">
                 <Button variant="outline" onClick={openImportProject} aria-label={t('Import')} title={t('Import')}>
@@ -462,7 +469,7 @@ export function AppShell({ user, route, children }: { user: SessionUser; route: 
               </div>
             )}
           </header>
-          <div ref={content} key={pageKey} className="min-h-0 flex-1 overflow-y-auto">
+          <div ref={content} key={pageKey} className={cn('min-h-0 flex-1 overflow-y-auto', inHelp && 'bg-card')}>
             {/* Keep lazy routes visible even if the enter animation is interrupted. */}
             <div className="mx-auto min-h-full w-full max-w-[108rem] flex-col px-4 py-6 has-[>[data-page-loading]]:flex motion-safe:animate-in motion-safe:duration-150 motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-1 md:px-6">
               {tabs.length > 0 && <nav aria-label={settingsTitle(route)} className="sticky -top-6 z-10 -mx-1 mb-5 flex flex-wrap gap-1 border-b bg-background px-1 pt-6 -mt-6">

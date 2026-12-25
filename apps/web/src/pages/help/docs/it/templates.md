@@ -56,3 +56,22 @@ L’elenco è quello di **Nuovo progetto**. Un modello integrato viene scritto c
 - Titolo, autori, affiliazioni, abstract, pacchetti e bibliografia vengono ricostruiti in un **nuovo progetto**, che viene poi compilato. L’originale resta com’è.
 - Vengono letti anche gli articoli scritti con il modello `sn-jnl` di Springer Nature, come quelli BMC, OUP ed Elsevier CAS: autori con nome e cognome, affiliazioni, `\abstract{}` e abstract strutturati, parole chiave e la parte finale con le dichiarazioni.
 - Un rapporto elenca cosa è stato cambiato e cosa controllare. Se la compilazione ha errori o il rapporto avvisi, **Apri e correggi con l’IA** apre il nuovo progetto con l’agente IA che segue lo Skill integrato **template-conversion**: chiede prima a quale rivista o conferenza invii, cerca le sue norme per gli autori aggiornate, fa compilare l’articolo e lo adegua alle norme senza cambiarne il contenuto. Le sue modifiche attendono la tua revisione.
+
+## Modelli integrati per disciplina
+
+Tranne l’articolo vuoto, ognuno include un abstract, sezioni di esempio e un `references.bib`, e si compila così com’è. Le classi sono quelle ufficiali incluse in TeX Live.
+
+| Ambito | Modelli |
+| --- | --- |
+| Generale | Articolo vuoto, Preprint arXiv, Rivista Elsevier, Rivista Elsevier (autore–anno), Rivista Elsevier (due colonne), Rivista Elsevier CAS (due colonne), Nature, Articolo di rassegna, Comunicazione breve |
+| Informatica e ingegneria elettrica | Conferenza IEEE, Rivista IEEE, Conferenza della IEEE Computer Society, Rivista della IEEE Computer Society, Rivista della IEEE Communications Society, Conferenza ACM, Rivista ACM, Sottomissione ACM (anonima), Conferenza ACM SIGPLAN, ACM Transactions on Graphics, Springer LNCS, Atti PMLR |
+| Ingegneria | Conferenza ASME, Rivista ASCE, Articolo di conferenza AIAA, Atti SPIE |
+| Fisica | APS (REVTeX 4.2), Physical Review Letters, Rivista AIP, Journal of the Physical Society of Japan, Articolo di conferenza JACoW |
+| Astronomia | Riviste AAS (AASTeX), Monthly Notices of the RAS |
+| Chimica | Articolo di rivista ACS, Letter ACS |
+| Scienze della vita | Articolo di ricerca in scienze della vita, Nota applicativa di bioinformatica |
+| Medicina | Report di studio clinico, Protocollo di studio clinico, Studio osservazionale, Studio di accuratezza diagnostica, Revisione sistematica e meta-analisi, Caso clinico, Lettera di ricerca medica, Rivista Elsevier CAS, Rivista di Oxford University Press |
+| Matematica e statistica | Articolo AMS, Atti AMS, Annals of Mathematics, Articolo di metodi statistici |
+| Economia | Articolo di economia (stile AEA), Articolo di econometria |
+| Scienze sociali e umanistiche | Manoscritto APA 7, Impaginazione da rivista APA 7, Elaborato studentesco APA 7, Articolo umanistico (note Chicago), Saggio letterario (MLA), Articolo giuridico (OSCOLA) |
+| Terra e ambiente | Articolo di geoscienze (stile AGU), Studio ecologico sul campo, Rivista di Canadian Science Publishing |

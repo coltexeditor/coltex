@@ -19,7 +19,7 @@ curl -fsSL https://coltexeditor.github.io/install.sh | bash
 | **标准版**（默认） | 约 3 GB | 约 12 GB | 20 GB |
 | **完整版**（`--edition full`） | 约 8 GB | 约 23 GB | 35 GB |
 
-两个版本都是完整的 TeX Live，编译效果一样，AI 智能体也都能用。标准版不带宏包手册和源码；完整版加上了它们，AI 智能体还可以查阅手册。用标准版时，AI 智能体根据宏包文件和自己的知识回答。之后可以用 `coltex edition full` 或 `coltex edition standard` 切换。
+两个版本都包含相同的 TeX Live 宏包，都能使用 AI 智能体。标准版包含常用字体，完整版还提供更多 Noto CJK 字重、宏包源码和可供智能体查阅的手册。可用 `coltex edition full` 或 `coltex edition standard` 切换。
 
 远程访问（Tailscale、Cloudflare Tunnel）在安装后到 **设置 → 网络** 里开启（见下文）。用脚本安装时，也可以用参数在安装时顺带开启：
 
@@ -35,13 +35,20 @@ curl -fsSL https://coltexeditor.github.io/install.sh | bash -s -- --domain tex.e
 | --- | --- |
 | `coltex status` / `logs` | 查看状态 / 日志 |
 | `coltex edition [standard\|full]` | 查看或切换 TeX Live 版本（会下载另一个编译镜像） |
+| `coltex set-port <PORT>` | 修改 ColTex 监听的端口（会重建 server 容器） |
 | `coltex update` | 更新到最新版本，只下载有变化的部分（每年一次带新版 TeX Live 的更新会久一些），数据和设置保留 |
+| `coltex check` | 检查配置和服务状态 |
+| `coltex recover` | 恢复中断的升级 |
+| `coltex repair --dry-run` | 预览修复操作，不做更改 |
+| `coltex repair valkey` | 仅在确认 Valkey AOF 异常后，按运维指南操作 |
 | `coltex stop` / `start` | 停止 / 启动 |
 | `coltex tailscale up` | 接入 Tailnet（打印登录链接和二维码） |
 | `coltex cloudflare quick` | 打开一个临时的 Cloudflare 公网地址 |
 | `coltex cloudflare token` | 用自己域名的 Cloudflare 隧道（会提示粘贴令牌） |
-| `coltex reset` | 删除一切（账号、项目、数据库），从初始设置页重新开始；会先让你输入 `reset` 确认 |
+| `coltex reset` | 清除本地账号、项目和数据库，保留 `.env`，输入 `reset` 确认 |
 | `coltex uninstall` | 从这台机器上彻底移除 ColTex：容器、数据库、数据、镜像、`coltex` 命令和安装目录（Docker 本身保留）；会先让你输入 `uninstall` 确认 |
+
+重置和卸载都不会删除外部 S3 对象或 WebDAV 备份。
 
 ## 从哪个地址都能登录
 
@@ -96,7 +103,7 @@ ColTex 也自带 Cloudflare Tunnel，只用它的通道：登录仍然是 ColTex
 
 | 变量 | 作用 |
 | --- | --- |
-| `COLTEX_PORT` | 对外的端口，默认 3690 |
+| `COLTEX_PORT` | 对外的端口，默认 3690（可用 `coltex set-port <PORT>` 修改） |
 | `COLTEX_URL` | 每条链接都会提供的公开地址，比如 `https://tex.example.org` |
 | `TRUSTED_ORIGINS` | 其他也允许登录的地址，用逗号分隔。只有页面和接口不在同一个地址时才需要 |
 | `TRUST_PROXY` | 前面有反向代理（Caddy、Nginx）时设为 `uniquelocal`（代理在内网）或 `true`。不设置时，服务器把代理当成访客：所有人共用一个地址，一个人的登录失败会算到所有人头上，登录记录里也只显示代理的地址。内置的 Tailscale 和 Cloudflare Tunnel 不需要设置它 |
@@ -108,7 +115,7 @@ ColTex 也自带 Cloudflare Tunnel，只用它的通道：登录仍然是 ColTex
 
 | 场景 | 做法 |
 | --- | --- |
-| 只在本机用 | 默认即可：`http://localhost:3690` |
+| 仅限本机访问 | 在本机打开 `http://localhost:3690`。默认情况下，局域网内的其他设备也可能访问这个端口。如需仅限本机访问，在 `.env` 中设置 `COLTEX_BIND=127.0.0.1`，再运行 `coltex start`。如已启用隧道或反向代理，也请关闭。 |
 | 局域网 | 用服务器的局域网 IP 打开，比如 `http://192.168.1.20:3690`。局域网 IP 可能变化，长期使用建议在路由器里固定它 |
 | Tailscale | 见上面的 Tailscale 一节 |
 | Cloudflare Tunnel | 见上面的 Cloudflare Tunnel 一节 |

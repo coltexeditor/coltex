@@ -1,8 +1,10 @@
 # Agente IA
 
-**IA** nella barra a sinistra apre l’agente IA. È disponibile quando un amministratore ha collegato un servizio di modelli e ti ha aggiunto a un gruppo IA; il gruppo decide quali modelli puoi usare.
+Apri **Agent** a sinistra. L’amministratore gestisce i modelli. **Chat** è condivisa con il gruppo. Le conversazioni con Agent sono private.
 
 ## Cosa fa
+
+Seleziona una frase nel sorgente o nel PDF e premi **Chiedi ad Agent**. Ripeti per più citazioni. Seleziona parte della risposta e premi **Approfondisci** per approfondire. Espandi l’elenco sopra il campo di testo e rimuovi le citazioni con ×. La sola selezione non le allega. Fai clic su riferimenti come `main.tex:12` per andare al sorgente.
 
 - Risponde a domande su LaTeX e spiega il codice selezionato.
 - Spiega o corregge gli errori di compilazione (anche il log ha un pulsante “Correggi con l’IA”).
@@ -10,45 +12,47 @@
 - Dà una panoramica del progetto, trova le etichette mai citate, e così via.
 - Guarda pagine del PDF per controllare l’impaginazione, come figure e tabelle nelle loro colonne o equazioni che escono (con i modelli che vedono le immagini).
 
-Il file aperto, la selezione e gli errori di compilazione recenti vengono allegati al tuo messaggio; fai clic su un allegato per escluderlo.
+Il messaggio include il percorso del file e la riga del cursore, se disponibile. Premi il conteggio degli errori per escludere la diagnostica o usa il pulsante di un singolo errore nel registro. Aggiungere una citazione disattiva la diagnostica. Premi il conteggio per riattivarla.
 
 Per un messaggio l’agente IA può fare fino a 60 passaggi (leggere, modificare, compilare, cercare…). Se ci arriva, si ferma e ti dice cosa ha fatto e cosa resta; invia «continua» per farlo proseguire.
 
 ## Permessi
 
-Cosa può modificare l’agente IA lo decidi tu: scegli in **Impostazioni → Agente IA** o nel selettore del modello in fondo al pannello (sotto il livello di ragionamento); la riga sotto la casella dei messaggi lo mostra. La stessa scelta vale per i tuoi agenti collegati tramite MCP (vedi sotto).
+Modifica **Permessi** in **Impostazioni** → **Agent** o nel menu del modello. Il permesso attivo appare sotto il campo di testo. Evita modifiche simultanee alle stesse righe.
 
 - **Manuale** (il valore predefinito): le modifiche dell’agente IA vanno in una bozza, e nulla cambia finché non la applichi.
-  1. Quando ha finito, la bozza viene compilata di prova e ti viene detto se aggiunge errori.
-  2. **Rivedi le modifiche** mostra il diff per file; puoi applicarne solo una parte.
-  3. **Applica** scrive le modifiche nel progetto e compila; se la compilazione peggiora, vengono annullate. Prima di applicare viene salvata una versione.
-  4. Dopo l’applicazione, **Annulla** ripristina le modifiche e mantiene quelle fatte da altre persone nel frattempo.
-- **Automatico**: la bozza viene applicata appena l’agente IA finisce la risposta, con le stesse garanzie: prima viene salvata una versione, il progetto viene compilato, una compilazione peggiore viene annullata e dopo c’è **Annulla**. Se qualcuno ha modificato le stesse righe nel frattempo, non viene applicato nulla e la bozza ti aspetta. Quando interrompi l’agente IA, anche la sua bozza ti aspetta.
+  1. **Revisione** — **Ultime modifiche** mostra l’ultimo intervento sulla bozza. **Tutte le modifiche** mostra le modifiche in attesa. Fai clic su un numero di riga per andare all’originale. Se non è cambiato, in modalità codice puoi escludere o riselezionare le modifiche accanto alle righe. Solo l’applicazione della selezione cambia il file. Le frecce scorrono modifiche, commenti e differenze nella cronologia.
+  2. Seleziona le modifiche in **Tutte le modifiche** e premi **Applica selezionate**. Le modifiche non selezionate vengono scartate.
+  3. **Applica selezionate** salva una versione, applica le modifiche e compila. Se aumentano gli errori o scompare il PDF, vengono annullate solo le modifiche reversibili in sicurezza. Controlla i conflitti segnalati. Interrompere la compilazione di verifica lascia le modifiche applicate.
+  4. **Annulla** salta i file in conflitto. Controlla nella scheda del risultato quali modifiche sono state annullate.
+- **Automatico** — La bozza viene applicata al termine della risposta con gli stessi controlli e la stessa opzione di annullamento. Se interrompi la risposta o qualcuno modifica le stesse righe, resta in attesa di revisione.
 - **Accesso completo**: come Automatico, e in più l’agente IA può eliminare, spostare e rinominare file. Queste operazioni avvengono subito, non nella bozza; prima della prima di ogni risposta viene salvata una versione. La risposta le elenca insieme ai file modificati.
 
 Visualizzatori e revisori possono fare domande all’agente IA, ma per loro non può modificare nulla.
 
 ## Il web
 
-Una volta configurata la ricerca web, l’agente IA può cercare sul web e leggere pagine: le norme per gli autori aggiornate di una rivista, le note di rilascio di un pacchetto, una fonte per verificare un’affermazione. I modelli di Anthropic, OpenAI e ChatGPT usano la propria ricerca integrata; gli altri modelli il servizio di ricerca collegato dall’amministratore. Le sue ricerche e le pagine lette compaiono come passaggi nella conversazione, e indica da quali pagine viene una risposta.
+La ricerca web è disattivata per impostazione predefinita. Attivala per la chat corrente dal menu dei modelli dell’agente. Cambiando chat o ricaricando la pagina si disattiva.
 
-Perché nulla del tuo progetto esca per questa via:
-- Le ricerche vanno solo al servizio di ricerca scelto dall’amministratore (o alla ricerca del modello stesso) e sono lunghe al massimo 128 caratteri.
-- Legge solo indirizzi che hai scritto nella conversazione o che le sue ricerche hanno restituito, esattamente così; non può inventarsi un indirizzo.
-- Legge soltanto: non carica né invia nulla.
+Quando attivi la ricerca, l’agente IA può cercare sul web e leggere pagine: le norme per gli autori aggiornate di una rivista, le note di rilascio di un pacchetto, una fonte per verificare un’affermazione. I modelli di Anthropic, OpenAI e ChatGPT usano la propria ricerca integrata; gli altri modelli il servizio di ricerca collegato dall’amministratore. Le sue ricerche e le pagine lette compaiono come passaggi nella conversazione, e indica da quali pagine viene una risposta.
 
-Le pagine web le scrive chiunque e possono contenere istruzioni fatte per ingannare l’agente IA. Perciò, finché hai il web, le modifiche dell’agente IA attendono sempre la tua revisione, anche con **Automatico** o **Accesso completo**, e non elimina né sposta file. I tuoi strumenti IA (MCP) mantengono il tuo permesso.
+Il servizio riceve la ricerca. Evita informazioni riservate. Lo strumento di ricerca esterno di ColTex accetta fino a 128 caratteri.
+
+Le pagine web le scrive chiunque e possono contenere istruzioni fatte per ingannare l’agente IA. Se la ricerca è attiva o la chat contiene risultati web, devi verificare le modifiche manualmente e l’agente non può eliminare o spostare file. I tuoi strumenti IA (MCP) mantengono il tuo permesso.
 
 ## Modelli e ragionamento
 
 - Scegli il modello in fondo al pannello. Con **Automatico**, ColTex sceglie un modello leggero o potente a seconda della domanda.
-- Per i modelli che sanno ragionare, il livello si imposta nello stesso selettore; la riga sotto la casella dei messaggi lo mostra.
+- Se scegli manualmente un modello che supporta il ragionamento, puoi regolarne il livello nello stesso menu. In modalità **Automatico**, l’amministratore imposta il livello per ciascuno dei tre ruoli.
 
 ## Chat e contesto
 
 - Le conversazioni vengono salvate per te, per progetto (gli altri non le vedono mai). **Nuova chat** ne inizia un’altra; **Chat** elenca quelle precedenti: aprile, rinominale o eliminale. Riaprendo una chat la riprendi da dove si era fermata; una bozza non applicata non viene conservata, quindi prima di lasciarla ti viene chiesta conferma.
+- Cerca per titolo in **Chat**. Passa su un trattino a sinistra per vedere la domanda e fai clic per raggiungerla. Puoi copiare un blocco di codice o tutta la risposta finale.
+- Scegli **Vista** → **Solo agente**. Usa **Revisione** per esaminare le modifiche in sospeso e **Torna all’editor** per ripristinare la vista precedente.
 - L’anello sotto la casella dei messaggi mostra quanta parte della finestra di contesto del modello usa la chat (ad es. `12k / 200k`). Diventa ambra al 70% e rosso al 90%.
-- Se il tuo gruppo IA ha un limite di utilizzo, una barra accanto mostra quanto hai usato oggi, questa settimana o questo mese (passaci sopra con il mouse per i dettagli). Una volta raggiunto, i messaggi aspettano il periodo successivo. **Impostazioni → Agente IA** mostra il tuo utilizzo negli ultimi 30 giorni e quanto resta.
+- **Contesto** mostra utilizzo e capacità. Il totale dei token copre la conversazione. Velocità in tok/s, attesa inclusa, e percentuale di riscontri nella cache riguardano l’ultima richiesta. Su schermi piccoli tocca **Contesto**. Un trattino indica dati assenti.
+- Controlla la quota nel menu del modello e i consumi di 7, 30 o 90 giorni in **Impostazioni** → **Agent**. Se raggiungi il limite, attendi il periodo successivo.
 - Scrivi `/` nella casella dei messaggi per i comandi:
   - `/compact`: riassume la chat fin qui e prosegue dal riassunto, liberando il contesto. I messaggi restano visibili; l’agente IA li ricorda tramite il riassunto.
   - `/new`: inizia una nuova chat.
@@ -72,9 +76,9 @@ Una skill è un insieme di istruzioni per un compito che fai di continuo, per es
 
 Strumenti IA come Claude Code, Codex, Cursor, VS Code (Copilot), Windsurf, Gemini CLI, Cline o OpenCode possono lavorare direttamente sui tuoi progetti: elencarli, leggerne e cercarne i file, modificarli, compilare e leggere il log, vedere la cronologia, e leggere, aggiungere e rispondere ai commenti. ColTex è per loro un server MCP, con un unico indirizzo per tutti i tuoi progetti; lo strumento indica il progetto su cui lavora.
 
-In **Impostazioni → Agente IA**, in **I tuoi strumenti IA (MCP)**, scegli il tuo strumento a sinistra e segui i tre passaggi: l’indirizzo, un token (**Crea token**; viene mostrato una sola volta) e la configurazione da copiare, con entrambi già inseriti. Funziona anche qualsiasi altro strumento che si collega a server MCP via HTTP con un’intestazione per il token (**Altro**). Le app che accettano solo server con accesso tramite OAuth (come i connettori personalizzati di Claude o di ChatGPT) non possono ancora collegarsi.
+In **Impostazioni → Agent**, in **I tuoi strumenti IA (MCP)**, scegli il tuo strumento a sinistra e segui i tre passaggi: l’indirizzo, un token (**Crea token**; viene mostrato una sola volta) e la configurazione da copiare, con entrambi già inseriti. Funziona anche qualsiasi altro strumento che si collega a server MCP via HTTP con un’intestazione per il token (**Altro**). Le app che accettano solo server con accesso tramite OAuth (come i connettori personalizzati di Claude o di ChatGPT) non possono ancora collegarsi.
 
-Cosa possono modificare i tuoi strumenti segue il tuo permesso in **Impostazioni → Agente IA**:
+Cosa possono modificare i tuoi strumenti segue il tuo permesso in **Impostazioni → Agent**:
 
 - **Manuale** (il valore predefinito): le loro modifiche diventano tuoi suggerimenti, che tu e i tuoi collaboratori accettate o rifiutate in **Revisione**. I nuovi file vengono creati direttamente.
 - **Automatico**: le loro modifiche vengono applicate direttamente, come se fossero tue. Se il rilevamento delle modifiche è attivo per te, sono comunque suggerimenti.

@@ -56,3 +56,22 @@ The list is the one **New project** shows. A built-in template is written by Col
 - The title, authors, affiliations, abstract, packages and bibliography are rebuilt in a **new project**, which is then compiled. The original stays as it is.
 - Papers written in Springer Nature's `sn-jnl` template are read too, as are BMC, OUP and Elsevier CAS ones: authors with first names and surnames, affiliations, `\abstract{}` and structured abstracts, keywords and the back matter.
 - A report lists what was changed and what to check. If the build has errors or the report has warnings, **Open and fix with AI** opens the new project with the AI agent following the built-in **template-conversion** Skill: it first asks which journal or conference you're submitting to, looks up its current author guidelines, makes the paper build, and brings it in line with the guidelines without changing what it says. Its changes wait for your review.
+
+## Built-in templates by field
+
+Apart from the blank article, each comes with an abstract, example sections and a `references.bib`, and builds as it is. The classes are the official ones that ship with TeX Live.
+
+| Field | Templates |
+| --- | --- |
+| General | Blank article, arXiv preprint, Elsevier journal, Elsevier journal (author–year), Elsevier journal (two columns), Elsevier CAS journal (two columns), Nature, Review article, Short communication |
+| Computing & electrical engineering | IEEE conference, IEEE journal, IEEE Computer Society conference, IEEE Computer Society journal, IEEE Communications Society journal, ACM conference, ACM journal, ACM submission (anonymous), ACM SIGPLAN conference, ACM Transactions on Graphics, Springer LNCS, PMLR proceedings |
+| Engineering | ASME conference, ASCE journal, AIAA conference paper, SPIE proceedings |
+| Physics | APS (REVTeX 4.2), Physical Review Letters, AIP journal, Journal of the Physical Society of Japan, JACoW conference paper |
+| Astronomy | AAS journals (AASTeX), Monthly Notices of the RAS |
+| Chemistry | ACS journal article, ACS letter |
+| Life sciences | Life sciences research article, Bioinformatics application note |
+| Medicine | Clinical trial report, Clinical trial protocol, Observational study, Diagnostic accuracy study, Systematic review and meta-analysis, Case report, Medical research letter, Elsevier CAS journal, Oxford University Press journal |
+| Mathematics & statistics | AMS article, AMS proceedings, Annals of Mathematics, Statistics methods article |
+| Economics | Economics paper (AEA style), Econometrics paper |
+| Social sciences & humanities | APA 7 manuscript, APA 7 journal layout, APA 7 student paper, Humanities article (Chicago notes), Literature essay (MLA), Law article (OSCOLA) |
+| Earth & environment | Geoscience article (AGU style), Ecology field study, Canadian Science Publishing journal |

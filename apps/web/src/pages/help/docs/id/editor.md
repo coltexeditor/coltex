@@ -1,11 +1,20 @@
 # Editor
 
+## Editor
+
+- **Atas**: nama proyek, siapa yang sedang hadir, **Riwayat**, dan **Bagikan**.
+- **Rel kiri**: mengganti panel kiri antara file, pencarian, referensi, tinjauan, obrolan, dan Agent; pintasan keyboard dan pengaturan proyek ada di bagian bawahnya.
+- **Tengah**: editor, dengan **Kode / Visual** di bilah alatnya.
+- **Kanan**: PDF, dengan **Kompilasi ulang**, tombol ke PDF, buka di jendela baru, dan unduh.
+
 ## Mode kode dan visual
 
 **Kode / Visual** di bilah alat mengganti cara Anda menyunting; keduanya menyunting sumber LaTeX yang sama.
 
 - **Kode**: sumbernya sendiri, dengan penyorotan sintaks, pelengkapan otomatis, dan pencocokan kurung. Dengan kursor di dalam matematika, persamaan yang sudah ditata ditampilkan di atasnya (`Esc` menyembunyikannya).
 - **Visual**: judul, teks tebal, daftar, matematika, tabel, dan gambar tampak seperti hasil cetak; kode sumber ditampilkan di posisi kursor. Cocok untuk membaca dan menyunting teks.
+
+> Dalam teks biasa, tekan Enter dua kali untuk memulai paragraf baru di PDF.
 
 ## Bilah alat
 
@@ -43,12 +52,15 @@ Potong, salin, tempel, pilih semua, hapus, ke PDF, dan tambah komentar. Pada `\r
 
 `Mod+F` (atau `Mod+Shift+F`, atau tombol pencarian di bilah alat) membuka panel **Cari** di kiri dengan teks yang dipilih sudah terisi. Pencarian mencakup seluruh proyek dengan kecocokan di file yang terbuka di urutan pertama, mendukung ekspresi reguler, pencocokan huruf besar/kecil dan seluruh kata, serta mengganti satu kecocokan atau semuanya. Sebuah versi disimpan sebelum mengganti semua.
 
+Jika hasil terpotong atau mencakup lebih dari 1000 berkas, persempit pencarian sebelum mengganti semuanya.
+
 ## Pengaturan editor
 
 **Pengaturan** di bagian bawah rel kiri mengelompokkan pengaturannya ke dalam kategori di sebelah kiri:
 
 - **Proyek**: kompilator, dokumen utama, bahasa pemeriksaan ejaan (diubah oleh editor, untuk semua orang), dan alamat clone Git;
 - **Tampilan**: ukuran font, font (monospace atau sans-serif), tinggi baris, **Warna kode** (GitHub, Solarized, Monokai, Dracula, Nord, One Dark, dan lainnya, hanya mode kode), breadcrumb;
+  - **Ukuran font** — Masukkan bilangan bulat 10 hingga 36 atau gunakan panah. Nilai awalnya 16 px.
 - **Penyuntingan**: pemetaan tombol (bawaan, Vim, atau Emacs) dan sakelar untuk pemeriksaan kode, pratinjau persamaan, tutup kurung otomatis, dan pelengkapan otomatis;
 - **Pintasan keyboard**: lihat di bawah;
 - **Tindakan**: jumlah kata, salin, ekspor ke Word, konversi templat, terbitkan sebagai templat.

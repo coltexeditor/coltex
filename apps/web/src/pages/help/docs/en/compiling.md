@@ -1,5 +1,7 @@
 # Compiling and the PDF
 
+Click **Recompile** or press `Mod+S` / `Mod+Enter`. Auto compile is on by default and builds when you pause typing.
+
 ## Compiler and main document
 
 Project settings has the **Compiler** and the **Main document**:
@@ -13,7 +15,7 @@ Choosing an engine uses it every time, without detection.
 
 > For Chinese, load `\usepackage[UTF8]{ctex}` (or use the `ctexart` class) and Automatic switches to XeLaTeX. Chinese text without ctex fails under pdfLaTeX with “Unicode character … not set up for use with LaTeX”.
 
-The main document is the file a build starts from; choose it under **Main document** in the project settings.
+Under **Project settings → Main document**, **Automatic** follows a valid `% !TeX root` directive, the active standalone document or the main file that includes a chapter. For shared chapters it prefers the project default among the including documents, then `main.tex`, the shallowest path and alphabetical order. Select a specific main document to use it for the whole project.
 
 Builds use the full TeX Live with latexmk, which runs LaTeX, BibTeX/Biber and indexes as often as needed. They run isolated, without network access, and shell escape is restricted.
 
@@ -30,11 +32,21 @@ These are kept per project in this browser.
 
 ## Logs
 
-The number on **Logs** is the error count. The log lists errors, warnings and typesetting issues:
+Click the build status below the PDF to see errors, warnings and typesetting issues. The counts beside the status show errors and warnings.
 
-- each with the LaTeX message, and for common problems an explanation (a missing package, for example, names the package to add);
-- click one to jump to its file and line;
-- the raw log is there too, and the AI can explain or fix the errors.
+- Each entry includes the LaTeX message. For common problems, you also get an explanation, such as which package to add.
+- Click a file and line number to jump to the source.
+- Open **Raw log** for the full output. If the AI agent is available, it can explain or fix errors.
+
+Search diagnostics by message, command or `file.tex:42`. Press Enter or Shift+Enter to jump to the next or previous match with a source location.
+
+Open **Build files** to preview, copy or download files from this build, such as `output.aux` and `output.bbl`.
+
+Log links to available build files open the matching line in a read-only preview.
+
+Download a single file or use **ZIP** for all available build files. The preview loads the first 2 MiB. Load more or open the full file as needed. **Copy all** fetches the entire file before copying. In the preview, `Mod+F` searches the loaded text.
+
+For a journal submission, if BibTeX generated a `thebibliography` environment in `output.bbl`, you can paste it in place of `\bibliography{…}` in a copy of your manuscript. This does not work with Biber’s `.bbl` format.
 
 > When a build fails, the PDF of the last successful build stays on screen.
 
@@ -44,9 +56,19 @@ The number on **Logs** is the error count. The log lists errors, warnings and ty
 - **PDF → source**: double-click the PDF; the editor opens the file at that line.
 - **Links in the PDF**: citations, references to figures, tables, equations and sections, and the table of contents jump to their place in the PDF (with `hyperref`); web addresses open in a new tab.
 
-## Layout: editor, PDF or both
+## Layout
 
-The view switch (four small buttons at the right of the PDF bar) shows **Editor only**, **Editor & PDF** side by side or **PDF only**, as in Overleaf, and the fourth opens the PDF in a new window; this browser remembers the choice. Dragging the divider all the way to one side hides that pane too.
+Press `Mod+P` to open recent files or search by path. Drag tabs to reorder them. Switching back restores the cursor and scroll position.
+
+Type `chapter.tex:42` to open a file at line 42, or `:42` for the current file. Type `>` to search commands or open the command palette with `Mod+K`. `Mod+Alt+J` locates the cursor in the PDF. Each editor tab controls its own PDF window.
+
+Press Enter to confirm a page number. Use − and + for zoom steps or click the percentage for presets (**Fit width** / **Fit page**). When zoomed in, drag the bars at the bottom and right. Use the magnifier to search the PDF (`Enter` for next, `Shift+Enter` for previous). Open logs or build files in the bottom pane without leaving the PDF.
+
+In the zoom menu, select **Two pages side by side** to read pages in pairs. Each window keeps its own layout when you recompile.
+
+The **View** menu on the PDF bar offers **Editor only**, **Editor & PDF** side by side or **PDF only**; this browser remembers the choice. Dragging the divider all the way to one side hides that pane too.
+
+Choose **View** → **Agent only** to focus on the conversation. Use **Review** to inspect pending changes or **Back to editor** to return to your previous layout.
 
 - With the editor only, **Recompile** and the same switch are at the end of the editor toolbar.
 - **Go to PDF** from the editor shows the PDF when it is hidden.
@@ -54,10 +76,10 @@ The view switch (four small buttons at the right of the PDF bar) shows **Editor 
 
 ## The PDF in its own window
 
-**Open the PDF in a new window** (the last button of the view switch) opens the PDF in a separate window you can move to another screen:
+**Open the PDF in a new window** in **View** opens the PDF in a separate window you can move to another screen:
 
 - The editor window drops its PDF pane and the editor fills it; **Recompile** moves to the end of the editor toolbar.
-- The PDF window has Recompile, Logs, go to PDF and download. Double-clicking its PDF jumps to the source in the editor window.
+- The PDF window has Recompile, build status, go to PDF and download. Double-clicking its PDF jumps to the source in the editor window.
 - **Show the PDF here** in the editor toolbar, or closing the window, brings the PDF pane back.
 
 ## Downloads

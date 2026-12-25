@@ -19,7 +19,7 @@ Er fragt nach der Sprache und der TeX-Live-Edition (mit den Pfeiltasten; `--edit
 | **standard** (Voreinstellung) | etwa 3 GB | etwa 12 GB | 20 GB |
 | **full** (`--edition full`) | etwa 8 GB | etwa 23 GB | 35 GB |
 
-Beide enthalten das vollständige TeX Live und kompilieren gleich, und der KI-Agent funktioniert mit beiden. Der Edition standard fehlen die Handbücher und Quellen der Pakete; die Edition full fügt sie hinzu, und der KI-Agent kann dann auch die Handbücher lesen. Mit der Edition standard antwortet er anhand der Paketdateien und seines eigenen Wissens. Später wechseln Sie mit `coltex edition full` oder `coltex edition standard`.
+Beide Editionen bieten dieselben TeX-Live-Pakete und den KI-Agenten. Standard enthält gängige Schriften, Full zusätzlich weitere Schriftstärken von Noto CJK, Quelltexte und Handbücher für den Agenten. Wechsel mit `coltex edition full` oder `coltex edition standard`.
 
 Den Fernzugriff (Tailscale, Cloudflare Tunnel) schalten Sie nach der Installation unter **Einstellungen → Netzwerk** ein (siehe unten). Bei skriptgesteuerten Installationen können Optionen ihn auch gleich mit einrichten:
 
@@ -35,13 +35,20 @@ Danach verwalten Sie es mit `coltex`:
 | --- | --- |
 | `coltex status` / `logs` | Zustand / Protokolle |
 | `coltex edition [standard\|full]` | Die TeX-Live-Edition anzeigen oder wechseln (lädt das andere Compiler-Image herunter) |
+| `coltex set-port <PORT>` | Ändert den Port, auf dem ColTex lauscht (erstellt den server-Container neu) |
 | `coltex update` | Auf die neueste Version aktualisieren; nur Geändertes wird heruntergeladen (das jährliche Update mit einem neuen TeX Live dauert länger); Daten und Einstellungen bleiben |
+| `coltex check` | Konfiguration und Dienste prüfen |
+| `coltex recover` | Unterbrochenes Update fortsetzen |
+| `coltex repair --dry-run` | Reparaturen ohne Änderungen anzeigen |
+| `coltex repair valkey` | Nur bei bestätigtem Valkey-AOF-Fehler gemäß Betriebsanleitung ausführen |
 | `coltex stop` / `start` | Stoppen / starten |
 | `coltex tailscale up` | Ihrem Tailnet beitreten (gibt einen Anmeldelink und einen QR-Code aus) |
 | `coltex cloudflare quick` | Eine temporäre öffentliche Cloudflare-Adresse |
 | `coltex cloudflare token` | Ein Cloudflare-Tunnel mit Ihrer eigenen Domain (fragt nach dem Token) |
-| `coltex reset` | Alles löschen (Konten, Projekte, die Datenbank) und auf der Einrichtungsseite neu beginnen; fragt vorher nach, Sie müssen `reset` eintippen |
+| `coltex reset` | Lokale Konten, Projekte und Datenbank löschen, `.env` behalten. Mit `reset` bestätigen |
 | `coltex uninstall` | ColTex von diesem Rechner entfernen: Container, Datenbank, Daten, Images, den Befehl `coltex` und seinen Ordner (Docker bleibt); fragt vorher nach, Sie müssen `uninstall` eintippen |
+
+Externe S3-Objekte und WebDAV-Sicherungen bleiben beim Zurücksetzen und Deinstallieren erhalten.
 
 ## Anmelden von jeder Adresse
 
@@ -96,7 +103,7 @@ Dies sind Umgebungsvariablen des Servers. Mit Docker tragen Sie sie in die Datei
 
 | Variable | Was sie tut |
 | --- | --- |
-| `COLTEX_PORT` | Der Port, standardmäßig 3690 |
+| `COLTEX_PORT` | Der Port, standardmäßig 3690 (`coltex set-port <PORT>` ändert ihn) |
 | `COLTEX_URL` | Eine öffentliche Adresse, die in jedem Link angeboten wird, z. B. `https://tex.example.org` |
 | `TRUSTED_ORIGINS` | Weitere Adressen, die die Anmeldung akzeptiert, durch Kommas getrennt. Nur nötig, wenn Seiten und API unter verschiedenen Adressen liegen |
 | `TRUST_PROXY` | Mit einem vorgeschalteten Reverse Proxy (Caddy, Nginx): `uniquelocal` (Proxy in einem privaten Netzwerk) oder `true`. Ist sie nicht gesetzt, hält der Server den Proxy für den Besucher: Alle teilen sich eine Adresse, sodass die Fehlversuche einer Person für alle zählen und die Anmeldeprotokolle die Adresse des Proxys zeigen. Das integrierte Tailscale und Cloudflare Tunnel brauchen hier nichts |
@@ -108,7 +115,7 @@ Dies sind Umgebungsvariablen des Servers. Mit Docker tragen Sie sie in die Datei
 
 | Konfiguration | Vorgehen |
 | --- | --- |
-| Nur dieser Computer | Die Voreinstellungen: `http://localhost:3690` |
+| Nur lokaler Zugriff | Öffnen Sie auf dem Host `http://localhost:3690`. Der Port kann auch im LAN erreichbar sein. Für rein lokalen Zugriff `COLTEX_BIND=127.0.0.1` in `.env` setzen und `coltex start` ausführen. Deaktivieren Sie auch Tunnel und Reverse-Proxys. |
 | LAN | Öffnen Sie ColTex unter der LAN-Adresse des Servers, z. B. `http://192.168.1.20:3690`. LAN-Adressen können sich ändern; reservieren Sie für die dauerhafte Nutzung eine im Router |
 | Tailscale | Siehe Tailscale oben |
 | Cloudflare Tunnel | Siehe Cloudflare Tunnel oben |

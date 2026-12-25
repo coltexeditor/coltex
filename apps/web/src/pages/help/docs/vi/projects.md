@@ -2,6 +2,10 @@
 
 ## Danh sách dự án
 
+Nhấn `/` để tìm theo tên, chủ sở hữu hoặc thẻ. Phân cách các từ bằng dấu cách. Cả hai chế độ xem đều cho phép sắp xếp theo tên, chủ sở hữu hoặc lần sửa cuối. Trình duyệt ghi nhớ thứ tự. Nhấp chuột phải để mở trình đơn. Giữ `Shift` khi đánh dấu để chọn một dải. Chỉ những dự án đang hiển thị còn được chọn.
+
+Từ ô tìm kiếm, nhấn `↓` để đến dự án đầu tiên. Dùng phím mũi tên để di chuyển, `Enter` để mở, phím cách để chọn, `Esc` để bỏ chọn và `F2` để đổi tên nếu bạn có quyền sửa.
+
 - **Không gian làm việc**: mọi dự án bạn sở hữu hoặc là thành viên; tìm kiếm, chuyển giữa dạng danh sách và dạng thẻ, lọc theo chủ sở hữu.
 - **Được chia sẻ với tôi**: các dự án người khác đã mời bạn tham gia.
 
@@ -25,3 +29,7 @@ Chủ sở hữu và người chỉnh sửa đổi tên một dự án bằng **
 ## Bản sao
 
 **Tạo bản sao** tạo một dự án mới của bạn với toàn bộ tệp và cài đặt, nhưng không có cộng tác viên, lịch sử hay bình luận. Người xem cũng có thể tạo bản sao.
+
+## Nhập ZIP từ Overleaf
+
+Để chuyển một dự án từ Overleaf sang, hãy chọn **Download Source** ở đó rồi **Nhập** tệp zip ở đây (tối đa 200 MB). Tài liệu chính được tự động phát hiện, và trình biên dịch cũng là Tự động. Các tệp biên dịch do trình soạn thảo khác để lại (`.aux`, `.log`, `.synctex.gz` và tương tự) cùng các thư mục như `.vscode` sẽ được bỏ qua, giống như trên Overleaf; tệp `latexmkrc` và `.bbl` được giữ lại.

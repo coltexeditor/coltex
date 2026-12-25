@@ -27,11 +27,19 @@ O proprietário pode compartilhar um projeto com um grupo de que participa: em *
 
 ## Editar em conjunto
 
-Várias pessoas podem editar o mesmo arquivo ao mesmo tempo; cada cursor tem sua própria cor, e o cabeçalho mostra quem está presente. As alterações são sincronizadas ao vivo; não há nada para salvar.
+Várias pessoas podem editar o mesmo arquivo ao mesmo tempo; cada cursor tem sua própria cor, e o cabeçalho mostra quem está presente. As alterações são sincronizadas ao vivo.
+
+## Salvamento e recuperação
+
+Aguarde a confirmação de salvamento antes de fechar a aba. Mantenha-a aberta durante o salvamento, a reconexão ou a verificação das alterações durante uma atualização. Em versões antigas sem contagem regressiva, pare de editar antes de atualizar.
+
+Volte ao mesmo endereço com o mesmo navegador e conta. Baixe ou descarte a cópia local se ela aparecer. Ela contém apenas texto não confirmado e nunca sobrescreve automaticamente a versão do servidor. A cópia não é garantida, expira em 24 horas e é excluída ao sair da conta.
 
 ## Comentários
 
-Selecione um texto e clique no botão de comentário na barra de ferramentas (ou pressione `Mod+Alt+M`). Os comentários ficam no painel **Revisão** à esquerda, onde você pode respondê-los, editá-los e resolvê-los. Digite `@` para mencionar alguém; a pessoa recebe uma notificação.
+Selecione o texto e clique em **Adicionar comentário** (`Mod+Alt+M`). Em **Revisão**, clique na citação para voltar ao texto. Reabra discussões em **Comentários resolvidos** na parte inferior.
+
+Os comentários ficam no painel **Revisão** à esquerda, onde você pode respondê-los, editá-los e resolvê-los. Digite `@` para mencionar alguém; a pessoa recebe uma notificação.
 
 ## Controle de alterações
 
@@ -40,7 +48,7 @@ No painel Revisão, ative o controle de alterações para todos ou para algumas 
 - o texto excluído aparece riscado e o texto novo, destacado;
 - os editores as **aceitam** ou **rejeitam**, uma a uma ou todas de uma vez; uma decisão tomada por engano pode ser revertida com **Desfazer** na mensagem que aparece em seguida (por 15 minutos);
 - as edições dos revisores são sempre controladas; eles podem **retirar** as próprias sugestões no painel;
-- seus próprios enganos: `Ctrl/Cmd+Z` desfaz suas edições controladas, e digitar de volta, no mesmo lugar, um texto que você excluiu o restaura em vez de criar uma nova sugestão;
+- seus próprios enganos: `Mod+Z` desfaz suas edições controladas, e digitar de volta, no mesmo lugar, um texto que você excluiu o restaura em vez de criar uma nova sugestão;
 - o PDF mostra o texto com as sugestões incorporadas.
 
 ## Chat

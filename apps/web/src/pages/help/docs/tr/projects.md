@@ -2,6 +2,10 @@
 
 ## Proje listesi
 
+Ad, sahip veya etiket aramak için `/` tuşuna basın. Sözcükleri boşlukla ayırın. İki görünümde de ada, sahibe veya son düzenlemeye göre sıralayabilirsiniz. Tarayıcı sırayı hatırlar. Sağ tık menüyü açar. Bir aralık seçmek için `Shift` tuşunu basılı tutarak kutuyu işaretleyin. Yalnızca görünen projeler seçili kalır.
+
+Aramadan ilk projeye `↓` ile geçin. Oklarla gezinin, `Enter` ile açın, boşlukla seçin, `Esc` ile seçimi temizleyin. Düzenleme izniniz varsa `F2` ile yeniden adlandırabilirsiniz.
+
 - **Çalışma alanı**: sahibi veya üyesi olduğunuz tüm projeler; arama yapın, liste ile kartlar arasında geçiş yapın, sahibe göre süzün.
 - **Benimle paylaşılanlar**: başkalarının sizi davet ettiği projeler.
 
@@ -25,3 +29,7 @@ Kenar çubuğundaki **Etiketler** projelerinizi düzenler; yalnızca bir etiketi
 ## Kopyalar
 
 **Kopya oluştur**, tüm dosya ve ayarlarıyla size ait yeni bir proje oluşturur; ancak ortak çalışanlar, geçmiş ve yorumlar kopyalanmaz. Görüntüleyiciler de kopya oluşturabilir.
+
+## Overleaf’ten ZIP içe aktarma
+
+Bir projeyi Overleaf’ten getirmek için orada **Download Source** seçeneğini kullanın ve zip dosyasını burada **İçe aktar** ile yükleyin (en fazla 200 MB). Ana belge algılanır ve derleyici de Otomatik olur. Başka düzenleyicilerin bıraktığı derleme dosyaları (`.aux`, `.log`, `.synctex.gz` vb.) ve `.vscode` gibi klasörler, Overleaf’te olduğu gibi alınmaz; `latexmkrc` ve `.bbl` dosyaları korunur.

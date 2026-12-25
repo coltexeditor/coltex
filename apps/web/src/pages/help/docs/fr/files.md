@@ -2,7 +2,8 @@
 
 ## L’arborescence des fichiers
 
-- Les boutons de son en-tête : nouveau fichier, nouveau dossier, téléverser et ajouter un fichier lié.
+- **Nouveau fichier** · **Nouveau dossier** · **Téléverser des fichiers** · **Ajouter un fichier lié** · **Télécharger les sources** (.zip)
+- Déplacez la séparation au-dessus de **Plan du fichier**. Survolez le lien pour vérifier la source et la synchronisation. Si l’état est inconnu, rien ne garantit que la copie est à jour.
 - Faites glisser un fichier sur un dossier pour l’y déplacer ; double-cliquez sur un nom pour le renommer. Les fichiers déposés depuis votre ordinateur sont téléversés.
 - Faites un clic droit sur un fichier ou un dossier pour créer, téléverser, renommer ou supprimer.
 - Un point de couleur à côté d’un fichier signifie que quelqu’un d’autre l’a ouvert.
@@ -16,7 +17,9 @@ Un fichier lié vient d’ailleurs et peut être actualisé depuis sa source à 
 - **Depuis un autre projet** : n’importe quel fichier d’un autre projet, ou son PDF compilé (compilé d’abord). Utile pour des figures ou un `.bib` partagés, ou pour utiliser le PDF d’un projet comme figure dans un autre.
 - **Depuis une URL** : téléchargé depuis une adresse publique (jusqu’à 50 Mo). Les adresses du réseau local ou privé ne peuvent pas être utilisées.
 
-> Les fichiers liés portent une marque de lien dans l’arborescence ; survolez-la pour voir d’où ils viennent. Un clic droit puis **Actualiser le fichier lié** le récupère de nouveau et le remplace. Ajouter ou actualiser nécessite que vous ayez vous-même accès au projet source.
+> Les fichiers liés portent une marque de lien dans l’arborescence ; survolez-la pour voir d’où ils viennent. Un clic droit puis **Actualiser le fichier lié** le récupère de nouveau. Ajouter ou actualiser nécessite que vous ayez vous-même accès au projet source.
+
+Vérifiez la source et l’état. En cas de conflit, confirmez uniquement si vous pouvez perdre vos modifications locales. Si le fichier change à nouveau ou si la synchronisation est en attente, vérifiez plus tard avant de réessayer.
 
 ## Git
 
@@ -32,4 +35,4 @@ Bon à savoir :
 - Si quelqu’un a modifié le projet depuis votre dernier pull, git refuse le push : faites d’abord `git pull`, puis poussez de nouveau.
 - Avant qu’un push soit appliqué, l’état du projet est enregistré comme version.
 - Les relecteurs et les lecteurs ne peuvent pas pousser.
-- Pour ne pas saisir le jeton à chaque fois : `git config --global credential.helper store` (ou `osxkeychain` sur Mac).
+- Utilisez le gestionnaire d’identifiants du système. Limitez le jeton aux projets nécessaires et choisissez la lecture seule pour cloner et récupérer sans publier.

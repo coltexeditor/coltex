@@ -56,3 +56,22 @@ Liste **Yeni proje**dekiyle aynıdır. Yerleşik bir şablon, ColTex’in onun i
 - Başlık, yazarlar, kurumlar, özet, paketler ve kaynakça **yeni bir projede** yeniden oluşturulur ve ardından derlenir. Özgün proje olduğu gibi kalır.
 - Springer Nature'ın `sn-jnl` şablonuyla yazılmış makaleler de okunur; BMC, OUP ve Elsevier CAS makaleleri de öyle: ad ve soyadıyla yazarlar, kurumlar, `\abstract{}` ve yapılandırılmış özetler, anahtar kelimeler ve sondaki beyanlar bölümü.
 - Bir rapor neyin değiştiğini ve neyin kontrol edileceğini listeler. Derlemede hata ya da raporda uyarı varsa **Aç ve YZ ile düzelt** yeni projeyi açar ve YZ ajanı yerleşik **template-conversion** Skill'ini izler: önce hangi dergiye ya da konferansa göndereceğinizi sorar, güncel yazar yönergelerini araştırır, makalenin derlenmesini sağlar ve içeriğini değiştirmeden yönergelere uydurur. Değişiklikleri incelemenizi bekler.
+
+## Alana göre yerleşik şablonlar
+
+Boş makale dışında her birinde bir özet, örnek bölümler ve bir `references.bib` vardır ve olduğu gibi derlenir. Sınıflar TeX Live ile gelen resmî sınıflardır.
+
+| Alan | Şablonlar |
+| --- | --- |
+| Genel | Boş makale, arXiv ön baskısı, Elsevier dergisi, Elsevier dergisi (yazar–yıl), Elsevier dergisi (iki sütun), Elsevier CAS dergisi (iki sütun), Nature, Derleme makalesi, Kısa bildiri |
+| Bilgisayar ve elektrik mühendisliği | IEEE konferansı, IEEE dergisi, IEEE Computer Society konferansı, IEEE Computer Society dergisi, IEEE Communications Society dergisi, ACM konferansı, ACM dergisi, ACM gönderimi (anonim), ACM SIGPLAN konferansı, ACM Transactions on Graphics, Springer LNCS, PMLR bildiri kitabı |
+| Mühendislik | ASME konferansı, ASCE dergisi, AIAA konferans bildirisi, SPIE bildiri kitabı |
+| Fizik | APS (REVTeX 4.2), Physical Review Letters, AIP dergisi, Journal of the Physical Society of Japan, JACoW konferans bildirisi |
+| Astronomi | AAS dergileri (AASTeX), Monthly Notices of the RAS |
+| Kimya | ACS dergi makalesi, ACS letter |
+| Yaşam bilimleri | Yaşam bilimleri araştırma makalesi, Biyoinformatik uygulama notu |
+| Tıp | Klinik çalışma raporu, Klinik çalışma protokolü, Gözlemsel çalışma, Tanısal doğruluk çalışması, Sistematik derleme ve meta-analiz, Olgu sunumu, Tıbbi araştırma mektubu, Elsevier CAS dergisi, Oxford University Press dergisi |
+| Matematik ve istatistik | AMS makalesi, AMS bildiri kitabı, Annals of Mathematics, İstatistiksel yöntem makalesi |
+| İktisat | İktisat makalesi (AEA biçimi), Ekonometri makalesi |
+| Sosyal ve beşeri bilimler | APA 7 makale taslağı, APA 7 dergi düzeni, APA 7 öğrenci ödevi, Beşeri bilimler makalesi (Chicago dipnotları), Edebiyat denemesi (MLA), Hukuk makalesi (OSCOLA) |
+| Yer ve çevre | Yer bilimleri makalesi (AGU biçimi), Ekolojik arazi çalışması, Canadian Science Publishing dergisi |

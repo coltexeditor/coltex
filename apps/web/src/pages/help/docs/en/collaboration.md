@@ -27,11 +27,19 @@ The owner can share a project with a group they are in: in **Share**, type part 
 
 ## Editing together
 
-Several people can edit the same file at once; each cursor has its own colour and the header shows who is here. Changes sync live; there is nothing to save.
+Several people can edit the same file at once; each cursor has its own colour and the header shows who is here. Changes sync live.
+
+## Saving and recovery
+
+Wait for **Saved** before closing the tab. While saving, offline or during an upgrade check, keep it open for reconnection. For older versions without a countdown, pause editing before upgrading.
+
+After reconnecting to the same address with the same account and browser, download or discard any local copy offered. It contains unconfirmed text only and never overwrites the server automatically. Recovery is best effort. Copies expire after 24 hours and signing out clears them.
 
 ## Comments
 
-Select text and click the comment button in the toolbar (or press `Mod+Alt+M`). Comments are in the **Review** panel on the left, where you can reply, edit and resolve them. Type `@` to mention someone; they get a notification.
+Select a passage and click **Add comment** (`Mod+Alt+M`). In **Review**, click the excerpt to return to it. Resolved threads move to **Resolved comments** at the bottom, where you can reopen them.
+
+Comments are in the **Review** panel on the left, where you can reply, edit and resolve them. Type `@` to mention someone; they get a notification.
 
 ## Track changes
 
@@ -40,7 +48,7 @@ In the Review panel, turn track changes on for everyone or for some people. Edit
 - deleted text is struck through and new text highlighted;
 - editors **accept** or **reject** them, one by one or all at once; a decision made by mistake can be taken back with **Undo** on the message that follows (for 15 minutes);
 - reviewers' edits are always tracked; they can **withdraw** their own suggestions in the panel;
-- your own mistakes: `Ctrl/Cmd+Z` undoes your tracked edits, and typing back text you deleted, where it was, restores it instead of adding a new suggestion;
+- your own mistakes: `Mod+Z` undoes your tracked edits, and typing back text you deleted, where it was, restores it instead of adding a new suggestion;
 - the PDF shows the text with the suggestions in it.
 
 ## Chat

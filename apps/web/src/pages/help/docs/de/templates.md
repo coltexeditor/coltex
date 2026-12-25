@@ -56,3 +56,22 @@ Die Liste ist dieselbe wie unter **Neues Projekt**. Eine eingebaute Vorlage wird
 - Titel, Autoren, Affiliationen, Abstract, Pakete und Literaturverzeichnis werden in einem **neuen Projekt** neu aufgebaut, das anschließend kompiliert wird. Das Original bleibt unverändert.
 - Paper in der `sn-jnl`-Vorlage von Springer Nature werden ebenfalls gelesen, ebenso solche von BMC, OUP und Elsevier CAS: Autoren mit Vor- und Nachnamen, Affiliationen, `\abstract{}` und strukturierte Abstracts, Schlüsselwörter und der Schlussteil mit den Erklärungen.
 - Ein Bericht listet, was geändert wurde und was zu prüfen ist. Hat der Build Fehler oder der Bericht Warnungen, öffnet **Öffnen und mit KI beheben** das neue Projekt, und der KI-Agent folgt dem eingebauten Skill **template-conversion**: Er fragt zuerst, bei welcher Zeitschrift oder Konferenz Sie einreichen, sucht deren aktuelle Autorenrichtlinien, bringt den Artikel zum Kompilieren und passt ihn an die Richtlinien an, ohne den Inhalt zu ändern. Seine Änderungen warten auf Ihre Prüfung.
+
+## Integrierte Vorlagen nach Fachgebiet
+
+Bis auf den leeren Artikel enthält jede eine Zusammenfassung, Beispielabschnitte und eine `references.bib` und lässt sich so übersetzen. Die Klassen sind die offiziellen, die TeX Live mitbringt.
+
+| Fachgebiet | Vorlagen |
+| --- | --- |
+| Allgemein | Leerer Artikel, arXiv-Preprint, Elsevier-Zeitschrift, Elsevier-Zeitschrift (Autor–Jahr), Elsevier-Zeitschrift (zweispaltig), Elsevier-CAS-Zeitschrift (zweispaltig), Nature, Übersichtsartikel, Kurzmitteilung |
+| Informatik und Elektrotechnik | IEEE-Konferenz, IEEE-Zeitschrift, Konferenz der IEEE Computer Society, Zeitschrift der IEEE Computer Society, Zeitschrift der IEEE Communications Society, ACM-Konferenz, ACM-Zeitschrift, ACM-Einreichung (anonym), ACM-SIGPLAN-Konferenz, ACM Transactions on Graphics, Springer LNCS, PMLR-Tagungsband |
+| Ingenieurwesen | ASME-Konferenz, ASCE-Zeitschrift, AIAA-Konferenzbeitrag, SPIE-Tagungsband |
+| Physik | APS (REVTeX 4.2), Physical Review Letters, AIP-Zeitschrift, Journal of the Physical Society of Japan, JACoW-Konferenzbeitrag |
+| Astronomie | AAS-Zeitschriften (AASTeX), Monthly Notices of the RAS |
+| Chemie | ACS-Zeitschriftenartikel, ACS-Letter |
+| Lebenswissenschaften | Forschungsartikel Lebenswissenschaften, Bioinformatik-Application-Note |
+| Medizin | Bericht einer klinischen Studie, Studienprotokoll einer klinischen Studie, Beobachtungsstudie, Studie zur diagnostischen Genauigkeit, Systematische Übersichtsarbeit und Metaanalyse, Fallbericht, Medizinischer Research Letter, Elsevier-CAS-Zeitschrift, Zeitschrift von Oxford University Press |
+| Mathematik und Statistik | AMS-Artikel, AMS-Tagungsband, Annals of Mathematics, Artikel zu statistischen Methoden |
+| Wirtschaft | Wirtschaftswissenschaftlicher Artikel (AEA-Stil), Ökonometrischer Artikel |
+| Sozial- und Geisteswissenschaften | APA-7-Manuskript, APA-7-Zeitschriftenlayout, APA-7-Studienarbeit, Geisteswissenschaftlicher Artikel (Chicago-Fußnoten), Literaturwissenschaftlicher Essay (MLA), Juristischer Artikel (OSCOLA) |
+| Erde und Umwelt | Geowissenschaftlicher Artikel (AGU-Stil), Ökologische Feldstudie, Zeitschrift von Canadian Science Publishing |

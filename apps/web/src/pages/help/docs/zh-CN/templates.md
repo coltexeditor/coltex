@@ -56,3 +56,22 @@
 - 转换会重建标题、作者、单位、摘要、宏包和参考文献部分，生成一个**新项目**并编译，原项目保持不变。
 - 用 Springer Nature 的 `sn-jnl` 模板写的论文也能读取，BMC、OUP 和 Elsevier CAS 的同样可以：包括分开写的作者名和姓、单位、`\abstract{}` 和结构化摘要、关键词以及文末声明部分。
 - 转换报告会列出改了什么、要检查什么。如果编译有错误，或者报告里有警告，点 **打开并用 AI 修复** 会打开新项目，AI 智能体按内置的 **template-conversion** Skill 来做：先问你要投哪个期刊或会议，再查这个期刊或会议最新的投稿要求，让论文能编译通过，然后按要求调整格式，不改论文的内容。它的修改都要等你审阅后再应用。
+
+## 按领域浏览内置模板
+
+除空白文章外，每个模板都带有摘要、示例章节和 `references.bib`，可以直接编译。这些文档类都是 TeX Live 自带的官方版本。
+
+| 领域 | 模板 |
+| --- | --- |
+| 通用 | 空白文章、arXiv 预印本、Elsevier 期刊、Elsevier 期刊（作者–年份）、Elsevier 期刊（双栏）、Elsevier CAS 期刊（双栏）、Nature、综述文章、短篇通讯 |
+| 计算机与电子工程 | IEEE 会议、IEEE 期刊、IEEE 计算机学会会议、IEEE 计算机学会期刊、IEEE 通信学会期刊、ACM 会议、ACM 期刊、ACM 投稿（匿名）、ACM SIGPLAN 会议、ACM Transactions on Graphics、Springer LNCS、PMLR 会议论文集 |
+| 工程 | ASME 会议、ASCE 期刊、AIAA 会议论文、SPIE 会议论文集 |
+| 物理 | APS (REVTeX 4.2)、Physical Review Letters、AIP 期刊、日本物理学会志（JPSJ）、JACoW 会议论文 |
+| 天文 | AAS 期刊（AASTeX）、Monthly Notices of the RAS |
+| 化学 | ACS 期刊论文、ACS 快报 |
+| 生命科学 | 生命科学研究论文、生物信息学应用说明 |
+| 医学 | 临床试验报告、临床试验方案、观察性研究、诊断准确性研究、系统综述与 Meta 分析、病例报告、医学研究快报、Elsevier CAS 期刊、牛津大学出版社期刊 |
+| 数学与统计 | AMS 论文、AMS 会议论文集、Annals of Mathematics、统计方法论文 |
+| 经济 | 经济学论文（AEA 格式）、计量经济学论文 |
+| 社会科学与人文 | APA 7 稿件、APA 7 期刊版式、APA 7 学生论文、人文学科论文（芝加哥注释）、文学论文（MLA）、法学论文（OSCOLA） |
+| 地球与环境 | 地球科学论文（AGU 格式）、生态学野外研究、加拿大科学出版社期刊 |

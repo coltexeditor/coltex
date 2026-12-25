@@ -56,3 +56,22 @@ A lista é a mesma de **Novo projeto**. Um modelo integrado é escrito pelas reg
 - O título, os autores, as afiliações, o resumo, os pacotes e a bibliografia são reconstruídos em um **novo projeto**, que é então compilado. O original continua como está.
 - Artigos escritos no modelo `sn-jnl` da Springer Nature também são lidos, assim como os da BMC, OUP e Elsevier CAS: autores com nome e sobrenome, afiliações, `\abstract{}` e resumos estruturados, palavras-chave e a parte final com as declarações.
 - Um relatório lista o que foi alterado e o que conferir. Se a compilação tiver erros ou o relatório avisos, **Abrir e corrigir com IA** abre o novo projeto com o agente de IA seguindo o Skill integrado **template-conversion**: primeiro ele pergunta a qual revista ou conferência você vai submeter, consulta as normas atuais para autores, faz o artigo compilar e o ajusta às normas sem mudar o que ele diz. As alterações aguardam sua revisão.
+
+## Modelos integrados por área
+
+Com exceção do artigo em branco, todos vêm com resumo, seções de exemplo e um `references.bib`, e compilam como estão. As classes são as oficiais que acompanham o TeX Live.
+
+| Área | Modelos |
+| --- | --- |
+| Geral | Artigo em branco, Preprint arXiv, Periódico Elsevier, Periódico da Elsevier (autor–ano), Periódico da Elsevier (duas colunas), Periódico CAS da Elsevier (duas colunas), Nature, Artigo de revisão, Comunicação breve |
+| Computação e engenharia elétrica | Conferência IEEE, Periódico IEEE, Conferência da IEEE Computer Society, Periódico da IEEE Computer Society, Periódico da IEEE Communications Society, Conferência ACM, Periódico ACM, Submissão à ACM (anônima), Conferência ACM SIGPLAN, ACM Transactions on Graphics, Springer LNCS, Anais PMLR |
+| Engenharia | Conferência da ASME, Periódico da ASCE, Artigo de conferência da AIAA, Anais da SPIE |
+| Física | APS (REVTeX 4.2), Physical Review Letters, Periódico da AIP, Journal of the Physical Society of Japan, Artigo de conferência JACoW |
+| Astronomia | Periódicos da AAS (AASTeX), Monthly Notices of the RAS |
+| Química | Artigo de periódico da ACS, Letter da ACS |
+| Ciências da vida | Artigo de pesquisa em ciências da vida, Nota de aplicação em bioinformática |
+| Medicina | Relato de ensaio clínico, Protocolo de ensaio clínico, Estudo observacional, Estudo de acurácia diagnóstica, Revisão sistemática e metanálise, Relato de caso, Carta de pesquisa médica, Periódico Elsevier CAS, Periódico da Oxford University Press |
+| Matemática e estatística | Artigo AMS, Anais da AMS, Annals of Mathematics, Artigo de métodos estatísticos |
+| Economia | Artigo de economia (estilo AEA), Artigo de econometria |
+| Ciências sociais e humanidades | Manuscrito APA 7, Layout de periódico APA 7, Trabalho acadêmico APA 7, Artigo de humanidades (notas Chicago), Ensaio literário (MLA), Artigo jurídico (OSCOLA) |
+| Terra e meio ambiente | Artigo de geociências (estilo AGU), Estudo de campo em ecologia, Periódico da Canadian Science Publishing |

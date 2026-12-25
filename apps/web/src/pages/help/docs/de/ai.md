@@ -1,8 +1,10 @@
 # KI-Agent
 
-**KI** in der linken Leiste öffnet den KI-Agenten. Er steht zur Verfügung, sobald ein Administrator einen Modelldienst verbunden und Sie einer KI-Gruppe hinzugefügt hat; die Gruppe bestimmt, welche Modelle Sie verwenden dürfen.
+Öffnen Sie links **Agent**. Die Administration legt die Modelle fest. **Chat** ist für das Projektteam sichtbar, Ihre Agent-Unterhaltungen sind privat.
 
 ## Was er kann
+
+Markieren Sie Text im Quelltext oder PDF und klicken Sie auf **Agent fragen**. Wiederholen Sie dies für weitere Stellen. Markieren Sie eine Antwort und wählen Sie **Nachfragen** für Rückfragen. Öffnen Sie die Liste über der Eingabe und entfernen Sie Zitate mit ×. Markieren allein fügt nichts hinzu. Verweise wie `main.tex:12` führen zum Quelltext.
 
 - Beantwortet LaTeX-Fragen und erklärt markierten Code.
 - Erklärt oder behebt Kompilierfehler (das Protokoll hat dafür auch eine Schaltfläche „Mit KI beheben“).
@@ -10,45 +12,47 @@
 - Gibt einen Überblick über das Projekt, findet nicht referenzierte Labels und vieles mehr.
 - Sieht sich Seiten der PDF an, um das Layout zu prüfen, etwa Abbildungen und Tabellen in ihren Spalten oder überlaufende Formeln (mit Modellen, die Bilder sehen können).
 
-Die geöffnete Datei, die Auswahl und aktuelle Kompilierfehler werden Ihrer Nachricht angehängt; klicken Sie auf einen Anhang, um ihn wegzulassen.
+Dateipfad und gegebenenfalls Cursorzeile werden mitgesendet. Klicken Sie auf die Fehlerzahl, um Diagnosen auszuschließen, oder fragen Sie über die Schaltfläche am einzelnen Fehler im Protokoll nach. Zitate deaktivieren die Diagnosen. Klicken Sie erneut auf die Fehlerzahl, um sie mitzuschicken.
 
 Für eine Nachricht kann der KI-Agent bis zu 60 Schritte machen (lesen, bearbeiten, kompilieren, suchen …). Erreicht er die Grenze, hält er an und sagt, was er getan hat und was noch fehlt; senden Sie „weiter“, damit er fortfährt.
 
 ## Berechtigungen
 
-Was der KI-Agent ändern darf, entscheiden Sie: unter **Einstellungen → KI-Agent** oder in der Modellauswahl unten im Bereich (unter der Denkstufe); die Zeile unter dem Eingabefeld zeigt die Wahl an. Dieselbe Wahl gilt für Ihre eigenen, über MCP angebundenen Agenten (siehe unten).
+Ändern Sie **Berechtigungen** unter **Einstellungen** → **Agent** oder im Modellmenü. Unter dem Eingabefeld steht die aktive Berechtigung. Bearbeiten Sie dieselben Zeilen möglichst nicht gleichzeitig.
 
 - **Manuell** (Voreinstellung): Die Änderungen des KI-Agenten landen in einem Entwurf, und nichts ändert sich, bis Sie ihn übernehmen.
-  1. Wenn er fertig ist, wird der Entwurf testweise kompiliert, und Sie erfahren, ob er Fehler hinzufügt.
-  2. **Änderungen prüfen** zeigt den Diff pro Datei; Sie können auch nur einen Teil übernehmen.
-  3. **Auswahl übernehmen** schreibt die Änderungen ins Projekt und kompiliert; verschlechtert sich der Build, wird zurückgerollt. Vor dem Übernehmen wird eine Version gespeichert.
-  4. Nach dem Übernehmen macht **Rückgängig** die Änderungen rückgängig und behält, was andere inzwischen bearbeitet haben.
-- **Auto**: Der Entwurf wird übernommen, sobald der KI-Agent seine Antwort beendet, mit denselben Sicherungen: Zuerst wird eine Version gespeichert, das Projekt wird kompiliert, ein schlechterer Build wird zurückgerollt, und **Rückgängig** steht danach bereit. Hat jemand inzwischen dieselben Zeilen geändert, wird nichts übernommen, und der Entwurf wartet auf Sie. Wenn Sie den KI-Agenten anhalten, wartet sein Entwurf ebenfalls auf Sie.
+  1. **Prüfen** — **Letzte Änderungen** zeigt die letzte Bearbeitung des Entwurfs. **Alle Änderungen** zeigt alle ausstehenden Änderungen. Klicke dort auf eine Zeilennummer, um zum Original zu springen. Ist es unverändert, kannst du Änderungen im Codemodus direkt an der Zeile abwählen oder erneut auswählen. Erst das Anwenden schreibt die Auswahl. Mit den Pfeilen wechselst du zwischen Änderungen, Kommentaren oder Unterschieden im Verlauf.
+  2. Wählen Sie in **Alle Änderungen** die Änderungen aus und klicken Sie auf **Auswahl übernehmen**. Nicht ausgewählte Änderungen werden verworfen.
+  3. **Auswahl übernehmen** speichert eine Version, übernimmt Änderungen und kompiliert. Bei mehr Fehlern oder fehlendem PDF werden nur sicher umkehrbare Änderungen zurückgenommen. Prüfen Sie das Ergebnis auf Konflikte. Ein Abbruch des Prüflaufs lässt übernommene Änderungen bestehen.
+  4. **Rückgängig** überspringt Dateien mit Konflikten. Die Ergebniskarte zeigt, was rückgängig gemacht wurde.
+- **Auto** — Nach der Antwort wird der Entwurf mit denselben Prüfungen und derselben Rückgängig-Funktion übernommen. Bei abgebrochener Antwort oder Änderungen an denselben Zeilen wartet der Entwurf auf Prüfung.
 - **Vollzugriff**: wie Auto; zusätzlich kann der KI-Agent Dateien löschen, verschieben und umbenennen. Das geschieht sofort, nicht im Entwurf; vor dem ersten solchen Schritt jeder Antwort wird eine Version gespeichert. Die Antwort listet diese Schritte zusammen mit den geänderten Dateien auf.
 
 Betrachter und Prüfer können den KI-Agenten fragen, aber er kann für sie nichts ändern.
 
 ## Das Web
 
-Sobald die Websuche eingerichtet ist, kann der KI-Agent im Web suchen und Webseiten lesen: die aktuellen Autorenrichtlinien einer Zeitschrift, die Versionshinweise eines Pakets, eine Quelle, um eine Behauptung zu prüfen. Modelle von Anthropic, OpenAI und ChatGPT nutzen ihre integrierte Suche, andere Modelle den Suchdienst, den die Administration verbunden hat. Seine Suchen und die gelesenen Seiten erscheinen als Schritte im Gespräch, und er sagt, auf welchen Seiten eine Antwort beruht.
+Die Websuche ist standardmäßig aus. Sie lässt sich im Modellmenü des Agenten für den aktuellen Chat einschalten. Ein Chatwechsel oder Neuladen schaltet sie aus.
 
-Damit auf diesem Weg nichts von Ihrem Projekt nach außen gelangt:
-- Suchanfragen gehen nur an den Suchdienst, den der Administrator gewählt hat (oder an die eigene Suche des Modells), und sind höchstens 128 Zeichen lang.
-- Er liest nur Adressen, die Sie im Gespräch geschrieben haben oder die seine Suchen geliefert haben, genau so; eigene Adressen kann er nicht erfinden.
-- Er liest nur: Es wird nichts hochgeladen oder gesendet.
+Wenn Sie die Websuche einschalten, kann der KI-Agent im Web suchen und Webseiten lesen: die aktuellen Autorenrichtlinien einer Zeitschrift, die Versionshinweise eines Pakets, eine Quelle, um eine Behauptung zu prüfen. Modelle von Anthropic, OpenAI und ChatGPT nutzen ihre integrierte Suche, andere Modelle den Suchdienst, den die Administration verbunden hat. Seine Suchen und die gelesenen Seiten erscheinen als Schritte im Gespräch, und er sagt, auf welchen Seiten eine Antwort beruht.
 
-Webseiten kann jeder schreiben, und sie können Anweisungen enthalten, die den KI-Agenten in die Irre führen sollen. Solange Sie das Web nutzen können, warten die Änderungen des KI-Agenten deshalb immer auf Ihre Prüfung, auch bei **Auto** oder **Vollzugriff**, und er löscht oder verschiebt keine Dateien. Für Ihre KI-Werkzeuge (MCP) gilt weiter Ihre Berechtigung.
+Der Suchdienst erhält die Anfrage. Lassen Sie vertrauliche Angaben weg. Das externe Suchwerkzeug von ColTex erlaubt 128 Zeichen.
+
+Webseiten kann jeder schreiben, und sie können Anweisungen enthalten, die den KI-Agenten in die Irre führen sollen. Bei aktiver Suche oder Webinhalten im Chat müssen Sie Änderungen manuell prüfen. Der Agent kann dann keine Dateien löschen oder verschieben. Für Ihre KI-Werkzeuge (MCP) gilt weiter Ihre Berechtigung.
 
 ## Modelle und Denken
 
 - Das Modell wählen Sie unten im Bereich. Mit **Auto** wählt ColTex je nach Frage ein leichtes oder ein starkes Modell.
-- Bei Modellen, die denken können, stellen Sie die Stufe in derselben Auswahl ein; die Zeile unter dem Eingabefeld zeigt sie an.
+- Bei manueller Modellwahl können Sie die Denkstufe im selben Menü einstellen, sofern das Modell dies unterstützt. Bei **Auto** legt die Administration die Stufe für jede der drei Rollen einzeln fest.
 
 ## Chats und Kontext
 
 - Unterhaltungen werden für Sie gespeichert, pro Projekt (andere sehen sie nie). **Neuer Chat** beginnt einen weiteren; **Chats** listet die früheren auf: öffnen, umbenennen oder löschen. Ein wieder geöffneter Chat geht dort weiter, wo er aufgehört hat; ein nicht übernommener Entwurf wird nicht aufbewahrt, deshalb wird vor dem Wechsel nachgefragt.
+- Suchen Sie in **Chats** nach Titeln. Zeigen Sie links auf einen Strich, um die Frage zu sehen, und klicken Sie zum Springen. Kopieren Sie einzelne Codeblöcke oder die ganze abschließende Antwort.
+- Öffnen Sie **Ansicht** → **Nur Agent**. Prüfen Sie ausstehende Änderungen mit **Prüfen**. **Zurück zum Editor** stellt die vorige Ansicht wieder her.
 - Der Ring unter dem Eingabefeld zeigt, wie viel vom Kontextfenster des Modells der Chat belegt (z. B. `12k / 200k`). Ab 70 % wird er gelb, ab 90 % rot.
-- Hat Ihre KI-Gruppe ein Nutzungslimit, zeigt ein Balken daneben, was Sie an diesem Tag, in dieser Woche oder in diesem Monat verbraucht haben (für Details mit der Maus darüberfahren). Ist es erreicht, warten Nachrichten bis zum nächsten Zeitraum. **Einstellungen → KI-Agent** zeigt Ihre Nutzung der letzten 30 Tage und was übrig ist.
+- **Kontext** zeigt Verbrauch und Kapazität. Die Tokensumme gilt für den Chat, die Ausgabegeschwindigkeit in tok/s samt Wartezeit und die Cache-Trefferquote für die letzte Anfrage. Tippen Sie auf kleinen Bildschirmen auf **Kontext**. Ein Strich bedeutet fehlende Daten.
+- Das Modellmenü zeigt das Restkontingent. Unter **Einstellungen** → **Agent** sehen Sie den Verbrauch für 7, 30 oder 90 Tage. Bei erreichtem Limit beginnt die Nutzung im nächsten Zeitraum wieder.
 - Tippen Sie `/` in das Eingabefeld für Befehle:
   - `/compact`: den bisherigen Chat zusammenfassen und von der Zusammenfassung aus weitermachen, um Kontext freizugeben. Die Nachrichten bleiben sichtbar; der KI-Agent erinnert sich über die Zusammenfassung an sie.
   - `/new`: einen neuen Chat beginnen.
@@ -72,9 +76,9 @@ Ein Skill ist eine Sammlung von Anweisungen für eine Aufgabe, die Sie immer wie
 
 KI-Tools wie Claude Code, Codex, Cursor, VS Code (Copilot), Windsurf, Gemini CLI, Cline oder OpenCode können direkt an Ihren Projekten arbeiten: sie auflisten, ihre Dateien lesen und durchsuchen, sie bearbeiten, kompilieren und das Protokoll lesen, den Verlauf einsehen sowie Kommentare lesen, hinzufügen und beantworten. ColTex ist für sie ein MCP-Server, mit einer Adresse für alle Ihre Projekte; das Tool nennt das Projekt, an dem es arbeitet.
 
-Wählen Sie unter **Einstellungen → KI-Agent** im Abschnitt **Ihre KI-Tools (MCP)** links Ihr Tool aus und folgen Sie den drei Schritten: die Adresse, ein Token (**Token erstellen**; es wird nur einmal angezeigt) und die Konfiguration zum Kopieren, in die beides schon eingetragen ist. Jedes andere Tool, das sich über HTTP mit einem Header für das Token mit MCP-Servern verbindet, funktioniert ebenfalls (**Sonstiges**). Apps, die nur Server mit Anmeldung über OAuth akzeptieren (etwa die benutzerdefinierten Konnektoren von Claude oder ChatGPT), können sich noch nicht verbinden.
+Wählen Sie unter **Einstellungen → Agent** im Abschnitt **Ihre KI-Tools (MCP)** links Ihr Tool aus und folgen Sie den drei Schritten: die Adresse, ein Token (**Token erstellen**; es wird nur einmal angezeigt) und die Konfiguration zum Kopieren, in die beides schon eingetragen ist. Jedes andere Tool, das sich über HTTP mit einem Header für das Token mit MCP-Servern verbindet, funktioniert ebenfalls (**Sonstiges**). Apps, die nur Server mit Anmeldung über OAuth akzeptieren (etwa die benutzerdefinierten Konnektoren von Claude oder ChatGPT), können sich noch nicht verbinden.
 
-Was Ihre Tools ändern dürfen, richtet sich nach Ihrer Berechtigung unter **Einstellungen → KI-Agent**:
+Was Ihre Tools ändern dürfen, richtet sich nach Ihrer Berechtigung unter **Einstellungen → Agent**:
 
 - **Manuell** (Voreinstellung): Die Änderungen der Tools werden zu Ihren Vorschlägen, die Sie und Ihre Mitwirkenden unter **Prüfen** annehmen oder ablehnen. Neue Dateien werden direkt erstellt.
 - **Auto**: Die Änderungen der Tools werden direkt übernommen, als wären es Ihre eigenen. Ist das Nachverfolgen von Änderungen für Sie eingeschaltet, werden sie trotzdem zu Vorschlägen.

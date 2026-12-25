@@ -56,3 +56,22 @@ Danh sách giống trong **Dự án mới**. Mẫu tích hợp được viết t
 - Tiêu đề, tác giả, đơn vị công tác, tóm tắt, các gói và tài liệu tham khảo được dựng lại trong một **dự án mới**, sau đó dự án này được biên dịch. Bản gốc vẫn giữ nguyên.
 - Bài viết theo mẫu `sn-jnl` của Springer Nature cũng đọc được, các bài theo mẫu BMC, OUP và Elsevier CAS cũng vậy: tác giả với tên và họ, đơn vị công tác, `\abstract{}` và tóm tắt có cấu trúc, từ khóa và phần tuyên bố ở cuối bài.
 - Báo cáo liệt kê những gì đã đổi và những gì cần kiểm tra. Nếu bản dịch có lỗi hoặc báo cáo có cảnh báo, **Mở và sửa bằng AI** mở dự án mới và tác tử AI làm theo Skill tích hợp **template-conversion**: trước tiên nó hỏi bạn định gửi bài cho tạp chí hay hội nghị nào, tra cứu hướng dẫn tác giả hiện hành, làm cho bài biên dịch được rồi chỉnh theo hướng dẫn mà không đổi nội dung. Các thay đổi của nó chờ bạn xem lại.
+
+## Mẫu có sẵn theo lĩnh vực
+
+Ngoài bài viết trống, mỗi mẫu đều có tóm tắt, các mục ví dụ và một tệp `references.bib`, và biên dịch được ngay. Các lớp đều là lớp chính thức có trong TeX Live.
+
+| Lĩnh vực | Mẫu |
+| --- | --- |
+| Chung | Bài báo trống, Bản tiền ấn phẩm arXiv, Tạp chí Elsevier, Tạp chí Elsevier (tác giả–năm), Tạp chí Elsevier (hai cột), Tạp chí Elsevier CAS (hai cột), Nature, Bài tổng quan, Thông báo ngắn |
+| Máy tính và kỹ thuật điện | Hội nghị IEEE, Tạp chí IEEE, Hội nghị IEEE Computer Society, Tạp chí IEEE Computer Society, Tạp chí IEEE Communications Society, Hội nghị ACM, Tạp chí ACM, Bài nộp ACM (ẩn danh), Hội nghị ACM SIGPLAN, ACM Transactions on Graphics, Springer LNCS, Kỷ yếu PMLR |
+| Kỹ thuật | Hội nghị ASME, Tạp chí ASCE, Bài hội nghị AIAA, Kỷ yếu SPIE |
+| Vật lý | APS (REVTeX 4.2), Physical Review Letters, Tạp chí AIP, Journal of the Physical Society of Japan, Bài hội nghị JACoW |
+| Thiên văn học | Tạp chí AAS (AASTeX), Monthly Notices of the RAS |
+| Hóa học | Bài tạp chí ACS, Letter ACS |
+| Khoa học sự sống | Bài nghiên cứu khoa học sự sống, Ghi chú ứng dụng tin sinh học |
+| Y học | Báo cáo thử nghiệm lâm sàng, Đề cương thử nghiệm lâm sàng, Nghiên cứu quan sát, Nghiên cứu độ chính xác chẩn đoán, Tổng quan hệ thống và phân tích gộp, Báo cáo ca bệnh, Thư nghiên cứu y học, Tạp chí Elsevier CAS, Tạp chí của Oxford University Press |
+| Toán và thống kê | Bài báo AMS, Kỷ yếu AMS, Annals of Mathematics, Bài phương pháp thống kê |
+| Kinh tế | Bài kinh tế học (kiểu AEA), Bài kinh tế lượng |
+| Khoa học xã hội và nhân văn | Bản thảo APA 7, Bố cục tạp chí APA 7, Bài sinh viên APA 7, Bài nhân văn (chú thích Chicago), Tiểu luận văn học (MLA), Bài luật học (OSCOLA) |
+| Trái Đất và môi trường | Bài khoa học Trái Đất (kiểu AGU), Nghiên cứu thực địa sinh thái, Tạp chí Canadian Science Publishing |

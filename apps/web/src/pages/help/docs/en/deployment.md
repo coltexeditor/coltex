@@ -19,7 +19,7 @@ It asks for the language and the TeX Live edition (arrow keys; `--edition` and `
 | **standard** (default) | about 3 GB | about 12 GB | 20 GB |
 | **full** (`--edition full`) | about 8 GB | about 23 GB | 35 GB |
 
-Both have the complete TeX Live and compile the same documents, and the AI agent works with either. The standard edition leaves out the packages' manuals and sources; the full edition adds them, and the AI agent can then also read the manuals. With the standard edition it answers from the package files and its own knowledge. Switch later with `coltex edition full` or `coltex edition standard`.
+Both editions include the same TeX Live packages and support the AI agent. Standard includes common fonts. Full adds extra Noto CJK weights, sources and manuals the agent can consult. Switch with `coltex edition full` or `coltex edition standard`.
 
 Remote access (Tailscale, Cloudflare Tunnel) is turned on after the install, in **Settings → Network** (see below). For scripted installs, options can also set it up during the install:
 
@@ -35,13 +35,20 @@ Then manage it with `coltex`:
 | --- | --- |
 | `coltex status` / `logs` | State / logs |
 | `coltex edition [standard\|full]` | Show or switch the TeX Live edition (downloads the other compiler image) |
+| `coltex set-port <PORT>` | Change the port ColTex listens on (recreates the server container) |
 | `coltex update` | Update to the latest release, downloading only what changed (the yearly one that brings a new TeX Live takes longer); data and settings stay |
+| `coltex check` | Check services and configuration |
+| `coltex recover` | Resume an interrupted upgrade |
+| `coltex repair --dry-run` | Preview repairs without making changes |
+| `coltex repair valkey` | For a confirmed Valkey AOF error, follow the operations guide before running this command |
 | `coltex stop` / `start` | Stop / start |
 | `coltex tailscale up` | Join your tailnet (prints a sign-in link and QR code) |
 | `coltex cloudflare quick` | A temporary public Cloudflare address |
 | `coltex cloudflare token` | A Cloudflare tunnel with your own domain (asks for the token) |
-| `coltex reset` | Delete everything (accounts, projects, the database) and start again from the setup page; asks you to type `reset` first |
+| `coltex reset` | Reset local accounts, projects and database, keeping `.env`. Type `reset` to confirm |
 | `coltex uninstall` | Remove ColTex from this machine: containers, database, data, images, the `coltex` command and its folder (Docker stays); asks you to type `uninstall` first |
+
+Neither reset nor uninstall deletes external S3 objects or WebDAV backups.
 
 ## Signing in from any address
 
@@ -96,7 +103,7 @@ These are environment variables of the server. With Docker, put them in the `.en
 
 | Variable | What it does |
 | --- | --- |
-| `COLTEX_PORT` | The port, 3690 by default |
+| `COLTEX_PORT` | The port, 3690 by default (`coltex set-port <PORT>` changes it) |
 | `COLTEX_URL` | A public address offered in every link, e.g. `https://tex.example.org` |
 | `TRUSTED_ORIGINS` | Other addresses sign-in accepts, comma-separated. Needed only when pages and the API are at different addresses |
 | `TRUST_PROXY` | With a reverse proxy in front (Caddy, Nginx): `uniquelocal` (proxy on a private network) or `true`. Unset, the server takes the proxy for the visitor: everyone shares one address, so one person's failed sign-ins count against everyone, and sign-in records show the proxy's address. The built-in Tailscale and Cloudflare Tunnel need nothing here |
@@ -108,7 +115,7 @@ These are environment variables of the server. With Docker, put them in the `.en
 
 | Setup | How |
 | --- | --- |
-| This computer only | The defaults: `http://localhost:3690` |
+| Local access only | Open `http://localhost:3690` on the host. Docker may also expose this port to the LAN. For local access only, set `COLTEX_BIND=127.0.0.1` in `.env` and run `coltex start`. Disable any tunnels and reverse proxies too. |
 | LAN | Open it at the server's LAN address, e.g. `http://192.168.1.20:3690`. LAN addresses can change; reserve one in the router for long-term use |
 | Tailscale | See Tailscale above |
 | Cloudflare Tunnel | See Cloudflare Tunnel above |

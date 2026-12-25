@@ -19,7 +19,7 @@ curl -fsSL https://coltexeditor.github.io/install.sh | bash
 | **standard**(기본값) | 약 3 GB | 약 12 GB | 20 GB |
 | **full**(`--edition full`) | 약 8 GB | 약 23 GB | 35 GB |
 
-두 에디션 모두 전체 TeX Live를 담고 있어 같은 방식으로 컴파일하며, AI 에이전트도 어느 쪽에서나 쓸 수 있습니다. standard 에디션에는 패키지 매뉴얼과 소스가 없고, full 에디션에는 이것들이 추가되어 AI 에이전트가 매뉴얼도 읽을 수 있습니다. standard 에디션에서는 AI 에이전트가 패키지 파일과 자체 지식으로 답합니다. 나중에 `coltex edition full`이나 `coltex edition standard`로 전환할 수 있습니다.
+두 에디션 모두 동일한 TeX Live 패키지와 AI 에이전트를 지원합니다. 표준판에는 일반 글꼴이 있으며 전체판에는 Noto CJK 추가 굵기, 소스 및 에이전트가 참조할 설명서도 있습니다. `coltex edition full` 또는 `coltex edition standard` 명령으로 전환합니다.
 
 원격 접속(Tailscale, Cloudflare Tunnel)은 설치 후 **설정 → 네트워크**에서 켭니다(아래 참고). 스크립트로 설치할 때는 옵션으로 설치하면서 함께 켤 수도 있습니다.
 
@@ -35,13 +35,20 @@ curl -fsSL https://coltexeditor.github.io/install.sh | bash -s -- --domain tex.e
 | --- | --- |
 | `coltex status` / `logs` | 상태 / 로그 |
 | `coltex edition [standard\|full]` | TeX Live 에디션 표시 또는 전환(다른 컴파일러 이미지를 다운로드) |
+| `coltex set-port <PORT>` | ColTex가 수신하는 포트 변경(server 컨테이너 재생성) |
 | `coltex update` | 최신 릴리스로 업데이트(바뀐 부분만 다운로드, 새 TeX Live가 들어 있는 연 1회 업데이트는 더 오래 걸림). 데이터와 설정은 유지 |
+| `coltex check` | 설정과 서비스 확인 |
+| `coltex recover` | 중단된 업그레이드 복구 |
+| `coltex repair --dry-run` | 변경 없이 복구 작업 미리 보기 |
+| `coltex repair valkey` | Valkey AOF 오류가 확인된 경우에만 운영 가이드에 따라 실행 |
 | `coltex stop` / `start` | 중지 / 시작 |
 | `coltex tailscale up` | tailnet에 참여(로그인 링크와 QR 코드 출력) |
 | `coltex cloudflare quick` | 임시 공개 Cloudflare 주소 |
 | `coltex cloudflare token` | 내 도메인을 쓰는 Cloudflare 터널(토큰을 물어봄) |
-| `coltex reset` | 모든 것(계정, 프로젝트, 데이터베이스)을 삭제하고 초기 설정 페이지부터 다시 시작. 먼저 `reset`을 입력하라고 요청함 |
+| `coltex reset` | 로컬 계정, 프로젝트, 데이터베이스 삭제. `.env` 파일은 유지하며 `reset` 입력으로 확인 |
 | `coltex uninstall` | 이 컴퓨터에서 ColTex 제거: 컨테이너, 데이터베이스, 데이터, 이미지, `coltex` 명령과 그 폴더(Docker는 유지). 먼저 `uninstall`을 입력하라고 요청함 |
+
+초기화와 제거 모두 외부 S3 객체와 WebDAV 백업을 삭제하지 않습니다.
 
 ## 어떤 주소로든 로그인
 
@@ -96,7 +103,7 @@ ColTex에는 Cloudflare Tunnel도 터널 용도로만 내장되어 있습니다.
 
 | 변수 | 하는 일 |
 | --- | --- |
-| `COLTEX_PORT` | 포트. 기본값 3690 |
+| `COLTEX_PORT` | 포트. 기본값 3690(`coltex set-port <PORT>`로 변경) |
 | `COLTEX_URL` | 모든 링크에 제공되는 공개 주소. 예: `https://tex.example.org` |
 | `TRUSTED_ORIGINS` | 로그인이 허용하는 다른 주소(쉼표로 구분). 페이지와 API의 주소가 다를 때만 필요 |
 | `TRUST_PROXY` | 앞단에 리버스 프록시(Caddy, Nginx)가 있을 때: `uniquelocal`(사설 네트워크의 프록시) 또는 `true`. 설정하지 않으면 서버가 프록시를 방문자로 여깁니다. 모든 사람이 하나의 주소를 공유하게 되어 한 사람의 로그인 실패가 모든 사람에게 집계되고, 로그인 기록에는 프록시의 주소가 표시됩니다. 내장 Tailscale과 Cloudflare Tunnel은 여기서 따로 설정할 것이 없습니다 |
@@ -108,7 +115,7 @@ ColTex에는 Cloudflare Tunnel도 터널 용도로만 내장되어 있습니다.
 
 | 구성 | 방법 |
 | --- | --- |
-| 이 컴퓨터에서만 | 기본값: `http://localhost:3690` |
+| 이 컴퓨터에서만 접속 | 호스트에서 `http://localhost:3690` 을 엽니다. 기본 설정에서는 LAN에서도 접속할 수 있습니다. 이 컴퓨터로 제한하려면 `.env` 파일에 `COLTEX_BIND=127.0.0.1` 값을 설정하고 `coltex start` 명령을 실행하세요. 터널과 리버스 프록시도 비활성화하세요. |
 | LAN | 서버의 LAN 주소로 엽니다. 예: `http://192.168.1.20:3690`. LAN 주소는 바뀔 수 있으니 오래 쓰려면 공유기에서 주소를 예약하세요 |
 | Tailscale | 위의 Tailscale 참고 |
 | Cloudflare Tunnel | 위의 Cloudflare Tunnel 참고 |

@@ -1,11 +1,20 @@
 # Éditeur
 
+## L’éditeur
+
+- **En haut** : le nom du projet, les personnes présentes, **Historique** et **Partager**.
+- **Barre latérale gauche** : bascule le panneau de gauche entre fichiers, recherche, références, relecture, discussion et Agent ; les raccourcis clavier et les paramètres du projet sont en bas.
+- **Au milieu** : l’éditeur, avec **Code / Visuel** dans sa barre d’outils.
+- **À droite** : le PDF, avec **Recompiler**, le bouton pour aller au PDF, l’ouverture dans une nouvelle fenêtre et le téléchargement.
+
 ## Mode code et mode visuel
 
 **Code / Visuel** dans la barre d’outils change la façon d’éditer ; les deux modes modifient la même source LaTeX.
 
 - **Code** : la source elle-même, avec coloration, saisie semi-automatique et appariement des parenthèses. Quand le curseur est dans des maths, l’équation composée s’affiche au-dessus (`Esc` la masque).
 - **Visuel** : titres, gras, listes, maths, tableaux et figures apparaissent composés ; la source s’affiche là où se trouve le curseur. Pratique pour lire et modifier le texte.
+
+> Dans le texte courant, appuyez deux fois sur Entrée pour commencer un nouveau paragraphe dans le PDF.
 
 ## Barre d’outils
 
@@ -43,12 +52,15 @@ Couper, copier, coller, tout sélectionner, supprimer, aller au PDF et ajouter u
 
 `Mod+F` (ou `Mod+Shift+F`, ou le bouton de recherche de la barre d’outils) ouvre le panneau **Recherche** à gauche avec le texte sélectionné déjà saisi. Il cherche dans tout le projet, les occurrences du fichier ouvert en premier, avec expressions régulières, respect de la casse et mot entier, et remplace une occurrence ou toutes. Une version est enregistrée avant de tout remplacer.
 
+Si les résultats sont tronqués ou concernent plus de 1000 fichiers, affinez la recherche avant de tout remplacer.
+
 ## Paramètres de l’éditeur
 
 **Paramètres**, en bas de la barre latérale gauche, regroupe ses réglages en catégories à gauche :
 
 - **Projet** : compilateur, document principal, langue de vérification orthographique (modifiés par les éditeurs, pour tout le monde), et l’adresse de clonage Git ;
 - **Apparence** : taille de police, police (chasse fixe ou sans empattement), interligne, **Couleurs du code** (GitHub, Solarized, Monokai, Dracula, Nord, One Dark et d’autres, en mode code uniquement), fil d’Ariane ;
+  - **Taille de police** — Entrez un entier de 10 à 36 ou utilisez les flèches. La valeur par défaut est de 16 px.
 - **Édition** : raccourcis (par défaut, Vim ou Emacs) et interrupteurs pour la vérification du code, l’aperçu des équations, la fermeture automatique des parenthèses et la saisie semi-automatique ;
 - **Raccourcis clavier** : voir ci-dessous ;
 - **Actions** : nombre de mots, copie, export vers Word, conversion de modèle, publication comme modèle.

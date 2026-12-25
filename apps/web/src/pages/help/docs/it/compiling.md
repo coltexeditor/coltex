@@ -1,5 +1,7 @@
 # Compilazione e PDF
 
+Fai clic su **Ricompila** o premi `Mod+S` / `Mod+Enter`. La compilazione automatica è attiva per impostazione predefinita e compila quando smetti di scrivere.
+
 ## Compilatore e documento principale
 
 Le impostazioni del progetto contengono il **Compilatore** e il **Documento principale**:
@@ -13,7 +15,7 @@ Se scegli un motore, viene usato sempre, senza rilevamento.
 
 > Per il cinese, carica `\usepackage[UTF8]{ctex}` (o usa la classe `ctexart`) e Automatico passa a XeLaTeX. Un testo cinese senza ctex non si compila con pdfLaTeX e dà l’errore “Unicode character … not set up for use with LaTeX”.
 
-Il documento principale è il file da cui parte la compilazione; sceglilo in **Documento principale** nelle impostazioni del progetto.
+In **Documento principale**, la modalità automatica segue prima una direttiva `% !TeX root` valida, poi il documento autonomo attivo. Per un capitolo condiviso preferisce il documento predefinito tra quelli che lo includono, poi `main.tex`, il percorso meno profondo e l’ordine alfabetico. Una scelta fissa vale per tutto il progetto.
 
 Le compilazioni usano TeX Live completo con latexmk, che esegue LaTeX, BibTeX/Biber e gli indici tutte le volte necessarie. Vengono eseguite in isolamento, senza accesso alla rete, e lo shell escape è limitato.
 
@@ -30,11 +32,21 @@ Queste opzioni sono salvate per progetto in questo browser.
 
 ## Log
 
-Il numero su **Log** è il conteggio degli errori. Il log elenca errori, avvisi e problemi di composizione:
+Fai clic sullo stato della compilazione sotto il PDF per vedere errori, avvisi e problemi di composizione. I contatori indicano gli errori e gli avvisi.
 
 - ciascuno con il messaggio di LaTeX e, per i problemi comuni, una spiegazione (per un pacchetto mancante, per esempio, indica il pacchetto da aggiungere);
 - fai clic su uno per saltare al suo file e alla sua riga;
 - c’è anche il log completo, e l’IA può spiegare o correggere gli errori.
+
+Cerca un messaggio, un comando o `file.tex:42`. Usa Invio per passare al risultato successivo con posizione nel sorgente o Maiusc+Invio per quello precedente.
+
+In **File di compilazione** puoi visualizzare, copiare o scaricare i file di questa compilazione, come `output.aux` e `output.bbl`.
+
+I link nel registro ai file di compilazione disponibili aprono la riga corrispondente in un’anteprima di sola lettura.
+
+Scarica un singolo file o scegli **ZIP** per scaricare tutti i file disponibili di questa compilazione. L’anteprima carica i primi 2 MiB. Puoi caricare un’altra parte o tutto il file. **Copia tutto** carica il file intero prima di copiarlo. Nell’anteprima, `Mod+F` cerca nel testo caricato.
+
+Per inviare un articolo a una rivista, se BibTeX ha generato un ambiente `thebibliography` in `output.bbl`, puoi sostituire `\bibliography{…}` con tale ambiente in una copia del manoscritto. Questo metodo non funziona con il formato `.bbl` di Biber.
 
 > Quando una compilazione non riesce, resta sullo schermo il PDF dell’ultima compilazione riuscita.
 
@@ -44,9 +56,19 @@ Il numero su **Log** è il conteggio degli errori. Il log elenca errori, avvisi 
 - **PDF → sorgente**: fai doppio clic sul PDF; l’editor apre il file a quella riga.
 - **Link nel PDF**: citazioni, rimandi a figure, tabelle, equazioni e sezioni, e l’indice portano al punto giusto del PDF (con `hyperref`); gli indirizzi web si aprono in una nuova scheda.
 
-## Layout: editor, PDF o entrambi
+## Layout
 
-Il selettore di vista (quattro piccoli pulsanti a destra della barra del PDF) mostra **Solo editor**, **Editor e PDF** affiancati o **Solo PDF**, come in Overleaf, e il quarto apre il PDF in una nuova finestra; questo browser ricorda la scelta. Anche trascinando il divisore fino in fondo da un lato si nasconde quel riquadro.
+Con `Mod+P` apri i file recenti o cerca per percorso. Trascina le schede per riordinarle. Al ritorno ritrovi il cursore e la posizione di scorrimento.
+
+Digita `chapter.tex:42` per aprire il file alla riga 42 o `:42` per passare a quella riga nel file corrente. Digita `>` per cercare i comandi o apri la tavolozza con `Mod+K`. `Mod+Alt+J` mostra la posizione del cursore nel PDF. Ogni scheda dell’editor controlla la propria finestra PDF.
+
+Conferma la pagina con Invio. Regola lo zoom con − e + oppure scegli una scala dalla percentuale (**Adatta alla larghezza** / **Adatta alla pagina**). Trascina le barre in basso e a destra. La lente cerca nel PDF (`Invio` avanti, `Maiusc+Invio` indietro). Log e file di compilazione si aprono sotto il PDF.
+
+Scegli **Due pagine affiancate** nel menu dello zoom. Ogni finestra mantiene la propria visualizzazione dopo la ricompilazione.
+
+Il menu della vista a destra nella barra del PDF mostra **Solo editor**, **Editor e PDF** affiancati o **Solo PDF**; questo browser ricorda la scelta. Anche trascinando il divisore fino in fondo da un lato si nasconde quel riquadro.
+
+Scegli **Vista** → **Solo agente**. Usa **Revisione** per esaminare le modifiche in sospeso e **Torna all’editor** per ripristinare la vista precedente.
 
 - Con il solo editor, **Ricompila** e lo stesso selettore si trovano alla fine della barra degli strumenti dell’editor.
 - **Vai al PDF** dall’editor mostra il PDF quando è nascosto.
@@ -54,10 +76,10 @@ Il selettore di vista (quattro piccoli pulsanti a destra della barra del PDF) mo
 
 ## Il PDF in una finestra a parte
 
-**Apri il PDF in una nuova finestra** (l’ultimo pulsante del selettore di vista) apre il PDF in una finestra separata che puoi spostare su un altro schermo:
+**Apri il PDF in una nuova finestra** (nel menu della vista) apre il PDF in una finestra separata che puoi spostare su un altro schermo:
 
 - La finestra dell’editor rinuncia al riquadro del PDF e l’editor la occupa tutta; **Ricompila** si sposta alla fine della barra degli strumenti dell’editor.
-- La finestra del PDF ha Ricompila, Log, vai al PDF e download. Un doppio clic sul suo PDF salta al sorgente nella finestra dell’editor.
+- La finestra del PDF ha Ricompila, vai al PDF e download. Un doppio clic sul suo PDF salta al sorgente nella finestra dell’editor.
 - **Mostra il PDF qui** nella barra degli strumenti dell’editor, o la chiusura della finestra, riporta il riquadro del PDF.
 
 ## Download

@@ -1,11 +1,20 @@
 # Editor
 
+## Der Editor
+
+- **Oben**: der Projektname, wer gerade da ist, **Verlauf** und **Teilen**.
+- **Linke Leiste**: schaltet den linken Bereich zwischen Dateien, Suche, Literatur, Prüfen, Chat und Agent um; Tastenkürzel und Projekteinstellungen finden Sie unten in der Leiste.
+- **Mitte**: der Editor, mit **Code / Visuell** in seiner Werkzeugleiste.
+- **Rechts**: das PDF, mit **Neu kompilieren**, der Schaltfläche „Zum PDF“, dem Öffnen in einem neuen Fenster und dem Herunterladen.
+
 ## Code- und visueller Modus
 
 **Code / Visuell** in der Werkzeugleiste wechselt die Art der Bearbeitung; beide bearbeiten denselben LaTeX-Quelltext.
 
 - **Code**: der Quelltext selbst, mit Hervorhebung, Autovervollständigung und Klammerzuordnung. Steht der Cursor in einer Formel, wird die gesetzte Formel darüber angezeigt (`Esc` blendet sie aus).
 - **Visuell**: Überschriften, Fettdruck, Listen, Formeln, Tabellen und Abbildungen erscheinen gesetzt; wo der Cursor steht, wird der Quelltext gezeigt. Gut zum Lesen und Bearbeiten von Text.
+
+> Im Fließtext beginnt nach zweimaligem Drücken der Eingabetaste ein neuer Absatz im PDF.
 
 ## Werkzeugleiste
 
@@ -43,12 +52,15 @@ Ausschneiden, kopieren, einfügen, alles auswählen, löschen, zum PDF und Komme
 
 `Mod+F` (oder `Mod+Shift+F` oder die Suchschaltfläche der Werkzeugleiste) öffnet links den Bereich **Suche** mit dem markierten Text. Er durchsucht das ganze Projekt, die Treffer der geöffneten Datei zuerst, mit regulären Ausdrücken, Beachtung der Groß-/Kleinschreibung und Suche nach ganzen Wörtern, und ersetzt einen Treffer oder alle. Vor dem Ersetzen aller Treffer wird eine Version gespeichert.
 
+Wenn die Ergebnisse gekürzt sind oder mehr als 1000 Dateien betreffen, grenzen Sie die Suche vor dem Ersetzen aller Treffer ein.
+
 ## Editor-Einstellungen
 
 **Einstellungen** unten in der linken Leiste gruppiert die Einstellungen links in Kategorien:
 
 - **Projekt**: Compiler, Hauptdokument, Sprache der Rechtschreibprüfung (Bearbeiter ändern sie für alle) und die Git-Klon-Adresse;
 - **Darstellung**: Schriftgröße, Schriftart (Monospace oder serifenlos), Zeilenhöhe, **Codefarben** (GitHub, Solarized, Monokai, Dracula, Nord, One Dark und weitere, nur im Code-Modus), Brotkrümelnavigation;
+  - **Schriftgröße** — Geben Sie eine ganze Zahl von 10 bis 36 ein oder verwenden Sie die Pfeile. Standard sind 16 px.
 - **Bearbeiten**: Tastenbelegung (Standard, Vim oder Emacs) und Schalter für Codeprüfung, Formelvorschau, automatisches Schließen von Klammern und Autovervollständigung;
 - **Tastenkürzel**: siehe unten;
 - **Aktionen**: Wortzählung, Kopie, Word-Export, Vorlagenumwandlung, Veröffentlichen als Vorlage.

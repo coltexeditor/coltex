@@ -1,8 +1,10 @@
 # Agent IA
 
-**IA** dans la barre latérale gauche ouvre l’agent IA. Il est disponible dès qu’un administrateur a connecté un service de modèles et vous a ajouté à un groupe IA ; le groupe détermine les modèles que vous pouvez utiliser.
+Ouvrez **Agent** à gauche. L’administrateur gère les modèles disponibles. **Discussion** est partagé avec l’équipe. Vos conversations avec Agent sont privées.
 
 ## Ce qu’il fait
+
+Sélectionnez une phrase dans le code ou le PDF et cliquez sur **Demander à Agent**. Répétez pour ajouter plusieurs extraits. Sélectionnez une partie de la réponse et cliquez sur **Approfondir** pour rebondir. Dépliez la liste au-dessus de la saisie et retirez un extrait avec ×. La sélection seule ne joint rien. Cliquez sur une référence comme `main.tex:12` pour rejoindre le code.
 
 - Répond aux questions sur LaTeX et explique le code sélectionné.
 - Explique ou corrige les erreurs de compilation (le journal a aussi un bouton « Corriger avec l’IA »).
@@ -10,45 +12,47 @@
 - Donne une vue d’ensemble du projet, trouve les étiquettes jamais référencées, etc.
 - Regarde des pages du PDF pour vérifier la mise en page, par exemple les figures et tableaux dans leurs colonnes ou les équations qui débordent (avec les modèles qui voient les images).
 
-Le fichier ouvert, la sélection et les erreurs de compilation récentes sont joints à votre message ; cliquez sur une pièce jointe pour l’exclure.
+Le chemin du fichier et la ligne du curseur, si disponible, accompagnent le message. Cliquez sur le nombre d’erreurs pour exclure les diagnostics ou utilisez le bouton d’une erreur dans le journal pour la traiter seule. Ajouter un extrait désactive les diagnostics. Cliquez sur le compteur pour les réactiver.
 
 Pour un message, l’agent IA peut faire jusqu’à 60 étapes (lire, modifier, compiler, chercher…). S’il y arrive, il s’arrête et vous dit ce qu’il a fait et ce qui reste ; envoyez « continue » pour qu’il poursuive.
 
 ## Autorisations
 
-Ce que l’agent IA peut modifier dépend de vous : choisissez dans **Paramètres → Agent IA**, ou dans le sélecteur de modèle en bas du panneau (sous le niveau de réflexion) ; la ligne sous la zone de message l’indique. Le même choix s’applique à vos propres agents connectés via MCP (voir plus bas).
+Réglez **Autorisations** dans **Paramètres** → **Agent** ou dans le menu du modèle. Le droit effectif apparaît sous la saisie. Évitez de modifier les mêmes lignes en parallèle.
 
 - **Manuel** (par défaut) : les modifications de l’agent IA vont dans un brouillon, et rien ne change tant que vous ne l’appliquez pas.
-  1. Quand il a terminé, le brouillon fait l’objet d’une compilation d’essai et vous êtes informé s’il ajoute des erreurs.
-  2. **Relire les modifications** affiche le diff par fichier ; vous pouvez n’en appliquer qu’une partie.
-  3. **Appliquer la sélection** écrit les modifications dans le projet et compile ; si la compilation se dégrade, elles sont annulées. Une version est enregistrée avant l’application.
-  4. Après l’application, **Annuler** revient sur les modifications et conserve celles que d’autres personnes ont faites entre-temps.
-- **Auto** : le brouillon est appliqué dès que l’agent IA termine sa réponse, avec les mêmes garde-fous : une version est d’abord enregistrée, le projet est compilé, une compilation dégradée est annulée, et **Annuler** reste disponible ensuite. Si quelqu’un a modifié les mêmes lignes entre-temps, rien n’est appliqué et le brouillon vous attend. Quand vous arrêtez l’agent IA, son brouillon vous attend aussi.
+  1. **Relecture** — **Dernières modifications** affiche les modifications de la dernière intervention sur le brouillon. **Toutes les modifications** affiche les modifications en attente. Cliquez sur un numéro de ligne pour voir l’original. S’il est inchangé, vous pouvez écarter ou sélectionner à nouveau les modifications dans le code. Elles ne sont écrites qu’à l’application de la sélection. Les flèches parcourent les modifications, les commentaires ou les différences dans l’historique.
+  2. Cochez les modifications dans **Toutes les modifications** et cliquez sur **Appliquer la sélection**. Les modifications non cochées sont abandonnées.
+  3. **Appliquer la sélection** enregistre une version, applique les modifications et compile. Si les erreurs augmentent ou si le PDF disparaît, seules les modifications réversibles sans risque sont annulées. Vérifiez les conflits signalés. Arrêter la compilation de contrôle conserve les modifications appliquées.
+  4. **Annuler** ignore les fichiers en conflit. Vérifiez les modifications annulées dans la fiche de résultat.
+- **Auto** — Le brouillon est appliqué en fin de réponse avec les mêmes contrôles et la même possibilité d’annulation. Si vous interrompez la réponse ou si les mêmes lignes changent, il attend votre validation.
 - **Accès complet** : comme Auto, et l’agent IA peut aussi supprimer, déplacer et renommer des fichiers. Ces opérations ont lieu immédiatement, pas dans le brouillon ; une version est enregistrée avant la première de chaque réponse. La réponse les liste avec les fichiers modifiés.
 
 Les lecteurs et les relecteurs peuvent interroger l’agent IA, mais il ne peut rien modifier pour eux.
 
 ## Le web
 
-Une fois la recherche web configurée, l’agent IA peut chercher sur le web et lire des pages : les consignes aux auteurs actuelles d’une revue, les notes de version d’un paquet, une source pour vérifier une affirmation. Les modèles d’Anthropic, d’OpenAI et de ChatGPT utilisent leur propre recherche intégrée ; les autres, le service de recherche connecté par l’administrateur. Ses recherches et les pages lues apparaissent comme des étapes dans la conversation, et il indique de quelles pages vient une réponse.
+La recherche web est désactivée par défaut. Activez-la pour la conversation en cours dans le menu des modèles de l’agent. Changer de conversation ou recharger la page la désactive.
 
-Pour que rien de votre projet ne sorte par ce biais :
-- Les recherches ne vont qu’au service de recherche choisi par l’administrateur (ou à la recherche propre au modèle) et font au plus 128 caractères.
-- Il ne lit que les adresses que vous avez écrites dans la conversation ou que ses recherches ont renvoyées, telles quelles ; il ne peut pas inventer d’adresse.
-- Il ne fait que lire : rien n’est téléversé ni envoyé.
+Une fois la recherche activée, l’agent IA peut chercher sur le web et lire des pages : les consignes aux auteurs actuelles d’une revue, les notes de version d’un paquet, une source pour vérifier une affirmation. Les modèles d’Anthropic, d’OpenAI et de ChatGPT utilisent leur propre recherche intégrée ; les autres, le service de recherche connecté par l’administrateur. Ses recherches et les pages lues apparaissent comme des étapes dans la conversation, et il indique de quelles pages vient une réponse.
 
-N’importe qui peut écrire une page web, qui peut contenir des instructions destinées à tromper l’agent IA. Tant que vous avez le web, les modifications de l’agent IA attendent donc toujours votre relecture, même en **Auto** ou **Accès complet**, et il ne supprime ni ne déplace de fichiers. Vos outils IA (MCP) gardent votre autorisation.
+Le service reçoit la requête. Évitez les données confidentielles. L’outil de recherche externe de ColTex limite les requêtes à 128 caractères.
+
+N’importe qui peut écrire une page web, qui peut contenir des instructions destinées à tromper l’agent IA. Si la recherche est active ou si la conversation contient des résultats web, vous devez vérifier les modifications manuellement. L’agent ne peut alors ni supprimer ni déplacer de fichiers. Vos outils IA (MCP) gardent votre autorisation.
 
 ## Modèles et réflexion
 
 - Choisissez le modèle en bas du panneau. Avec **Auto**, ColTex choisit un modèle léger ou puissant selon la question.
-- Pour les modèles capables de réfléchir, le niveau se règle dans le même sélecteur ; la ligne sous la zone de message l’indique.
+- Si vous choisissez un modèle manuellement, vous pouvez régler son niveau de réflexion dans le même menu si le modèle le permet. En mode **Auto**, l’administrateur définit le niveau pour chacun des trois rôles.
 
 ## Conversations et contexte
 
 - Les conversations sont enregistrées pour vous, par projet (les autres ne les voient jamais). **Nouvelle conversation** en démarre une autre ; **Conversations** liste les précédentes : ouvrez-les, renommez-les ou supprimez-les. Rouvrir une conversation la reprend là où elle s’était arrêtée ; un brouillon non appliqué n’est pas conservé, donc quitter une conversation qui en a un demande confirmation.
+- Dans **Conversations**, recherchez un titre. Survolez un trait à gauche pour lire la question, puis cliquez pour y accéder. Copiez un bloc de code ou la réponse finale entière.
+- Choisissez **Affichage** → **Agent seul**. Cliquez sur **Relecture** pour examiner les modifications en attente ou sur **Retour à l’éditeur** pour rétablir la vue précédente.
 - L’anneau sous la zone de message montre quelle part de la fenêtre de contexte du modèle la conversation utilise (p. ex. `12k / 200k`). Il devient orange à 70 % et rouge à 90 %.
-- Si votre groupe IA a une limite d’utilisation, une barre à côté montre ce que vous avez utilisé ce jour, cette semaine ou ce mois (survolez pour les détails). Une fois la limite atteinte, les messages attendent la période suivante. **Paramètres → Agent IA** affiche votre utilisation sur les 30 derniers jours et ce qui reste.
+- **Contexte** indique le volume utilisé et la capacité. Le total des jetons couvre la conversation. Le débit en tok/s, attente comprise, et le taux de succès du cache portent sur la dernière requête. Sur petit écran, touchez **Contexte**. Un tiret indique une donnée manquante.
+- Consultez le quota dans le menu du modèle et l’utilisation sur 7, 30 ou 90 jours dans **Paramètres** → **Agent**. Si le plafond est atteint, attendez la période suivante.
 - Tapez `/` dans la zone de message pour les commandes :
   - `/compact` : résume la conversation jusqu’ici et continue à partir du résumé, ce qui libère le contexte. Les messages restent visibles ; l’agent IA s’en souvient grâce au résumé.
   - `/new` : démarre une nouvelle conversation.
@@ -72,9 +76,9 @@ Un skill est un ensemble d’instructions pour une tâche que vous faites souven
 
 Des outils d’IA comme Claude Code, Codex, Cursor, VS Code (Copilot), Windsurf, Gemini CLI, Cline ou OpenCode peuvent travailler directement sur vos projets : les lister, lire leurs fichiers et y chercher, les modifier, compiler et lire le journal, consulter l’historique, et lire, ajouter des commentaires et y répondre. ColTex est pour eux un serveur MCP, avec une seule adresse pour tous vos projets ; l’outil indique le projet sur lequel il travaille.
 
-Dans **Paramètres → Agent IA**, sous **Vos outils d’IA (MCP)**, choisissez votre outil à gauche et suivez les trois étapes : l’adresse, un jeton (**Créer un jeton** ; il n’est affiché qu’une fois) et la configuration à copier, avec les deux déjà remplis. Tout autre outil qui se connecte à des serveurs MCP en HTTP avec un en-tête pour le jeton fonctionne aussi (**Autre**). Les applications qui n’acceptent que des serveurs se connectant via OAuth (comme les connecteurs personnalisés de Claude ou de ChatGPT) ne peuvent pas encore se connecter.
+Dans **Paramètres → Agent**, sous **Vos outils d’IA (MCP)**, choisissez votre outil à gauche et suivez les trois étapes : l’adresse, un jeton (**Créer un jeton** ; il n’est affiché qu’une fois) et la configuration à copier, avec les deux déjà remplis. Tout autre outil qui se connecte à des serveurs MCP en HTTP avec un en-tête pour le jeton fonctionne aussi (**Autre**). Les applications qui n’acceptent que des serveurs se connectant via OAuth (comme les connecteurs personnalisés de Claude ou de ChatGPT) ne peuvent pas encore se connecter.
 
-Ce que vos outils peuvent modifier suit votre autorisation dans **Paramètres → Agent IA** :
+Ce que vos outils peuvent modifier suit votre autorisation dans **Paramètres → Agent** :
 
 - **Manuel** (par défaut) : leurs modifications deviennent vos suggestions, que vous et vos collaborateurs acceptez ou refusez dans **Relecture**. Les nouveaux fichiers sont créés directement.
 - **Auto** : leurs modifications sont appliquées directement, comme les vôtres. Si le suivi des modifications est activé pour vous, ce sont malgré tout des suggestions.

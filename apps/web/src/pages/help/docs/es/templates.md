@@ -56,3 +56,22 @@ La lista es la misma que en **Nuevo proyecto**. Una plantilla integrada se escri
 - El título, los autores, las afiliaciones, el resumen, los paquetes y la bibliografía se reconstruyen en un **proyecto nuevo**, que después se compila. El original no cambia.
 - También se leen los artículos escritos con la plantilla `sn-jnl` de Springer Nature, igual que los de BMC, OUP y Elsevier CAS: autores con nombre y apellidos, afiliaciones, `\abstract{}` y resúmenes estructurados, palabras clave y la parte final con las declaraciones.
 - Un informe enumera lo que se cambió y lo que hay que revisar. Si la compilación tiene errores o el informe advertencias, **Abrir y corregir con IA** abre el nuevo proyecto con el agente de IA siguiendo el Skill integrado **template-conversion**: primero pregunta a qué revista o congreso vas a enviar, consulta sus normas actuales para autores, hace que el artículo compile y lo ajusta a esas normas sin cambiar lo que dice. Sus cambios esperan tu revisión.
+
+## Plantillas integradas por disciplina
+
+Salvo el artículo en blanco, todas traen un resumen, secciones de ejemplo y un `references.bib`, y compilan tal cual. Las clases son las oficiales que incluye TeX Live.
+
+| Campo | Plantillas |
+| --- | --- |
+| General | Artículo en blanco, Preprint de arXiv, Revista de Elsevier, Revista de Elsevier (autor–año), Revista de Elsevier (dos columnas), Revista CAS de Elsevier (dos columnas), Nature, Artículo de revisión, Comunicación breve |
+| Informática e ingeniería eléctrica | Congreso IEEE, Revista IEEE, Congreso de la IEEE Computer Society, Revista de la IEEE Computer Society, Revista de la IEEE Communications Society, Congreso ACM, Revista ACM, Envío a ACM (anónimo), Congreso ACM SIGPLAN, ACM Transactions on Graphics, Springer LNCS, Actas de PMLR |
+| Ingeniería | Congreso de la ASME, Revista de la ASCE, Artículo de congreso de la AIAA, Actas de SPIE |
+| Física | APS (REVTeX 4.2), Physical Review Letters, Revista de AIP, Journal of the Physical Society of Japan, Artículo de congreso JACoW |
+| Astronomía | Revistas de la AAS (AASTeX), Monthly Notices of the RAS |
+| Química | Artículo de revista de la ACS, Letter de la ACS |
+| Ciencias de la vida | Artículo de investigación en ciencias de la vida, Nota de aplicación en bioinformática |
+| Medicina | Informe de ensayo clínico, Protocolo de ensayo clínico, Estudio observacional, Estudio de precisión diagnóstica, Revisión sistemática y metaanálisis, Caso clínico, Carta de investigación médica, Revista Elsevier CAS, Revista de Oxford University Press |
+| Matemáticas y estadística | Artículo AMS, Actas de la AMS, Annals of Mathematics, Artículo de métodos estadísticos |
+| Economía | Artículo de economía (estilo AEA), Artículo de econometría |
+| Ciencias sociales y humanidades | Manuscrito APA 7, Diseño de revista APA 7, Trabajo de estudiante APA 7, Artículo de humanidades (notas Chicago), Ensayo literario (MLA), Artículo jurídico (OSCOLA) |
+| Tierra y medio ambiente | Artículo de geociencias (estilo AGU), Estudio de campo en ecología, Revista de Canadian Science Publishing |

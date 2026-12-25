@@ -19,7 +19,7 @@ Lệnh này hỏi ngôn ngữ và phiên bản TeX Live (dùng phím mũi tên; 
 | **standard** (mặc định) | khoảng 3 GB | khoảng 12 GB | 20 GB |
 | **full** (`--edition full`) | khoảng 8 GB | khoảng 23 GB | 35 GB |
 
-Cả hai đều có TeX Live đầy đủ và biên dịch như nhau, và tác tử AI dùng được với cả hai. Phiên bản standard không kèm tài liệu hướng dẫn và mã nguồn của các gói; phiên bản full có thêm chúng, và tác tử AI còn có thể đọc tài liệu hướng dẫn. Với phiên bản standard, nó trả lời dựa trên các tệp của gói và kiến thức của chính nó. Có thể chuyển đổi sau bằng `coltex edition full` hoặc `coltex edition standard`.
+Cả hai bản đều có cùng các gói TeX Live và tác nhân AI. Standard có các phông chữ phổ biến. Full bổ sung độ đậm Noto CJK, mã nguồn và tài liệu để tác nhân tra cứu. Chuyển bằng `coltex edition full` hoặc `coltex edition standard`.
 
 Truy cập từ xa (Tailscale, Cloudflare Tunnel) được bật sau khi cài, trong **Cài đặt → Mạng** (xem bên dưới). Khi cài bằng script, có thể dùng tùy chọn để thiết lập ngay trong lúc cài:
 
@@ -35,13 +35,20 @@ Sau đó quản lý bằng `coltex`:
 | --- | --- |
 | `coltex status` / `logs` | Trạng thái / nhật ký |
 | `coltex edition [standard\|full]` | Hiển thị hoặc chuyển phiên bản TeX Live (tải image trình biên dịch còn lại) |
+| `coltex set-port <PORT>` | Đổi cổng ColTex lắng nghe (tạo lại container server) |
 | `coltex update` | Cập nhật lên bản phát hành mới nhất, chỉ tải phần thay đổi (bản cập nhật hằng năm có TeX Live mới sẽ lâu hơn); dữ liệu và cài đặt được giữ nguyên |
+| `coltex check` | Kiểm tra cấu hình và dịch vụ |
+| `coltex recover` | Tiếp tục nâng cấp bị gián đoạn |
+| `coltex repair --dry-run` | Xem trước cách sửa mà không thay đổi gì |
+| `coltex repair valkey` | Chỉ làm theo hướng dẫn vận hành khi đã xác nhận lỗi AOF của Valkey |
 | `coltex stop` / `start` | Dừng / khởi động |
 | `coltex tailscale up` | Tham gia tailnet của bạn (in ra liên kết đăng nhập và mã QR) |
 | `coltex cloudflare quick` | Một địa chỉ Cloudflare công khai tạm thời |
 | `coltex cloudflare token` | Một Cloudflare tunnel với tên miền của riêng bạn (hỏi token) |
-| `coltex reset` | Xóa mọi thứ (tài khoản, dự án, cơ sở dữ liệu) và bắt đầu lại từ trang thiết lập; trước đó sẽ yêu cầu bạn gõ `reset` để xác nhận |
+| `coltex reset` | Xóa tài khoản cục bộ, dự án và cơ sở dữ liệu, giữ lại `.env`. Nhập `reset` để xác nhận |
 | `coltex uninstall` | Gỡ ColTex khỏi máy này: container, cơ sở dữ liệu, dữ liệu, image, lệnh `coltex` và thư mục của nó (Docker được giữ lại); trước đó sẽ yêu cầu bạn gõ `uninstall` để xác nhận |
+
+Đặt lại và gỡ cài đặt đều giữ nguyên các đối tượng S3 bên ngoài và bản sao lưu WebDAV.
 
 ## Đăng nhập từ bất kỳ địa chỉ nào
 
@@ -96,7 +103,7 @@ Nếu máy chủ đã chạy cloudflared cho một tunnel riêng của nó, hai 
 
 | Biến | Chức năng |
 | --- | --- |
-| `COLTEX_PORT` | Cổng, mặc định 3690 |
+| `COLTEX_PORT` | Cổng, mặc định 3690 (`coltex set-port <PORT>` đổi cổng) |
 | `COLTEX_URL` | Một địa chỉ công khai được đưa ra trong mọi liên kết, vd. `https://tex.example.org` |
 | `TRUSTED_ORIGINS` | Các địa chỉ khác mà việc đăng nhập chấp nhận, phân tách bằng dấu phẩy. Chỉ cần khi các trang và API ở những địa chỉ khác nhau |
 | `TRUST_PROXY` | Khi có reverse proxy phía trước (Caddy, Nginx): `uniquelocal` (proxy trong mạng riêng) hoặc `true`. Nếu không đặt, máy chủ coi proxy là người truy cập: mọi người dùng chung một địa chỉ, nên các lần đăng nhập thất bại của một người bị tính cho tất cả, và bản ghi đăng nhập hiển thị địa chỉ của proxy. Tailscale và Cloudflare Tunnel tích hợp sẵn không cần đặt gì ở đây |
@@ -108,7 +115,7 @@ Nếu máy chủ đã chạy cloudflared cho một tunnel riêng của nó, hai 
 
 | Cách triển khai | Thực hiện |
 | --- | --- |
-| Chỉ máy tính này | Mặc định: `http://localhost:3690` |
+| Chỉ máy này | Trên máy chủ, mở `http://localhost:3690`. Các máy trong mạng LAN cũng có thể truy cập cổng này. Để giới hạn truy cập ở máy này, đặt `COLTEX_BIND=127.0.0.1` trong `.env` rồi chạy `coltex start`. Tắt cả đường hầm và proxy ngược. |
 | Mạng LAN | Mở bằng địa chỉ LAN của máy chủ, vd. `http://192.168.1.20:3690`. Địa chỉ LAN có thể thay đổi; hãy đặt cố định một địa chỉ trong router để dùng lâu dài |
 | Tailscale | Xem phần Tailscale ở trên |
 | Cloudflare Tunnel | Xem phần Cloudflare Tunnel ở trên |

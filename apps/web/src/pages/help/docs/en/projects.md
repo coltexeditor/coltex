@@ -2,6 +2,10 @@
 
 ## The project list
 
+Press `/` to search by name, owner or tag. Combine words with spaces. Sort by name, owner or last edit in either view; this browser remembers the order. Right-click a row or card for the project menu. Hold `Shift` while ticking a checkbox to select a range. Only visible projects stay selected.
+
+From search, `↓` focuses the first project. Use the arrows to move, `Enter` to open, `Space` to select, `Esc` to clear the selection and `F2` to rename if you can edit.
+
 - **Workspace**: every project you own or are a member of; search, switch between list and cards, filter by owner.
 - **Shared with me**: projects other people invited you to.
 
@@ -25,3 +29,7 @@ Owners and editors rename a project with **Rename…** in its menu, or by clicki
 ## Copies
 
 **Make a copy** creates a new project of yours with all files and settings, but not the collaborators, history or comments. Viewers can make copies too.
+
+## Import a ZIP from Overleaf
+
+To bring a project over from Overleaf, choose **Download Source** there and **Import** the zip here (up to 200 MB). The main document is detected, and the compiler is Automatic too. Build files other editors leave behind (`.aux`, `.log`, `.synctex.gz` and the like) and folders such as `.vscode` are left out, as on Overleaf; `latexmkrc` and `.bbl` files are kept.

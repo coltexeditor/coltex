@@ -56,3 +56,22 @@
 - タイトル、著者、所属、要旨、パッケージ、参考文献は **新しいプロジェクト** に作り直され、その後コンパイルされます。元のプロジェクトはそのまま残ります。
 - Springer Nature の `sn-jnl` テンプレートで書かれた論文も読み取れます。BMC、OUP、Elsevier CAS も同様です。名と姓に分けて書かれた著者、所属、`\abstract{}` と構造化抄録、キーワード、巻末の宣言部分を読み取ります。
 - レポートには変更点と確認すべき点が並びます。ビルドにエラーがあるか、レポートに警告があれば、**開いて AI で修正** で新しいプロジェクトが開き、AI エージェントが組み込みの **template-conversion** Skill に従って作業します。まず投稿先のジャーナルや会議を尋ね、その最新の投稿規定を調べ、論文がビルドできるようにしてから、内容を変えずに規定に合わせます。変更はあなたの確認を待ちます。
+
+## 分野別の組み込みテンプレート
+
+白紙の article 以外は、要旨、例となるセクション、`references.bib` が付いていて、そのままビルドできます。クラスはどれも TeX Live に含まれる公式のものです。
+
+| 分野 | テンプレート |
+| --- | --- |
+| 一般 | 空の論文、arXiv プレプリント、Elsevier ジャーナル、Elsevier ジャーナル（著者–年）、Elsevier ジャーナル（2 段組）、Elsevier CAS ジャーナル（2 段組）、Nature、レビュー論文、短報 |
+| コンピュータ・電気電子工学 | IEEE 会議、IEEE ジャーナル、IEEE Computer Society 会議、IEEE Computer Society ジャーナル、IEEE Communications Society ジャーナル、ACM 会議、ACM ジャーナル、ACM 投稿（匿名）、ACM SIGPLAN 会議、ACM Transactions on Graphics、Springer LNCS、PMLR 会議録 |
+| 工学 | ASME 会議、ASCE ジャーナル、AIAA 会議論文、SPIE プロシーディングス |
+| 物理学 | APS (REVTeX 4.2)、Physical Review Letters、AIP ジャーナル、日本物理学会誌（JPSJ）、JACoW 会議論文 |
+| 天文学 | AAS ジャーナル（AASTeX）、Monthly Notices of the RAS |
+| 化学 | ACS ジャーナル論文、ACS レター |
+| 生命科学 | 生命科学の研究論文、バイオインフォマティクスのアプリケーションノート |
+| 医学 | 臨床試験報告、臨床試験プロトコル、観察研究、診断精度研究、システマティックレビューとメタアナリシス、症例報告、医学研究レター、Elsevier CAS ジャーナル、オックスフォード大学出版局のジャーナル |
+| 数学・統計学 | AMS 論文、AMS プロシーディングス、Annals of Mathematics、統計手法の論文 |
+| 経済学 | 経済学論文（AEA 形式）、計量経済学論文 |
+| 社会科学・人文学 | APA 7 原稿、APA 7 ジャーナルレイアウト、APA 7 学生レポート、人文学の論文（シカゴ注）、文学エッセイ（MLA）、法学論文（OSCOLA） |
+| 地球・環境 | 地球科学の論文（AGU 形式）、生態学の野外調査、Canadian Science Publishing のジャーナル |

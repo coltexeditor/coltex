@@ -1,11 +1,20 @@
 # Düzenleyici
 
+## Düzenleyici
+
+- **Üst**: proje adı, burada kimlerin olduğu, **Geçmiş** ve **Paylaş**.
+- **Sol çubuk**: sol paneli dosyalar, arama, kaynaklar, inceleme, sohbet ve Agent arasında değiştirir; klavye kısayolları ve proje ayarları çubuğun altındadır.
+- **Orta**: araç çubuğunda **Kod / Görsel** bulunan düzenleyici.
+- **Sağ**: **Yeniden derle**, PDF’te gösterme düğmesi, yeni pencerede açma ve indirme ile birlikte PDF.
+
 ## Kod ve görsel kip
 
 Araç çubuğundaki **Kod / Görsel**, nasıl düzenleyeceğinizi değiştirir; ikisi de aynı LaTeX kaynağını düzenler.
 
 - **Kod**: vurgulama, otomatik tamamlama ve parantez eşleştirmeyle kaynağın kendisi. İmleç matematik içindeyken dizilmiş denklem üstünde gösterilir (`Esc` gizler).
 - **Görsel**: başlıklar, kalın yazı, listeler, matematik, tablolar ve şekiller dizilmiş gibi görünür; imlecin bulunduğu yerde kaynak görünür. Metni okumak ve düzenlemek için uygundur.
+
+> Normal metinde PDF’de yeni bir paragraf başlatmak için Enter tuşuna iki kez basın.
 
 ## Araç çubuğu
 
@@ -43,12 +52,15 @@ Kes, kopyala, yapıştır, tümünü seç, sil, PDF’te göster ve yorum ekle. 
 
 `Mod+F` (veya `Mod+Shift+F` ya da araç çubuğunun arama düğmesi), seçili metni doldurarak soldaki **Ara** panelini açar. Panel, açık dosyanın eşleşmeleri önce gelecek şekilde tüm projede; düzenli ifadeler, büyük/küçük harf ve tam sözcük eşleştirmesiyle arar ve tek bir eşleşmeyi veya tümünü değiştirir. Tümünü değiştirmeden önce bir sürüm kaydedilir.
 
+Sonuçlar kesilmişse veya 1000’den fazla dosyayı kapsıyorsa tümünü değiştirmeden önce aramayı daraltın.
+
 ## Düzenleyici ayarları
 
 Sol çubuğun altındaki **Ayarlar**, ayarlarını soldaki kategorilerde toplar:
 
 - **Proje**: derleyici, ana belge, yazım denetimi dili (düzenleyiciler herkes için değiştirir) ve Git klonlama adresi;
 - **Görünüm**: yazı tipi boyutu, yazı tipi (eş aralıklı veya tırnaksız), satır yüksekliği, **Kod renkleri** (GitHub, Solarized, Monokai, Dracula, Nord, One Dark ve daha fazlası; yalnızca kod kipinde), içerik haritası;
+  - **Yazı tipi boyutu** — 10 ile 36 arasında tam sayı girin veya okları kullanın. Varsayılan 16 px değeridir.
 - **Düzenleme**: tuş atamaları (varsayılan, Vim veya Emacs) ve kod denetimi, denklem önizlemesi, parantezleri otomatik kapatma ve otomatik tamamlama için anahtarlar;
 - **Klavye kısayolları**: aşağıya bakın;
 - **İşlemler**: sözcük sayısı, kopyalama, Word'e aktarma, şablon dönüştürme, şablon olarak yayımlama.

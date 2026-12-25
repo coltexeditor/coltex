@@ -1,37 +1,37 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import type { SessionUser } from '@/lib/auth'
 import { t, useLocale } from '@/lib/i18n'
 import { DocView } from './doc-view'
+import { loadDoc } from './documents'
 import { helpSection, helpSections } from './nav'
-
-// The documentation is content, written per language (not keyed strings).
-const DOCS = import.meta.glob<string>('./docs/*/*.md', { query: '?raw', import: 'default' })
-
-async function loadDoc(locale: string, id: string): Promise<string> {
-  const load = DOCS[`./docs/${locale}/${id}.md`] ?? DOCS[`./docs/en/${id}.md`]
-  return load ? load() : ''
-}
 
 /** The help documentation (`#/help/<section>`), opened from the user menu. */
 export function HelpPage({ route, user }: { route: string; user: SessionUser }) {
   const locale = useLocale()
   const section = helpSection(route, user)
-  const sections = helpSections(user)
+  const sections = useMemo(() => helpSections({ role: user.role }), [user.role])
   const index = sections.findIndex(s => s.id === section.id)
   const prev = sections[index - 1]
   const next = sections[index + 1]
-  const [text, setText] = useState<string>()
+  const [text, setText] = useState<string | null>()
+  const [retry, setRetry] = useState(0)
 
   useEffect(() => {
     let cancelled = false
     setText(undefined)
-    void loadDoc(locale, section.id).then(doc => !cancelled && setText(doc))
+    void loadDoc(locale, section.id).then(doc => { if (!cancelled) setText(doc) })
+      .catch(() => { if (!cancelled) setText(null) })
     return () => {
       cancelled = true
     }
-  }, [locale, section.id])
+  }, [locale, section.id, retry])
+
+  if (text === null) {
+    return <div className="text-center"><Button variant="outline" onClick={() => setRetry(n => n + 1)}>{t('Try again')}</Button></div>
+  }
 
   if (text === undefined) {
     return (
@@ -47,24 +47,24 @@ export function HelpPage({ route, user }: { route: string; user: SessionUser }) 
   return (
     <DocView
       markdown={text}
+      chapter={section.id}
+      sections={sections}
       footer={
-        <nav className="mt-16 grid gap-3 border-t pt-8 sm:grid-cols-2">
-          {prev ? (
-            <a href={`#/help/${prev.id}`} className="group rounded-lg border p-4 transition-colors hover:border-primary/50 hover:bg-accent/40">
+        <nav className="mt-12 grid gap-3 border-t pt-6 sm:grid-cols-2 sm:gap-4">
+          {prev && (
+            <a href={`#/help/${prev.id}`} rel="prev" className="group min-w-0 rounded-lg border px-4 py-3.5 transition-colors hover:border-primary/50 hover:bg-primary/[0.035] focus-visible:outline-primary">
               <span className="flex items-center gap-1 text-xs text-muted-foreground">
                 <ChevronLeft className="size-3.5" /> {t('Previous section')}
               </span>
-              <span className="mt-1 block font-medium group-hover:text-primary">{t(prev.title)}</span>
+              <span className="mt-1 block font-medium text-primary">{t(prev.title)}</span>
             </a>
-          ) : (
-            <span />
           )}
           {next && (
-            <a href={`#/help/${next.id}`} className="group rounded-lg border p-4 text-right transition-colors hover:border-primary/50 hover:bg-accent/40">
+            <a href={`#/help/${next.id}`} rel="next" className="group min-w-0 rounded-lg border px-4 py-3.5 transition-colors hover:border-primary/50 hover:bg-primary/[0.035] focus-visible:outline-primary text-right sm:col-start-2">
               <span className="flex items-center justify-end gap-1 text-xs text-muted-foreground">
                 {t('Next section')} <ChevronRight className="size-3.5" />
               </span>
-              <span className="mt-1 block font-medium group-hover:text-primary">{t(next.title)}</span>
+              <span className="mt-1 block font-medium text-primary">{t(next.title)}</span>
             </a>
           )}
         </nav>

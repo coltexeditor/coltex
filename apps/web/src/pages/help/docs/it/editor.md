@@ -1,11 +1,20 @@
 # Editor
 
+## L’editor
+
+- **In alto**: il nome del progetto, chi è presente, **Cronologia** e **Condividi**.
+- **Barra a sinistra**: alterna il pannello di sinistra tra file, ricerca, bibliografia, revisione, chat e Agent; le scorciatoie da tastiera e le impostazioni del progetto sono in fondo.
+- **Al centro**: l’editor, con **Codice / Visuale** nella sua barra degli strumenti.
+- **A destra**: il PDF, con **Ricompila**, il pulsante per andare al PDF, l’apertura in una nuova finestra e il download.
+
 ## Modalità codice e visuale
 
 **Codice / Visuale** nella barra degli strumenti cambia il modo di modificare; entrambe le modalità modificano lo stesso sorgente LaTeX.
 
 - **Codice**: il sorgente vero e proprio, con evidenziazione, completamento automatico e abbinamento delle parentesi. Con il cursore in una formula, l’equazione composta viene mostrata sopra (`Esc` la nasconde).
 - **Visuale**: titoli, grassetto, elenchi, formule, tabelle e figure appaiono composti; il sorgente si vede dove si trova il cursore. Ideale per leggere e modificare il testo.
+
+> Nel testo normale, premi Invio due volte per iniziare un nuovo paragrafo nel PDF.
 
 ## Barra degli strumenti
 
@@ -43,12 +52,15 @@ Taglia, copia, incolla, seleziona tutto, elimina, vai al PDF e aggiungi un comme
 
 `Mod+F` (o `Mod+Shift+F`, o il pulsante di ricerca della barra degli strumenti) apre il pannello **Cerca** a sinistra con il testo selezionato già inserito. Cerca in tutto il progetto, prima le corrispondenze del file aperto, con espressioni regolari, distinzione tra maiuscole e minuscole e parola intera, e sostituisce una corrispondenza o tutte. Prima di sostituire tutto viene salvata una versione.
 
+Se i risultati sono troncati o riguardano più di 1000 file, restringi la ricerca prima di sostituire tutto.
+
 ## Impostazioni dell’editor
 
 **Impostazioni** in fondo alla barra a sinistra raggruppa le impostazioni in categorie sulla sinistra:
 
 - **Progetto**: compilatore, documento principale, lingua del controllo ortografico (le cambiano gli editor, per tutti) e l’indirizzo di clonazione Git;
 - **Aspetto**: dimensione del carattere, carattere (monospaziato o senza grazie), interlinea, **Colori del codice** (GitHub, Solarized, Monokai, Dracula, Nord, One Dark e altri, solo in modalità codice), percorso di navigazione;
+  - **Dimensione del carattere** — Inserisci un intero da 10 a 36 o usa le frecce. Il valore iniziale è 16 px.
 - **Modifica**: associazioni tasti (predefinite, Vim o Emacs) e interruttori per il controllo del codice, l’anteprima delle equazioni, la chiusura automatica delle parentesi e il completamento automatico;
 - **Scorciatoie da tastiera**: vedi sotto;
 - **Azioni**: conteggio parole, copia, esportazione in Word, conversione di modello, pubblicazione come modello.

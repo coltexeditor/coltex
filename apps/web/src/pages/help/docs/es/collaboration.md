@@ -27,11 +27,19 @@ El propietario puede compartir un proyecto con un grupo del que forma parte: en 
 
 ## Editar juntos
 
-Varias personas pueden editar el mismo archivo a la vez; cada cursor tiene su propio color y la cabecera muestra quién está conectado. Los cambios se sincronizan en tiempo real; no hay nada que guardar.
+Varias personas pueden editar el mismo archivo a la vez; cada cursor tiene su propio color y la cabecera muestra quién está conectado. Los cambios se sincronizan en tiempo real.
+
+## Guardado y recuperación
+
+Espera la confirmación de guardado antes de cerrar la pestaña. Déjala abierta mientras se guarda, se recupera la conexión o se verifican los cambios durante una actualización. En versiones antiguas sin cuenta atrás, deja de editar antes de actualizar.
+
+Vuelve a la misma dirección con el mismo navegador y cuenta. Si aparece una copia local, descárgala o descártala. Solo contiene texto sin confirmar y nunca sobrescribe automáticamente la versión del servidor. No siempre se crea. Caduca a las 24 horas y se elimina al cerrar sesión.
 
 ## Comentarios
 
-Selecciona texto y haz clic en el botón de comentario de la barra de herramientas (o pulsa `Mod+Alt+M`). Los comentarios están en el panel **Revisión** de la izquierda, donde puedes responderlos, editarlos y resolverlos. Escribe `@` para mencionar a alguien; recibirá una notificación.
+Selecciona el texto y pulsa **Añadir comentario** (`Mod+Alt+M`). En **Revisión**, pulsa la cita para volver al texto. En **Comentarios resueltos**, al pie, puedes reabrir los hilos.
+
+Los comentarios están en el panel **Revisión** de la izquierda, donde puedes responderlos, editarlos y resolverlos. Escribe `@` para mencionar a alguien; recibirá una notificación.
 
 ## Control de cambios
 
@@ -40,7 +48,7 @@ En el panel Revisión, activa el control de cambios para todos o para algunas pe
 - el texto eliminado aparece tachado y el texto nuevo resaltado;
 - los editores los **aceptan** o **rechazan**, uno a uno o todos a la vez; una decisión tomada por error se puede revertir con **Deshacer** en el mensaje que aparece a continuación (durante 15 minutos);
 - los cambios de los revisores siempre se registran; pueden **retirar** sus propias sugerencias en el panel;
-- tus propios errores: `Ctrl/Cmd+Z` deshace tus cambios registrados, y volver a escribir el texto que eliminaste, en el mismo sitio, lo restaura en lugar de añadir una sugerencia nueva;
+- tus propios errores: `Mod+Z` deshace tus cambios registrados, y volver a escribir el texto que eliminaste, en el mismo sitio, lo restaura en lugar de añadir una sugerencia nueva;
 - el PDF muestra el texto con las sugerencias incluidas.
 
 ## Chat

@@ -56,3 +56,22 @@ La liste est celle de **Nouveau projet**. Un modèle intégré est rempli selon 
 - Le titre, les auteurs, les affiliations, le résumé, les packages et la bibliographie sont reconstruits dans un **nouveau projet**, qui est ensuite compilé. L’original reste tel quel.
 - Les articles écrits avec le modèle `sn-jnl` de Springer Nature sont lus aussi, tout comme ceux de BMC, OUP et Elsevier CAS : auteurs avec prénom et nom, affiliations, `\abstract{}` et résumés structurés, mots-clés et la partie finale avec les déclarations.
 - Un rapport liste ce qui a été modifié et ce qu’il faut vérifier. Si la compilation a des erreurs ou le rapport des avertissements, **Ouvrir et corriger avec l’IA** ouvre le nouveau projet avec l’agent IA qui suit le Skill intégré **template-conversion** : il demande d’abord à quelle revue ou conférence vous soumettez, consulte ses consignes aux auteurs actuelles, fait compiler l’article et le met en conformité avec ces consignes sans changer ce qu’il dit. Ses modifications attendent votre relecture.
+
+## Modèles intégrés par discipline
+
+À part l’article vide, chacun comporte un résumé, des sections d’exemple et un `references.bib`, et compile tel quel. Les classes sont les classes officielles fournies avec TeX Live.
+
+| Domaine | Modèles |
+| --- | --- |
+| Général | Article vierge, Prépublication arXiv, Revue Elsevier, Revue Elsevier (auteur–année), Revue Elsevier (deux colonnes), Revue Elsevier CAS (deux colonnes), Nature, Article de synthèse, Communication courte |
+| Informatique et génie électrique | Conférence IEEE, Revue IEEE, Conférence de l’IEEE Computer Society, Revue de l’IEEE Computer Society, Revue de l’IEEE Communications Society, Conférence ACM, Revue ACM, Soumission ACM (anonyme), Conférence ACM SIGPLAN, ACM Transactions on Graphics, Springer LNCS, Actes PMLR |
+| Ingénierie | Conférence ASME, Revue ASCE, Article de conférence AIAA, Actes SPIE |
+| Physique | APS (REVTeX 4.2), Physical Review Letters, Revue AIP, Journal of the Physical Society of Japan, Article de conférence JACoW |
+| Astronomie | Revues de l’AAS (AASTeX), Monthly Notices of the RAS |
+| Chimie | Article de revue ACS, Letter ACS |
+| Sciences de la vie | Article de recherche en sciences de la vie, Note d’application en bio-informatique |
+| Médecine | Rapport d’essai clinique, Protocole d’essai clinique, Étude observationnelle, Étude de performance diagnostique, Revue systématique et méta-analyse, Cas clinique, Lettre de recherche médicale, Revue Elsevier CAS, Revue d’Oxford University Press |
+| Mathématiques et statistique | Article AMS, Actes de l’AMS, Annals of Mathematics, Article de méthodes statistiques |
+| Économie | Article d’économie (style AEA), Article d’économétrie |
+| Sciences sociales et humaines | Manuscrit APA 7, Mise en page de revue APA 7, Devoir étudiant APA 7, Article de sciences humaines (notes Chicago), Essai littéraire (MLA), Article de droit (OSCOLA) |
+| Terre et environnement | Article de géosciences (style AGU), Étude de terrain en écologie, Revue de Canadian Science Publishing |

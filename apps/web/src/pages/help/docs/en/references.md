@@ -6,6 +6,8 @@
 
 **Cite** lists every `.bib` entry in the project; search by author, title, year or key. Click an entry to insert `\cite{key}` at the cursor. Typing `\cite{` in the editor suggests keys too.
 
+Search by DOI or file name, filter duplicate keys or DOIs, and click a file and line to open the entry.
+
 ## Search and add
 
 On the **Add** tab, type a title, authors or keywords and press Enter or **Search**: ColTex searches Crossref (journals, proceedings, books) and arXiv (preprints) and lists what it finds, the best matches of each first. **+** adds a paper to the `.bib` file chosen under the field. A preprint arXiv knows the published version of is added by that version's DOI.

@@ -1,5 +1,7 @@
 # Derleme ve PDF
 
+**Yeniden derle** düğmesine tıklayın veya `Mod+S` / `Mod+Enter` tuşlarına basın. Otomatik derleme varsayılan olarak açıktır ve yazmaya ara verdiğinizde derler.
+
 ## Derleyici ve ana belge
 
 Proje ayarlarında **Derleyici** ve **Ana belge** bulunur:
@@ -13,7 +15,7 @@ Bir motor seçmek, algılama yapılmadan her seferinde onun kullanılmasını sa
 
 > Çince için `\usepackage[UTF8]{ctex}` yükleyin (veya `ctexart` sınıfını kullanın); Otomatik, XeLaTeX’e geçer. ctex olmadan Çince metin pdfLaTeX altında “Unicode character … not set up for use with LaTeX” hatasıyla başarısız olur.
 
-Ana belge, bir derlemenin başladığı dosyadır; proje ayarlarında **Ana belge** altından seçin.
+**Ana belge** için otomatik mod önce geçerli bir `% !TeX root` yönergesini, ardından etkin bağımsız belgeyi kullanır. Bir bölümü birden çok belge içeriyorsa aralarından önce projenin varsayılan belgesini, sonra `main.tex` dosyasını, en az klasör içeren yolu ve alfabetik sırayı tercih eder. Sabit seçim tüm proje için geçerlidir.
 
 Derlemeler, LaTeX’i, BibTeX/Biber’i ve dizinleri gerektiği kadar çalıştıran latexmk ile tam TeX Live kullanır. Yalıtılmış olarak, ağ erişimi olmadan çalışırlar ve shell escape kısıtlıdır.
 
@@ -30,11 +32,21 @@ Bunlar bu tarayıcıda proje başına saklanır.
 
 ## Günlükler
 
-**Günlükler** üzerindeki sayı hata sayısıdır. Günlük; hataları, uyarıları ve dizgi sorunlarını listeler:
+PDF’nin altındaki derleme durumu hata ve uyarı sayılarını gösterir. Hataları, uyarıları ve dizgi sorunlarını görmek için duruma tıklayın.
 
 - her biri LaTeX mesajıyla ve yaygın sorunlar için bir açıklamayla birlikte (örneğin eksik bir paket için eklenecek paketin adı verilir);
 - dosyasına ve satırına gitmek için birine tıklayın;
 - ham günlük de oradadır ve YZ hataları açıklayabilir veya düzeltebilir.
+
+İleti, komut veya `file.tex:42` ile arayın. Kaynak konumu olan eşleşmelerde Enter ile sonrakine, Shift+Enter ile öncekine gidin.
+
+**Derleme dosyaları** bölümünde bu derlemenin `output.aux` ve `output.bbl` gibi dosyalarını önizleyebilir, kopyalayabilir veya indirebilirsiniz.
+
+Günlükteki kullanılabilir derleme dosyası bağlantıları, ilgili satırı salt okunur önizlemede açar.
+
+Dosyaları tek tek veya bu derlemedeki tüm kullanılabilir dosyaları **ZIP** ile birlikte indirebilirsiniz. Önizleme ilk 2 MiB’ı yükler. İsterseniz sonraki bölümü veya dosyanın tamamını yükleyebilirsiniz. **Tümünü kopyala** önce dosyanın tamamını yükler. Önizlemede yüklenen metinde arama yapmak için `Mod+F` tuşlarına basın.
+
+Dergiye gönderirken BibTeX, `output.bbl` içinde bir `thebibliography` ortamı oluşturduysa makalenin bir kopyasında `\bibliography{…}` yerine bu ortamı yapıştırabilirsiniz. Bu yöntem Biber’ın `.bbl` biçimiyle çalışmaz.
 
 > Bir derleme başarısız olduğunda, son başarılı derlemenin PDF’i ekranda kalır.
 
@@ -44,9 +56,19 @@ Bunlar bu tarayıcıda proje başına saklanır.
 - **PDF → kaynak**: PDF’e çift tıklayın; düzenleyici dosyayı o satırda açar.
 - **PDF’teki bağlantılar**: atıflar, şekillere, tablolara, denklemlere ve bölümlere yapılan göndermeler ve içindekiler PDF’te ilgili yere gider (`hyperref` ile); web adresleri yeni sekmede açılır.
 
-## Yerleşim: düzenleyici, PDF veya ikisi
+## Yerleşim
 
-Görünüm anahtarı (PDF çubuğunun sağındaki dört küçük düğme), Overleaf’teki gibi **Yalnızca düzenleyici**, yan yana **Düzenleyici ve PDF** veya **Yalnızca PDF** gösterir; dördüncüsü PDF’i yeni bir pencerede açar. Bu tarayıcı seçimi hatırlar. Ayırıcıyı bir tarafa sonuna kadar sürüklemek de o bölmeyi gizler.
+Son dosyaları açmak veya yola göre aramak için `Mod+P` kullanın. Sekmeleri sürükleyerek sıralayın. Geri döndüğünüzde imleç ve kaydırma konumu korunur.
+
+Dosyayı 42. satırda açmak için `chapter.tex:42`, geçerli dosyada o satıra gitmek için `:42` yazın. Komut aramak için `>` yazın veya `Mod+K` ile komut paletini açın. `Mod+Alt+J` imlecin PDF’deki konumunu gösterir. Her düzenleyici sekmesi kendi PDF penceresini denetler.
+
+Sayfayı Enter ile onaylayın. − ve + ile yakınlaştırın veya yüzdeye tıklayıp ölçek seçin (**Genişliğe sığdır** / **Sayfaya sığdır**). Alt ve sağ çubukları sürükleyin. Büyüteçle PDF içinde arayın (`Enter` ileri, `Shift+Enter` geri). Günlükler ve derleme dosyaları PDF’in altında açılır.
+
+Yakınlaştırma menüsünde **İki sayfa yan yana** seçeneğini işaretleyin. Her pencere yeniden derlemeden sonra kendi görünümünü korur.
+
+PDF çubuğunun sağındaki görünüm menüsü, Overleaf’teki gibi **Yalnızca düzenleyici**, yan yana **Düzenleyici ve PDF** veya **Yalnızca PDF** gösterir. Bu tarayıcı seçimi hatırlar. Ayırıcıyı bir tarafa sonuna kadar sürüklemek de o bölmeyi gizler.
+
+**Görünüm** → **Yalnızca ajan** seçeneğini açın. Bekleyen değişiklikleri **İnceleme** ile inceleyin ve **Düzenleyiciye dön** ile önceki görünüme dönün.
 
 - Yalnızca düzenleyici gösterilirken **Yeniden derle** ve aynı anahtar düzenleyici araç çubuğunun sonundadır.
 - Düzenleyicideki **PDF’te göster**, gizliyse PDF’i gösterir.
@@ -54,10 +76,10 @@ Görünüm anahtarı (PDF çubuğunun sağındaki dört küçük düğme), Overl
 
 ## Ayrı pencerede PDF
 
-**PDF’i yeni pencerede aç** (görünüm anahtarının son düğmesi), PDF’i başka bir ekrana taşıyabileceğiniz ayrı bir pencerede açar:
+**PDF’i yeni pencerede aç** (görünüm menüsünde), PDF’i başka bir ekrana taşıyabileceğiniz ayrı bir pencerede açar:
 
 - Düzenleyici penceresi PDF bölmesini kaldırır ve düzenleyici pencereyi doldurur; **Yeniden derle** düzenleyici araç çubuğunun sonuna taşınır.
-- PDF penceresinde yeniden derleme, günlükler, PDF’te gösterme ve indirme bulunur. PDF’ine çift tıklamak, düzenleyici penceresinde kaynağa atlar.
+- PDF penceresinde yeniden derleme, derleme durumu, PDF’te gösterme ve indirme bulunur. PDF’ine çift tıklamak, düzenleyici penceresinde kaynağa atlar.
 - Düzenleyici araç çubuğundaki **PDF’i burada göster** veya pencereyi kapatmak PDF bölmesini geri getirir.
 
 ## İndirmeler

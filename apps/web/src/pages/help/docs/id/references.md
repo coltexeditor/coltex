@@ -6,6 +6,8 @@
 
 **Sitasi** menampilkan setiap entri `.bib` di proyek; cari berdasarkan penulis, judul, tahun, atau kunci. Klik sebuah entri untuk menyisipkan `\cite{key}` di posisi kursor. Mengetik `\cite{` di editor juga memunculkan saran kunci.
 
+Cari berdasarkan DOI atau nama berkas dan saring kunci atau DOI duplikat. Klik nama berkas dan nomor baris untuk membuka entri.
+
 ## Mencari dan menambahkan
 
 Di tab **Tambah**, ketik judul, penulis, atau kata kunci lalu tekan Enter atau **Cari**: ColTex mencari di Crossref (jurnal, prosiding, buku) dan arXiv (pracetak) lalu menampilkan hasilnya, dengan kecocokan terbaik dari masing-masing sumber di urutan teratas. **+** menambahkan makalah ke file `.bib` yang dipilih di bawah kolom isian. Pracetak yang versi terbitnya diketahui arXiv ditambahkan dengan DOI versi terbit tersebut.

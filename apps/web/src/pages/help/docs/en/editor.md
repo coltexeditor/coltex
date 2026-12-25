@@ -1,11 +1,20 @@
 # Editor
 
+## Editor layout
+
+- **Top**: the project name, who is here, **History** and **Share**.
+- **Left rail**: switches the left panel between files, search, references, review, chat and Agent; keyboard shortcuts and project settings are at its bottom.
+- **Middle**: the editor, with **Code / Visual** in its toolbar.
+- **Right**: the PDF, with **Recompile**, the go-to-PDF button, open in a new window and download.
+
 ## Code and visual mode
 
 **Code / Visual** in the toolbar switches how you edit; both edit the same LaTeX source.
 
 - **Code**: the source itself, with highlighting, autocomplete and bracket matching. With the cursor in maths, the typeset equation is shown above it (`Esc` hides it).
 - **Visual**: headings, bold, lists, maths, tables and figures look typeset; the source shows where the cursor is. Good for reading and editing text.
+
+> In normal text, press Enter twice to start a new paragraph in the PDF.
 
 ## Toolbar
 
@@ -43,12 +52,15 @@ Cut, copy, paste, select all, delete, go to PDF, and add a comment. On `\ref{…
 
 `Mod+F` (or `Mod+Shift+F`, or the toolbar's search button) opens the **Search** panel on the left with the selected text filled in. It searches the whole project with the open file's matches first, with regular expressions, case and whole-word matching, and replaces one match or all. A version is saved before replacing all.
 
+If results are truncated or span more than 1000 files, narrow the search before replacing all matches.
+
 ## Editor settings
 
 **Settings** at the bottom of the left rail groups its settings into categories on the left:
 
 - **Project**: compiler, main document, spell-check language (editors change them, for everyone), and the Git clone address;
 - **Appearance**: font size, font (monospace or sans-serif), line height, **Code colours** (GitHub, Solarized, Monokai, Dracula, Nord, One Dark and more, code mode only), breadcrumbs;
+  - **Font size** — Enter a whole number from 10 to 36 px or use the arrows. The default is 16 px.
 - **Editing**: keybindings (default, Vim or Emacs) and switches for the code check, equation preview, auto-close brackets and autocomplete;
 - **Keyboard shortcuts**: see below;
 - **Actions**: word count, copy, export to Word, template conversion, publishing as a template.
