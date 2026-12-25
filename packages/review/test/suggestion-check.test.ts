@@ -340,3 +340,65 @@ test('only plain text suggestions with independent deletion ownership are allowe
     assert.equal(baseText(doc), 'hello')
   }
 })
+
+test('independent reviewer deletions merge in either arrival order', () => {
+  for (const [text, length, offset] of [['a', 1, 0], ['abcd', 2, 1], ['aa', 1, 1]] as const) {
+    const initial = makeDoc(text)
+    const edits = [0, offset].map((start, i) => {
+      const peer = clientOf(initial)
+      applyTrackedEdits(peer, [{ fromA: start, toA: start + length, insert: '' }], String(i), i + 1)
+      return peer
+    })
+    for (const [first, last] of [[0, 1], [1, 0]] as const) {
+      const doc = clientOf(edits[first]!)
+      const update = diffOf(doc, edits[last]!)
+      assert.equal(checkSuggestionUpdate(doc, update, String(last), () => true), null)
+      Y.applyUpdate(doc, update)
+      assert.equal(changesMap(doc).size, 2)
+      assert.equal(baseText(doc), text)
+      const undo: DecisionUndo[] = []
+      rejectChanges(doc, [[...changesMap(edits[first]!).keys()][0]!], undefined, undo)
+      const start = last * offset
+      assert.equal(doc.getText(TEXT_KEY).toString(), text.slice(0, start) + text.slice(start + length))
+      assert.equal(undoDecision(doc, undo), 1)
+      assert.equal(doc.getText(TEXT_KEY).toString(), text.slice(offset + length))
+      rejectChanges(doc, 'all')
+      assert.equal(doc.getText(TEXT_KEY).toString(), text)
+      doc.destroy()
+    }
+    edits.forEach(peer => peer.destroy())
+    initial.destroy()
+  }
+})
+
+test('independent offline reviewer deletes of the same or overlapping characters survive decisions', () => {
+  for (const [length, offset] of [[1, 1], [2, 2]] as const) {
+    const doc = makeDoc('abcdef')
+    const peer = clientOf(doc)
+    applyTrackedEdits(doc, [{ fromA: 1, toA: 1 + length, insert: '' }], 'first', 1)
+    applyTrackedEdits(peer, [{ fromA: offset, toA: offset + length, insert: '' }], 'second', 2)
+    const update = diffOf(doc, peer)
+    assert.ok(checkSuggestionUpdate(doc, update, 'second', () => false))
+    const [claim] = changesMap(doc).keys()
+    const [proposed] = changesMap(peer).keys()
+    const item = changesMap(peer)._map.get(proposed!)!.id
+    assert.equal(checkSuggestionUpdate(doc, update, 'second', (_, start, end, id, record) =>
+      end > start && id === claim && record.client === item.client && record.clock === item.clock), null)
+    assert.equal(assertSame(doc, update, 'second'), null)
+    Y.applyUpdate(doc, update)
+    assert.equal(baseText(doc), 'abcdef')
+    for (const id of changesMap(doc).keys()) {
+      const copy = clientOf(doc)
+      const undo: DecisionUndo[] = []
+      rejectChanges(copy, [id], undefined, undo)
+      assert.equal(copy.getText(TEXT_KEY).length, 6 - length)
+      assert.equal(undoDecision(copy, undo), 1)
+      assert.equal(copy.getText(TEXT_KEY).toString(), doc.getText(TEXT_KEY).toString())
+      rejectChanges(copy, 'all')
+      assert.equal(copy.getText(TEXT_KEY).toString(), 'abcdef')
+      copy.destroy()
+    }
+    doc.destroy()
+    peer.destroy()
+  }
+})

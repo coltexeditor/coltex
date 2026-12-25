@@ -114,8 +114,9 @@ export class LinkedFileService {
     const row = await this.collab.mutate(projectId, async () => {
       if (source.kind !== 'url') await this.projects.requireAccess(source.projectId, userId, 'viewer')
       await verifyWriter(this.projects, projectId, userId)
+      await this.collab.checkReplacement(projectId, target, data)
       await this.store.writeFile(projectId, target, data)
-      if (isTextPath(target)) await this.collab.afterWrite(projectId, target, data.toString())
+      if (isTextPath(target)) await this.collab.afterWrite(projectId, target, data)
       const [created] = await this.db.insert(linkedFiles).values(values)
         .onConflictDoUpdate({ target: [linkedFiles.projectId, linkedFiles.path], set: values }).returning()
       return created!
@@ -209,10 +210,11 @@ export class LinkedFileService {
       if (changed) {
         if (source.kind !== 'url') await this.projects.requireAccess(source.projectId, userId, 'viewer')
         await verifyWriter(this.projects, projectId, userId)
+        await this.collab.checkReplacement(projectId, target, data)
         await this.store.writeFile(projectId, target, data)
         if (isTextPath(target)) {
           try {
-            await this.collab.afterWrite(projectId, target, data.toString(), local.toString())
+            await this.collab.afterWrite(projectId, target, data, local.toString())
           } catch (error) {
             if (error instanceof ConflictError) return { ...link, sync: 'conflict' }
             throw error

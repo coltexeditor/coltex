@@ -271,7 +271,9 @@ export const api = {
   readText: async (id: string, path: string, signal?: AbortSignal) => {
     const res = await fetch(filesUrl(id, path), { signal })
     if (!res.ok) throw new ApiError(res.status, `Failed to read ${path}`)
-    return res.text()
+    const bytes = await res.arrayBuffer()
+    try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes) }
+    catch { return undefined }
   },
 
   /** With `createOnly`, the server answers 409 instead of overwriting an existing file. */

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import type { CodeEditorHandle } from '../components/CodeEditor.tsx'
+import { toast } from 'sonner'
+import { t } from './i18n.ts'
 import { api } from './api.ts'
 import { useCollabDoc, type CollabUser } from './collab.ts'
 import { activeTab, closeTab, emptyTabs, moveBinaries, reconcile, reorder, visit, type FileTab } from './file-tabs.ts'
@@ -38,15 +40,21 @@ export function useFileTabs(projectId: string, socket: Parameters<typeof useColl
     if (!target) return
     const leaving = 'close' in target ? target.close === active?.path : target.file.path !== active?.path
     // Keep the provider attached until the server persists the last keystroke.
+    const warn = () => toast.warning(t('Save this file or download a copy before leaving. The current tab is still open.'), { id: 'tab-save' })
+    if (leaving && shared && (saveError || failed)) {
+      shared.cancelFlush()
+      setTarget(undefined)
+      warn()
+      return
+    }
     if (leaving && shared?.flush()) {
       const cancel = () => {
         shared.cancelFlush()
         setTarget(prev => prev === target ? undefined : prev)
       }
       const edited = (_: Uint8Array, origin: unknown) => { if (origin !== shared.provider) cancel() }
-      if (saveError || failed) { cancel(); return }
       shared.ydoc.on('update', edited)
-      const timer = setTimeout(cancel, 10_000)
+      const timer = setTimeout(() => { cancel(); warn() }, 10_000)
       return () => {
         clearTimeout(timer)
         shared.ydoc.off('update', edited)

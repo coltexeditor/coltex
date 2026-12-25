@@ -5,6 +5,7 @@ import { searchFiles, type SearchOptions, type SearchResult, type SearchWorkerRe
 type Corpus = {
   projectId: string
   version?: string
+  skippedEncoding?: string[]
   files: { path: string; content: string }[]
   revisions: Map<string, string | undefined>
 }
@@ -102,7 +103,7 @@ function searchInWorker(
 /** A search owns its timer, response and any pending replacement confirmation.
  * Changing an option invalidates all three before the next user interaction. */
 export function useProjectSearch(projectId: string, options: SearchOptions) {
-  const [result, setResult] = useState<SearchResult & { revisions: Corpus['revisions'] }>()
+  const [result, setResult] = useState<SearchResult & { revisions: Corpus['revisions']; skippedEncoding?: string[] }>()
   const [error, setError] = useState<string>()
   const [replacing, setReplacing] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -138,11 +139,11 @@ export function useProjectSearch(projectId: string, options: SearchOptions) {
         // Reuse revisions with their text, without cloning them into each worker message.
         const revisions = new Map(response.files.map(f => [f.path, f.revision]))
         const files = response.files.map(({ path, content }) => ({ path, content }))
-        corpus = { projectId, version: response.version, files, revisions }
+        corpus = { projectId, version: response.version, skippedEncoding: response.skippedEncoding, files, revisions }
         cache.current = corpus
       }
       const matched = await searchInWorker(corpus, options, signal, worker, id)
-      if (!signal.aborted) setResult({ ...matched, revisions: corpus.revisions })
+      if (!signal.aborted) setResult({ ...matched, revisions: corpus.revisions, skippedEncoding: corpus.skippedEncoding })
     } catch (e) {
       if (!signal.aborted) setError((e as Error).message)
     } finally {

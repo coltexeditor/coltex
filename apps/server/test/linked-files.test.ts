@@ -84,6 +84,26 @@ describe('linked files', () => {
     )
   })
 
+  test('link and refresh reject legacy bytes before replacing an open document', async () => {
+    const path = 'live.bib'
+    const source = { kind: 'project_file', projectId: other, path }
+    const link = () => api('POST', `/projects/${id}/linked-files`, admin, { path, source })
+    await t.store.writeFile(other, path, 'current')
+    assert.equal((await link()).statusCode, 201)
+    const docId = (await api('GET', `/projects/${id}/docs/resolve?path=${path}`, admin)).json().docId
+    const conn = await t.collab.hocuspocus.openDirectConnection(id + '/' + docId)
+    try {
+      await t.store.writeFile(other, path, Buffer.from([0xe9]))
+      for (const res of [await link(), await api('POST', `/projects/${id}/linked-files/refresh`, admin, { path })]) {
+        assert.equal(res.statusCode, 400, res.body)
+        assert.match(res.body, /UTF-8/)
+        assert.equal(conn.document!.getText('content').toString(), 'current')
+        assert.equal((await read(path))?.toString(), 'current')
+      }
+    } finally { await conn.disconnect() }
+    await api('DELETE', `/projects/${id}/files/${path}`, admin)
+  })
+
   test('automatic refresh checks source access and requires fresh consent for local edits', async () => {
     const put = (project: string, text: string) => api('PUT', `/projects/${project}/files/part.tex`, admin, text, 'text/plain')
     const status = async (cookie = admin) => (await api('GET', `/projects/${id}/linked-files/status?path=part.tex`, cookie)).json().status

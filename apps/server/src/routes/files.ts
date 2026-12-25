@@ -82,7 +82,7 @@ export const fileRoutes: FastifyPluginAsyncZod<Deps> = async (app, { projects, s
       const path = cleanPath(req.params['*'])
       await collab.mutate(id, async () => {
         await verifyWriter(projects, id, requireUser(req).id)
-        if (isTextPath(path) && Buffer.isBuffer(body) && !isUtf8(body) && !req.query.create) {
+        if (isTextPath(path) && Buffer.isBuffer(body) && !isUtf8(body)) {
           // Uploading a new legacy source is safe. A replacement may have
           // an open UTF-8 document that cannot represent the original bytes.
           await store.writeFile(id, path, body, { createOnly: true })
@@ -90,7 +90,7 @@ export const fileRoutes: FastifyPluginAsyncZod<Deps> = async (app, { projects, s
         }
         await store.writeFile(id, path, body, { createOnly: req.query.create })
         // Someone may have this file open: carry the new content into the live document.
-        await collab.afterWrite(id, path, body.toString())
+        await collab.afterWrite(id, path, body)
       })
       await projects.touch(id)
       await collab.treeChanged(id)
@@ -111,6 +111,7 @@ export const fileRoutes: FastifyPluginAsyncZod<Deps> = async (app, { projects, s
     await projects.requireAccess(id, requireUser(req).id, 'viewer')
     const paths = [...new Set(req.body.paths.map(cleanPath))]
     if (paths.some(path => !METADATA_SOURCE.test(path))) throw new BadRequestError('Expected LaTeX or bibliography sources')
+    const skippedEncoding: string[] = []
     const files: ProjectSources['files'] = []
     let remaining = METADATA_BATCH_BYTES
     await eachLimit(paths, 3, async (path, index) => {
@@ -120,13 +121,14 @@ export const fileRoutes: FastifyPluginAsyncZod<Deps> = async (app, { projects, s
         // Sizes can change after the client has grouped the files.
         if (bytes.length > remaining) return
         remaining -= bytes.length
+        if (!isUtf8(bytes)) { skippedEncoding.push(path); return }
         files[index] = { path, content: bytes.toString('utf8') }
       } catch (err) {
         if (!(err instanceof NotFoundError)) throw err
       }
     })
     reply.header('cache-control', 'no-store')
-    return { files: files.filter(Boolean) }
+    return { files: files.filter(Boolean), skippedEncoding: skippedEncoding.length ? skippedEncoding.sort() : undefined }
   })
 
   // The LaTeX sources as collaborators see them right now, for the word count
@@ -141,14 +143,17 @@ export const fileRoutes: FastifyPluginAsyncZod<Deps> = async (app, { projects, s
     const version = sourcesVersion(req.query.include, wanted)
     reply.header('cache-control', 'no-store')
     if (version && req.query.version === version) return { files: [], version, notModified: true }
+    const skippedEncoding: string[] = []
     const sources: ProjectSources['files'] = []
     await eachLimit(wanted, 6, async (file, index) => {
       if (reply.raw.destroyed) return
-      const content = (await store.readFile(id, file.path)).toString('utf8')
+      const bytes = await store.readFile(id, file.path)
+      if (!isUtf8(bytes)) { skippedEncoding.push(file.path); return }
+      const content = bytes.toString('utf8')
       const revision = req.query.include === 'text' ? searchRevision(content, file.version) : undefined
       sources[index] = { path: file.path, content, revision }
     })
-    return { files: sources, version }
+    return { files: sources.filter(Boolean), version, skippedEncoding: skippedEncoding.length ? skippedEncoding.sort() : undefined }
   })
 
   // Project-wide replace. The edits go into each file's live document (so open
@@ -171,6 +176,11 @@ export const fileRoutes: FastifyPluginAsyncZod<Deps> = async (app, { projects, s
       for (const file of req.body.files) {
         const path = cleanPath(file.path)
         if (!existing.has(path) || !isTextPath(path)) {
+          skipped.push(path)
+          continue
+        }
+        // A legacy source can also replace a search hit before the user confirms.
+        if (!isUtf8(await store.readFile(id, path))) {
           skipped.push(path)
           continue
         }

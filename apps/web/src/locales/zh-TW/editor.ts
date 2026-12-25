@@ -1,5 +1,7 @@
 // Chinese (Traditional) messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'Skipped non-UTF-8 files: {files}': '已略過非 UTF-8 檔案：{files}',
+  'Save this file or download a copy before leaving. The current tab is still open.': '目前的分頁仍開啟。離開前請儲存此檔案或下載副本。',
   'Unconfirmed edits in {path}. Download a copy before leaving.': '{path} 的變更尚未確認儲存。離開前請下載副本。',
   'Server storage is full.': '伺服器儲存空間已滿。',
   'Server storage is read-only.': '伺服器儲存空間為唯讀。',

@@ -10,8 +10,12 @@ const TEXT_EXTENSIONS = new Set([
 
 export const encodingError = 'This file is not UTF-8. Download the original and convert a copy to UTF-8 before editing.'
 
+export class TextEncodingError extends BadRequestError {
+  constructor() { super(encodingError) }
+}
+
 export function editableText(bytes: Buffer): string {
-  if (!isUtf8(bytes)) throw new BadRequestError(encodingError)
+  if (!isUtf8(bytes)) throw new TextEncodingError()
   return bytes.toString('utf8')
 }
 

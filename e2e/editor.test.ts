@@ -708,6 +708,40 @@ test('references locate duplicates and only Build files exposes the generated bi
   await page.close()
 })
 
+test('a failed save warns on switch and leaves the tab open until a fresh request', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  const base = new URL(url).origin
+  const { id } = await (await page.request.post(base + '/api/projects', { data: { name: 'Blocked switch' } })).json()
+  const root = base + '/api/projects/' + id + '/files/'
+  for (const name of ['main.tex', 'other.tex']) {
+    assert.equal((await page.request.put(root + name, { data: 'Original\n', headers: { 'content-type': 'text/plain' } })).status(), 204)
+  }
+  await page.goto(base + '/#/project/' + id)
+  await active(page, 'main.tex').waitFor()
+  const source = page.locator('.cm-content').first()
+  await source.click()
+  let full = true
+  const write = host.store.writeFile.bind(host.store)
+  t.mock.method(host.store, 'writeFile', async (...args: Parameters<typeof write>) => {
+    if (full && args[0] === id && args[1] === 'main.tex') throw Object.assign(new Error('full'), { code: 'ENOSPC' })
+    return write(args[0], args[1], args[2], args[3])
+  })
+  const other = page.locator('[data-tool=files]').getByRole('treeitem').filter({ hasText: 'other.tex' })
+  await page.keyboard.press('ControlOrMeta+End')
+  await page.keyboard.type('KEPT')
+  await page.getByText('Server storage is full.', { exact: true }).waitFor()
+  await other.click()
+  await page.locator('[data-sonner-toast]').filter({ hasText: 'The current tab is still open.' }).waitFor()
+  assert.equal(await active(page, 'main.tex').count(), 1)
+  full = false
+  await page.getByText('Saved', { exact: true }).waitFor()
+  assert.match((await host.store.readFile(id, 'main.tex')).toString(), /KEPT/)
+  assert.equal(await active(page, 'main.tex').count(), 1)
+  await other.click()
+  await active(page, 'other.tex').waitFor()
+})
+
 test('typing cancels a file switch while a save is blocked', async t => {
   const page = await context.newPage()
   t.after(() => page.close())
@@ -920,6 +954,26 @@ test('project search invalidates edits immediately and never replaces a truncate
   await page.getByText('Replaced 1 match').first().waitFor()
   assert.deepEqual(writes, [{ files: [{ path: 'chapter.tex', edits: [{ from: 4, to: 8, expected: 'term', insert: 'new' }] }] }])
   await page.close()
+})
+
+test('project search reports skipped encodings across cached searches', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  const base = new URL(url).origin
+  const { id } = await (await page.request.post(base + '/api/projects', { data: { name: 'Mixed sources' } })).json()
+  await host.store.writeFile(id, 'main.tex', 'healthy')
+  await host.store.writeFile(id, 'old.bib', Buffer.from([0x41, 0xe9]))
+  await page.goto(`${base}/#/project/${id}`)
+  await page.locator('.cm-content').first().waitFor()
+  await button(page, 'Search').click()
+  const query = page.getByPlaceholder('Search in project')
+  for (const term of ['healthy', '�']) {
+    await query.fill(term)
+    await query.press('Enter')
+    await page.getByText(term === 'healthy' ? /1 result · in 1 file/ : 'No results', { exact: true }).first().waitFor()
+    await page.getByText('Skipped non-UTF-8 files: old.bib').waitFor()
+  }
+  assert.deepEqual(await host.store.readFile(id, 'old.bib'), Buffer.from([0x41, 0xe9]))
 })
 
 test('project search reuses cached sources and refreshes them after edits and tree changes', async t => {

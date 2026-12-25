@@ -25,7 +25,7 @@ output.mkdir()
 (output / validation).mkdir(parents=True)
 (output / 'revision').write_text(tag if dirty else revision)
 for name in ['matrix.mjs', 'batch.sh', 'stage.sh', 'verify.mjs', 'hourly.mjs', 'expected.json']:
-    (output / name).write_text((source / name).read_text().replace('CANDIDATE_ID', tag))
+    (output / name).write_text((source / name).read_text().replace('CANDIDATE_ID', tag).replace('CANDIDATE_REVISION', revision if not dirty else tag))
 for name in ['compose-validation.yml', 'compose-cgroup-parent.yml', 'compose-review-gate.yml', 'review-gate.mjs', 'fake-webdav.ts']:
     shutil.copyfile(validation / name, output / validation / name)
 shutil.copyfile(validation / 'soak-evidence.ts', output / 'soak-evidence.ts')

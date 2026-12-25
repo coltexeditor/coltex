@@ -1,5 +1,7 @@
 // Russian messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'Skipped non-UTF-8 files: {files}': 'Пропущены файлы не в UTF-8: {files}',
+  'Save this file or download a copy before leaving. The current tab is still open.': 'Текущая вкладка остаётся открытой. Перед выходом сохраните файл или скачайте копию.',
   'Unconfirmed edits in {path}. Download a copy before leaving.': 'Сохранение изменений в {path} не подтверждено. Скачайте копию перед выходом.',
   'Server storage is full.': 'Хранилище сервера заполнено.',
   'Server storage is read-only.': 'Хранилище сервера доступно только для чтения.',

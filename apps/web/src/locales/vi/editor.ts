@@ -1,5 +1,7 @@
 // Vietnamese messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'Skipped non-UTF-8 files: {files}': 'Đã bỏ qua tệp không dùng UTF-8: {files}',
+  'Save this file or download a copy before leaving. The current tab is still open.': 'Thẻ hiện tại vẫn mở. Hãy lưu tệp hoặc tải một bản sao xuống trước khi rời đi.',
   'Unconfirmed edits in {path}. Download a copy before leaving.': 'Các thay đổi trong {path} chưa được xác nhận. Hãy tải bản sao xuống trước khi rời đi.',
   'Server storage is full.': 'Bộ nhớ máy chủ đã đầy.',
   'Server storage is read-only.': 'Bộ nhớ máy chủ ở chế độ chỉ đọc.',

@@ -109,12 +109,17 @@ test('incremental sources can swap a file with a nested directory in both direct
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'coltex-swap-'))
   t.after(() => fs.rm(root, { recursive: true, force: true }))
   const work = path.join(root, 'work')
-  for (const [index, name] of ['item', 'item/child/part.tex', 'item'].entries()) {
+  for (const [index, name] of ['item', 'item/child/part.tex', 'item', 'item/child/part.tex', 'other.tex', 'item'].entries()) {
     const source = path.join(root, String(index))
     await fs.mkdir(path.dirname(path.join(source, name)), { recursive: true })
     await fs.writeFile(path.join(source, name), String(index))
     await syncProject(source, work)
     assert.equal(await fs.readFile(path.join(work, name), 'utf8'), String(index))
+    if (name.endsWith('part.tex')) {
+      await fs.writeFile(path.join(work, 'item/child/part.aux'), 'old build')
+      await fs.writeFile(path.join(work, 'main.aux'), 'keep')
+    }
+    if (index >= 2) assert.equal(await fs.readFile(path.join(work, 'main.aux'), 'utf8'), 'keep')
   }
 })
 

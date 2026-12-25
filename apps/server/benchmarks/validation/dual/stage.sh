@@ -75,6 +75,8 @@ export POSTGRES_PASSWORD VALKEY_PASSWORD
 printf 'POSTGRES_PASSWORD=%s\nVALKEY_PASSWORD=%s\n' "$POSTGRES_PASSWORD" "$VALKEY_PASSWORD" >"$dir/credentials.private"
 printf '%s\n' "$project" >"$dir/project"
 date -u +%FT%TZ >"$dir/start"
+cp revision "$dir/revision"
+cp "$base/images.pinned" "$dir/images.pinned"
 cat /proc/sys/kernel/random/boot_id >"$dir/boot"
 printf '%s %s %s %s %s %s %s %s %s\n' "$role" "$stage" "$mode" "$cpus" "$mem" "$slots" "$seconds" "$release" "$ip" >"$dir/plan"
 printf '%s\n' "$dir" >"$base"/BLOCKED
@@ -89,6 +91,11 @@ finish() {
   if [[ -n $sampler ]]; then kill "$sampler" 2>/dev/null; wait "$sampler" 2>/dev/null; fi
   date -u +%FT%TZ >"$dir/end"
   echo "$rc" >"$dir/exit-code"
+  if [[ $rc = 0 ]]; then
+    node verify.mjs "$dir" "$stage" "$kind" "$seconds" "$release" "$profile" >>"$dir/check.log" 2>&1
+    rc=$?
+    if [[ $rc != 0 ]]; then echo "$rc" >"$dir/exit-code"; fi
+  fi
   if [[ $rc != 0 ]]; then
     echo "FAILED $stage (exit $rc). Keep stack $project and private evidence $dir." >&2
   else
@@ -178,7 +185,8 @@ kill -0 "$sampler"
 kill "$sampler"
 wait "$sampler" || [[ $? = 143 ]]
 sampler=''
-cmp /proc/sys/kernel/random/boot_id "$dir/boot"
+cat /proc/sys/kernel/random/boot_id >"$dir/boot-end"
+cmp "$dir/boot-end" "$dir/boot"
 runtime_images
 docker compose -p "$project" -f "$V/compose-validation.yml" exec -T valkey sh -ec   'export VALKEYCLI_AUTH="$VALKEY_PASSWORD"; valkey-cli --raw config get appendfsync' >"$dir/persistence"
 # Preserve an unhealthy instance before teardown, including startup errors.
@@ -193,7 +201,7 @@ if grep -Fq 'Bad file format reading the append only file' "$dir/queue.private";
 fi
 grep -Eq '^sha256:[0-9a-f]{64} 0 running$' "$dir/queue-state"
 docker exec "$queue" sh -ec 'VALKEYCLI_AUTH=$VALKEY_PASSWORD valkey-cli ping' | grep -qx PONG
-node verify.mjs "$dir" "$stage" "$kind" "$seconds" "$release" "$profile" >"$dir/check.log" 2>&1
+node verify.mjs "$dir" "$stage" "$kind" "$seconds" "$release" "$profile" --running >"$dir/check.log" 2>&1
 "${compose[@]}" logs --no-color --tail=250 >"$dir/services.private" 2>&1
 "${compose[@]}" down -v >"$dir/teardown.log" 2>&1
 if [[ -n $anchor ]]; then systemctl stop "$anchor"; fi

@@ -166,6 +166,36 @@ function contract(name: string, setup: () => Promise<{ store: ProjectStore; mirr
       await store.deleteProject(id)
     })
 
+    test('nested empty directories can become a file and back across repeated syncs', async () => {
+      const id = newId()
+      const dest = path.join(mirror, id, 'item')
+      await store.createProject(id, new Map([['main.tex', 'x']]), ['item/a/b', 'item/c'])
+      await store.syncForCompile(id)
+      assert.ok((await fs.stat(path.join(dest, 'a/b'))).isDirectory())
+      for (const legacy of [false, true]) {
+        if (legacy && store instanceof S3ProjectStore) {
+          const file = path.join(mirror, '..', 'manifests', id + '.json')
+          const entries = Object.entries(JSON.parse(await fs.readFile(file, 'utf8')))
+          await fs.writeFile(file, JSON.stringify(Object.fromEntries(entries.filter(([k]) => !k.endsWith('/')))))
+          await fs.writeFile(path.join(dest, 'untracked'), 'keep')
+        }
+        await store.deleteFolder(id, 'item')
+        await store.writeFile(id, 'item', 'file')
+        await store.syncForCompile(id)
+        await store.syncForCompile(id)
+        assert.equal(await fs.readFile(dest, 'utf8'), 'file')
+        if (legacy && store instanceof S3ProjectStore) {
+          const old = (await fs.readdir(mirror)).find(p => p.startsWith('.invalid-' + id + '-'))!
+          assert.equal(await fs.readFile(path.join(mirror, old, 'files/untracked'), 'utf8'), 'keep')
+        }
+        await store.deleteFile(id, 'item')
+        await store.createFolder(id, 'item/a/b')
+        await store.syncForCompile(id)
+        assert.ok((await fs.stat(path.join(dest, 'a/b'))).isDirectory())
+      }
+      await store.deleteProject(id)
+    })
+
     test('keeps the compiler’s copy in step', async () => {
       const id = newId()
       await store.createProject(id, new Map([['main.tex', 'v1'], ['old.tex', 'o'], ['d/x.tex', 'x']]))

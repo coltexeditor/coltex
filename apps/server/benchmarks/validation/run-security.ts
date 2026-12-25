@@ -312,6 +312,65 @@ async function main() {
   matrix.mcp = { noToken: noMcp.status, evilOrigin: evilMcp.status, evilBody: evilBody.slice(0, 120), goodStatus: goodMcp.status, goodTools: (() => { try { return JSON.parse(goodBody).result?.tools?.map((t: any) => t.name) } catch { return null } })() }
   // 11) WebSocket enforcement: viewer read-only, reviewer suggestion-only, live role downgrade/removal.
   const wsTokens: Record<string, any> = {}
+  {
+    const pid = await createProject(env, owner.jar, 'Duplicate deletion', { 'main.tex': 'abc' })
+    await addMember(env, owner, pid, reviewer, 'reviewer')
+    const file = await resolveDoc(env, owner.jar, pid, 'main.tex')
+    const author = await connectCollab(env, owner.cookie(), pid, file)
+    try {
+      applyTrackedEdits(author.doc, [{ fromA: 1, toA: 2, insert: '' }], owner.id, 1)
+      await waitFor(() => !author.provider.unsyncedChanges, 'owner deletion')
+      // Transport acknowledgement precedes the debounced file save.
+      await waitFor(async () => await readSource(env, owner.jar, pid, 'main.tex') === 'ac', 'owner deletion on disk')
+      const [original] = changesMap(author.doc).keys()
+      let reason = ''
+      const newcomer = await connectCollab(env, reviewer.cookie(), pid, file, { onClose: r => { reason = r } })
+      try {
+        const rec = [...changesMap(newcomer.doc).values()][0]!
+        changesMap(newcomer.doc).set('duplicate', { ...rec, userId: reviewer.id })
+        await waitFor(() => reason.startsWith('coltex/suggestion-refused'), 'duplicate refused')
+        const state = await json<any>(env, owner.jar, 'GET', '/projects/' + pid + '/review')
+        const stored = await readSource(env, owner.jar, pid, 'main.tex')
+        check('a copied deletion cannot take ownership after sync', changesMap(author.doc).size === 1 &&
+          state.changes.length === 1 && state.changes[0].id === original &&
+          author.text.toString() === 'ac' && stored === 'ac', { count: state.changes.length, stored })
+      } finally { await newcomer.close().catch(() => {}) }
+    } finally { await author.close() }
+  }
+  for (const mode of ['online', 'second tab', 'reload']) {
+    const pid = await createProject(env, owner.jar, 'Reviewer session ' + mode, { 'main.tex': 'abc' })
+    await addMember(env, owner, pid, reviewer, 'reviewer')
+    const file = await resolveDoc(env, owner.jar, pid, 'main.tex')
+    const author = await connectCollab(env, owner.cookie(), pid, file)
+    let reason = ''
+    const connect = () => connectCollab(env, reviewer.cookie(), pid, file, { onClose: r => { reason = r } })
+    const first = await connect()
+    let peer = first
+    try {
+      applyTrackedEdits(author.doc, [{ fromA: 1, toA: 2, insert: '' }], owner.id, 1)
+      await waitFor(() => first.text.toString() === 'ac', 'reviewer received owner deletion')
+      if (mode === 'reload') await first.close()
+      if (mode !== 'online') peer = await connect()
+      reason = ''
+      const [original] = changesMap(author.doc).keys()
+      const copy = new Y.Doc()
+      Y.applyUpdate(copy, Y.encodeStateAsUpdate(peer.doc))
+      const rec = changesMap(copy).get(original!)!
+      if (rec.type !== 'delete') throw Error('Expected deletion')
+      changesMap(copy).set('duplicate', { ...rec, userId: reviewer.id, created: { client: copy.clientID, clock: 0 } })
+      peer.provider.documentUpdateHandler(Y.encodeStateAsUpdate(copy, Y.encodeStateVector(peer.doc)), null)
+      await waitFor(() => reason.startsWith('coltex/suggestion-refused'), 'duplicate refused')
+      const single = changesMap(author.doc).size === 1
+      await json(env, owner.jar, 'POST', '/projects/' + pid + '/review/changes/reject', { docId: file, ids: [original] })
+      await waitFor(() => author.text.toString() === 'abc', 'owner rejection restored the text')
+      check('owner rejection restores text after duplicate refusal: ' + mode, single && !changesMap(author.doc).size &&
+        await readSource(env, owner.jar, pid, 'main.tex') === 'abc')
+    } finally {
+      await peer.close().catch(() => {})
+      if (peer !== first && mode !== 'reload') await first.close().catch(() => {})
+      await author.close()
+    }
+  }
   const viewerClient = await connectCollab(env, viewer.cookie(), projectId, docId)
   await waitFor(() => (viewerClient.provider as any).unsyncedChanges === 0, 'viewer ws initial', { timeoutMs: 10_000, intervalMs: 5 })
   viewerClient.doc.transact(() => viewerClient.text.insert(0, '% VIEWER_RAW_EDIT\n'))
@@ -492,7 +551,86 @@ async function main() {
     const user = await inviteUser(env, admin, email, password, { name: tag })
     return { user, email, password }
   }
+  {
+    const pid = await createProject(env, owner.jar, 'Search across encodings', { 'main.tex': 'search-needle', 'a.bib': Buffer.from([0xe9]) })
+    const key = await json<any>(env, owner.jar, 'POST', '/me/git-tokens', { name: 'mixed', uses: ['mcp'], projectIds: [pid] })
+    const res = await fetch(env.base + '/api/mcp', { method: 'POST', headers: { 'content-type': 'application/json',
+      origin: env.base, authorization: 'Bearer ' + key.token }, body: JSON.stringify({
+      jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'search', arguments: { project: pid, query: 'needle' } },
+    }) })
+    const result = (await res.json() as any).result
+    const text = result?.content?.[0]?.text ?? ''
+    check('mixed encoding search keeps hits and reports skipped sources', res.ok && !result?.isError &&
+      text.includes('main.tex:1: search-needle') && /Skipped 1 non-UTF-8 .*a\.bib/.test(text), { status: res.status })
+  }
   if (flags['review-gate'] === 'true') {
+    {
+      const files = ['a-delete.tex', 'b-edit.tex', 'c-edit.tex']
+      const pid = await createProject(env, owner.jar, 'Git rollback', Object.fromEntries(files.map(p => [p, p])))
+      const original = await resolveDoc(env, owner.jar, pid, files[0]!)
+      const key = await json<any>(env, owner.jar, 'POST', '/me/git-tokens', { name: 'batch', uses: ['git'], projectIds: [pid] })
+      const work = await fs.mkdtemp(path.join(env.dataDir, 'push-'))
+      const git = (...args: string[]) => execFileAsync('git', args, { cwd: work, timeout: 60000, env: {
+        PATH: process.env.PATH, HOME: work, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TERMINAL_PROMPT: '0',
+        GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'http.extraHeader', GIT_CONFIG_VALUE_0: 'Authorization: ' + basic('git', key.token),
+      } })
+      const marker = '/tmp/review-gate-' + pid + '.git'
+      try {
+        await git('clone', env.base + '/api/git/' + pid + '.git', '.')
+        const slot = path.join(work, 'b-edit.tex')
+        const push = async (message: string) => {
+          await git('add', '-A')
+          await git('-c', 'user.email=git@validation.test', '-c', 'user.name=Test', 'commit', '-m', message)
+          await git('push', 'origin', 'main')
+        }
+        await fs.unlink(slot)
+        await fs.mkdir(slot)
+        await fs.writeFile(path.join(slot, 'part.tex'), 'nested')
+        await docker(['exec', server, 'touch', marker + '.armed'])
+        await push('nested')
+        await docker(['exec', server, 'test', '-e', marker + '.observed'])
+        const ref = (await git('ls-remote', 'origin', 'refs/heads/main')).stdout.split(/\s/)[0]
+        check('committed Git push survives a deferred post-push sync', ref === (await git('rev-parse', 'HEAD')).stdout.trim() &&
+          await readSource(env, owner.jar, pid, 'b-edit.tex/part.tex') === 'nested')
+        await fs.unlink(path.join(slot, 'part.tex'))
+        await fs.rmdir(slot)
+        await fs.writeFile(slot, 'b-edit.tex')
+        await push('flat')
+        check('Git swaps a file and a directory in both directions', await readSource(env, owner.jar, pid, 'b-edit.tex') === 'b-edit.tex')
+        const before = (await git('rev-parse', 'HEAD')).stdout.trim()
+        await fs.unlink(path.join(work, files[0]!))
+        for (const p of files.slice(1)) await fs.writeFile(path.join(work, p), 'changed')
+        await git('-c', 'user.email=git@validation.test', '-c', 'user.name=Test', 'commit', '-am', 'batch')
+        await docker(['exec', server, 'touch', marker])
+        const refused = git('push', 'origin', 'main').then(() => false, () => true)
+        try {
+          await waitFor(async () => (await docker(['exec', server, 'test', '-e', marker + '.held'], { allowFailure: true })).code === 0,
+            'first Git write')
+          if ((await statusOf(owner, 'DELETE', '/me/git-tokens/' + key.id)).status !== 204) throw Error('Git token revocation failed')
+        } finally { await docker(['exec', server, 'rm', marker]) }
+        const failed = await refused
+        const current = await Promise.all(files.map(p => readSource(env, owner.jar, pid, p)))
+        const repo = path.join(env.dataDir, 'data/git-bridge', pid + '.git')
+        const head = await git('-c', 'safe.directory=' + repo, '--git-dir', repo, 'rev-parse', 'refs/heads/main')
+        check('revoking a multi-file Git push rolls back files identity and ref', failed && current.every((s, i) => s === files[i]) &&
+          head.stdout.trim() === before && original === await resolveDoc(env, owner.jar, pid, files[0]!), { failed, current })
+
+        // Retry the same batch with a valid credential but an unavailable restore path.
+        key.token = (await json<any>(env, owner.jar, 'POST', '/me/git-tokens', { name: 'partial', uses: ['git'], projectIds: [pid] })).token
+        await docker(['exec', server, 'touch', marker + '.partial'])
+        const partial = await git('push', 'origin', 'main').then(() => false, () => true)
+        await docker(['exec', server, 'rm', marker + '.partial'])
+        const logs = await docker(['logs', '--tail', '250', server])
+        const diagnostic = (logs.stderr + logs.stdout).split('Bulk change rollback incomplete {').at(-1)?.split('}')[0] ?? ''
+        const snapshot = /snapshot: '([a-f0-9]{40})'/.exec(diagnostic)?.[1]
+        const history = path.join(env.dataDir, 'data/history', pid + '.git')
+        const saved = snapshot && await git('-c', 'safe.directory=' + history, '--git-dir', history, 'show', snapshot + ':b-edit.tex')
+        check('incomplete Git rollback identifies a readable recovery snapshot', partial && diagnostic.includes(pid) &&
+          diagnostic.includes('failedRestores: 1') && !!saved && saved.stdout === 'b-edit.tex' &&
+          await readSource(env, owner.jar, pid, 'a-delete.tex') === 'a-delete.tex' &&
+          await readSource(env, owner.jar, pid, 'b-edit.tex') === 'changed')
+      } finally { await fs.rm(work, { recursive: true, force: true }) }
+    }
     for (const mode of ['remove', 'suspend', 'upgrade', 'downgrade'] as const) {
       const changingRole = mode === 'upgrade' || mode === 'downgrade'
       const who = (await freshAccount('gate-' + mode)).user

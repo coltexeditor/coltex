@@ -60,6 +60,7 @@ export function WordCountDialog({
   open: boolean
   onOpenChange: (open: boolean) => void
 }) {
+  const [skipped, setSkipped] = useState<string[]>([])
   const [data, setData] = useState<{ counts: WordCountData; file: string }>()
   const [error, setError] = useState<string>()
   const [included, setIncluded] = useState(readIncluded)
@@ -67,12 +68,14 @@ export function WordCountDialog({
   useEffect(() => {
     if (!open) return
     let cancelled = false
+    setSkipped([])
     setData(undefined)
     setError(undefined)
     api
       .projectSources(projectId)
-      .then(({ files }) => {
+      .then(({ files, skippedEncoding }) => {
         if (cancelled) return
+        setSkipped(skippedEncoding ?? [])
         const sources = new Map(files.map(f => [f.path, f.content]))
         const openContent = openPath ? sources.get(openPath) : undefined
         const file = openPath && openContent !== undefined && isMainFile(openContent) ? openPath : rootFile
@@ -107,6 +110,7 @@ export function WordCountDialog({
           <DialogTitle>{t('Word count')}</DialogTitle>
         </DialogHeader>
 
+        {skipped.length > 0 && <p className="break-words text-sm text-muted-foreground">{t('Skipped non-UTF-8 files: {files}', { files: skipped.join(', ') })}</p>}
         {error ? (
           <div className="flex items-start gap-2 rounded-md border border-destructive/20 bg-destructive/10 px-3 py-2 text-sm text-destructive">
             <CircleAlert className="mt-0.5 size-4 shrink-0" />

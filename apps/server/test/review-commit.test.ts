@@ -4,6 +4,7 @@ import path from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { setTimeout as wait } from 'node:timers/promises'
 import { connectCollab, valEnv, waitFor } from '../benchmarks/validation/lib.ts'
+import { HocuspocusProvider } from '@hocuspocus/provider'
 import { hash } from '@node-rs/argon2'
 import * as Y from 'yjs'
 import { legacyUpdates } from '../../../packages/review/test/legacy-updates.ts'
@@ -62,6 +63,62 @@ describe('review commit boundaries', () => {
       async close() { for (const { conn } of files) await conn.disconnect() },
     }
   }
+
+  for (const mode of ['offline', 'online', 'second tab', 'reload']) test('reviewer deletion ownership on ' + mode, async ctx => {
+    const f = await fixture(0)
+    const root = '/projects/' + f.pid
+    await call(owner, 'PATCH', root + '/members/' + f.uid, { role: 'reviewer' })
+    await call(owner, 'PUT', root + '/files/main.tex', 'abc')
+    const docId = (await call(owner, 'GET', root + '/docs/resolve?path=main.tex')).json().docId
+    const address = app.app.server.address()
+    assert.ok(address && typeof address === 'object')
+    const env = valEnv({ httpPort: address.port })
+    const live = await connectCollab(env, owner, f.pid, docId)
+    ctx.after(() => live.close())
+    let reason = ''
+    const connect = () => connectCollab(env, f.editor, f.pid, docId, { onClose: r => { reason = r } })
+    const first = await connect()
+    const name = f.pid + '/' + docId
+    const branch = new Y.Doc()
+    Y.applyUpdate(branch, Y.encodeStateAsUpdate(first.doc))
+    const leave = async () => {
+      await first.close()
+      await waitFor(() => app.collab.hocuspocus.documents.get(name)?.getConnections().length === 1, 'disconnect')
+    }
+    if (mode === 'offline') await leave()
+    else ctx.after(() => first.close())
+    const del = [{ fromA: 1, toA: 2, insert: '' }]
+    applyTrackedEdits(live.doc, del, author, 1)
+    await waitFor(() => !live.provider.unsyncedChanges, 'first deletion')
+    const original = [...changesMap(live.doc).keys()][0]!
+    if (mode === 'offline') {
+      applyTrackedEdits(branch, del, f.uid, 2)
+      const provider = new HocuspocusProvider({ url: env.base.replace('http', 'ws') + '/api/collab', name, document: branch, token: f.editor })
+      ctx.after(() => provider.destroy())
+      await waitFor(() => changesMap(live.doc).size === 2, 'independent deletion', { timeoutMs: 4000 })
+    } else {
+      await waitFor(() => first.text.toString() === 'ac', 'first tab received deletion')
+      if (mode === 'reload') await leave()
+      const peer = mode === 'online' ? first : await connect()
+      if (peer !== first) ctx.after(() => peer.close())
+      reason = ''
+      // Exercise the server with a complete diff, including old tombstones.
+      const copy = new Y.Doc()
+      Y.applyUpdate(copy, Y.encodeStateAsUpdate(peer.doc))
+      const rec = changesMap(copy).get(original)!
+      assert.equal(rec.type, 'delete')
+      changesMap(copy).set('duplicate', { ...rec, userId: f.uid, created: { client: copy.clientID, clock: 0 } })
+      peer.provider.documentUpdateHandler(Y.encodeStateAsUpdate(copy, Y.encodeStateVector(peer.doc)), null)
+      await waitFor(() => reason.startsWith('coltex/suggestion-refused'), 'duplicate refused', { timeoutMs: 4000 })
+      assert.equal(changesMap(live.doc).size, 1)
+    }
+    assert.equal((await f.post('reject', { docId, ids: [original] }, owner)).statusCode, 200)
+    if (mode === 'offline') {
+      assert.equal((await app.store.readFile(f.pid, 'main.tex')).toString(), 'ac')
+      await f.post('reject', { docId }, owner)
+    }
+    assert.equal((await app.store.readFile(f.pid, 'main.tex')).toString(), 'abc')
+  })
 
   test('owner deletion can reclaim space with an unwritable pending edit', async ctx => {
     const f = await fixture()

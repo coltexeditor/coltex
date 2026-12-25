@@ -10,6 +10,7 @@ import type { CollabServer } from '../src/collab/server.ts'
 import type { ProjectStore } from '../src/storage/types.ts'
 import { Maintenance } from '../src/maintenance.ts'
 import { isPublicAddress } from '../src/projects/url-fetch.ts'
+import { Changeset } from '../src/ai/changeset.ts'
 import { searchFiles } from '../src/ai/tools.ts'
 
 const project = 'aaaa22223333'
@@ -104,6 +105,23 @@ test('linked files reject special IPv6 address forms and retain proxy support', 
     assert.equal(isPublicAddress(addr), false, addr)
   }
   assert.ok(isPublicAddress('198.18.0.1'))
+})
+
+test('assistant search skips only bad encodings and still reports matches and skipped paths', async () => {
+  const cs = new Changeset(project, {
+    async readFile(_id: string, p: string) {
+      if (p === 'io.tex') throw new Error('I/O failure')
+      return p === 'legacy.bib' ? Buffer.from([0xe9]) : Buffer.from('needle')
+    },
+  } as unknown as ProjectStore)
+  const read = (p: string) => cs.read(p)
+  for (const regex of [false, true]) {
+    const result = await searchFiles(['legacy.bib', 'main.tex'], read, { query: 'needle', regex })
+    assert.match(result, /main.tex:1: needle/)
+    assert.match(result, /Skipped 1 non-UTF-8 .*legacy.bib/)
+    await assert.rejects(searchFiles(['io.tex'], read, { query: 'needle', regex }), /I\/O failure/)
+  }
+  await assert.rejects(read('legacy.bib'), /not UTF-8/)
 })
 
 test('regular expression search reports syntax errors and bounds worker input', async () => {

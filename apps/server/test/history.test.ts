@@ -272,6 +272,106 @@ describe('version history', () => {
     assert.deepEqual([...entries.keys()], ['main.tex'])
   })
 
+  test('a legacy version cannot overwrite a live text document through restore or revert', async () => {
+    const raw = Buffer.from([0xe9, 10])
+    const paths = ['first.tex', 'legacy.bib']
+    await put('first.tex', 'old')
+    assert.equal((await put('legacy.bib', raw)).statusCode, 204)
+    const [legacy] = await versions()
+    await put('first.tex', 'new')
+    await put('legacy.bib', 'current')
+    const [current] = await versions()
+    const docId = (await api('GET', '/docs/resolve?path=legacy.bib', owner)).json().docId
+    const name = `${projectId}/${docId}`
+    const url = `ws://127.0.0.1:${(t.app.server.address() as AddressInfo).port}/api/collab`
+    const provider = new HocuspocusProvider({ url, name, document: new Y.Doc(), token: owner })
+    const restore = () => api('POST', `/history/${legacy!.id}/restore`, owner, { paths })
+    try {
+      await waitFor(() => provider.isSynced, 'open valid text')
+      for (const result of [await restore(), await api('POST', `/history/${current!.id}/revert`, owner)]) {
+        assert.equal(result.statusCode, 400, result.body)
+        assert.match(result.body, /UTF-8/)
+        assert.equal(await read('first.tex'), 'new')
+        assert.equal(await read('legacy.bib'), 'current')
+        assert.equal(provider.document.getText('content').toString(), 'current')
+      }
+    } finally { provider.destroy() }
+    await waitFor(() => !t.collab.hocuspocus.documents.has(name), 'unload valid text')
+    assert.equal((await restore()).statusCode, 200)
+    assert.deepEqual(await t.store.readFile(projectId, 'legacy.bib'), raw)
+  })
+
+  test('restore and revert exchange files and nested folders without removing unrelated children', async () => {
+    const file = 'shape'
+    const child = 'shape/sub/main.tex'
+    await put(file, 'flat')
+    const [flat] = await versions()
+    await api('DELETE', '/files/' + file, owner)
+    await put(child, 'nested')
+    const [nested] = await versions()
+    const restore = (id: string) => api('POST', `/history/${id}/restore`, owner, {})
+    const revert = (id: string) => api('POST', `/history/${id}/revert`, owner)
+    await put('shape/keep.tex', 'unrelated')
+    assert.equal((await revert(nested!.id)).statusCode, 409)
+    assert.equal(await read('shape/keep.tex'), 'unrelated')
+    assert.equal(await read(child), 'nested')
+    await api('DELETE', '/files/shape/keep.tex', owner)
+    await t.store.createFolder(projectId, 'shape/empty')
+    assert.equal((await restore(flat!.id)).statusCode, 409)
+    assert.ok((await t.store.listTree(projectId)).folders.includes('shape/empty'))
+    await t.store.deleteFolder(projectId, 'shape/empty')
+    const first = await revert(nested!.id)
+    assert.equal(first.statusCode, 200, first.body)
+    assert.equal(await read(file), 'flat')
+    const undo = await revert(first.json().versionId)
+    assert.equal(undo.statusCode, 200, undo.body)
+    assert.equal(await read(child), 'nested')
+    assert.equal((await restore(flat!.id)).statusCode, 200)
+    assert.equal(await read(file), 'flat')
+    assert.equal((await restore(nested!.id)).statusCode, 200)
+    assert.equal(await read(child), 'nested')
+  })
+
+  for (const flat of [true, false]) test('rollback restores path topology: flat=' + flat, async ctx => {
+    const from = flat ? 'slot' : 'slot/deep/sub/file.tex'
+    const to = flat ? 'slot/deep/sub/file.tex' : 'slot'
+    await put(from, 'original')
+    const write = t.store.writeFile.bind(t.store)
+    ctx.mock.method(t.store, 'writeFile', async (...args: Parameters<typeof write>) => {
+      if (args[1] === 'last.tex') throw new Error('late write failure')
+      await write(args[0], args[1], args[2], args[3])
+    })
+    const before = await t.store.listTree(projectId)
+    await assert.rejects(t.collab.mutate(projectId, () => t.history.applyFiles(t.collab, projectId, 'test', [
+      { kind: 'write', path: to, content: Buffer.from('new') },
+      { kind: 'delete', path: from },
+      { kind: 'write', path: 'last.tex', content: Buffer.from('last') },
+    ], async () => {}), true), /late write failure/)
+    assert.equal(await read(from), 'original')
+    const after = await t.store.listTree(projectId)
+    assert.deepEqual(after.folders, before.folders)
+    assert.deepEqual(after.files.map(f => f.path), before.files.map(f => f.path))
+    await t.store.deleteFile(projectId, from)
+  })
+
+  test('incomplete rollback identifies the recovery snapshot and continues restoring siblings', async ctx => {
+    for (const p of ['one', 'two']) await put(p, 'old')
+    const log = ctx.mock.method(console, 'error', () => {})
+    const write = t.store.writeFile.bind(t.store)
+    ctx.mock.method(t.store, 'writeFile', async (...args: Parameters<typeof write>) => {
+      if (args[1] === 'stop' || (args[1] === 'two' && String(args[2]) === 'old')) throw new Error('device unavailable')
+      await write(args[0], args[1], args[2], args[3])
+    })
+    await assert.rejects(t.collab.mutate(projectId, () => t.history.applyFiles(t.collab, projectId, 'test',
+      ['one', 'two', 'stop'].map(path => ({ kind: 'write', path, content: Buffer.from('new') })), async () => {}), true),
+    (error: AggregateError) => error instanceof AggregateError && error.errors.length === 2)
+    const diagnostic = log.mock.calls.find(c => c.arguments[0] === 'Bulk change rollback incomplete')?.arguments[1]
+    assert.equal(diagnostic.projectId, projectId)
+    assert.equal(diagnostic.failedRestores, 1)
+    assert.equal((await t.snapshots.readFile(projectId, diagnostic.snapshot, 'two'))?.toString(), 'old')
+    assert.equal(await read('one'), 'old')
+  })
+
   test('a failed second write restores both preimages', async ctx => {
     const files = ['rollback-a.tex', 'rollback-b.tex']
     for (const path of files) await put(path, 'old')

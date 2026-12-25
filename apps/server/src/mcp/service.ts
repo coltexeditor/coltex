@@ -13,7 +13,7 @@ import { BadRequestError, ForbiddenError, HttpError, NotFoundError } from '../er
 import { grantReaches, type TokenGrant } from '../gitbridge/service.ts'
 import { deletePath, movePath } from '../projects/file-ops.ts'
 import { buildProject } from '../routes/compile.ts'
-import { cleanPath, isTextPath } from '../storage/paths.ts'
+import { cleanPath, editableText, isTextPath } from '../storage/paths.ts'
 
 /** Protocol versions this server speaks, newest first. */
 const PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05']
@@ -267,7 +267,7 @@ export class McpService {
   /** What collaborators see now, including edits not yet saved to disk. */
   private async readText(projectId: string, p: string): Promise<string> {
     if (!isTextPath(p)) throw new BadRequestError(`${p} is not a text file`)
-    return (await this.deps.store.readFile(projectId, p)).toString('utf8')
+    return editableText(await this.deps.store.readFile(projectId, p))
   }
 
   /** Whether this person's edits are recorded as suggestions: always in manual mode, else when the project tracks them. */
@@ -414,7 +414,10 @@ export class McpService {
         readOnly: true,
         run: async (caller, args) => {
           await d.collab.flushProject(caller.projectId)
-          return searchFiles(await this.textFiles(caller.projectId), p => this.readText(caller.projectId, p).catch(() => undefined), args)
+          return searchFiles(await this.textFiles(caller.projectId), p => this.readText(caller.projectId, p).catch(err => {
+            if (!(err instanceof NotFoundError)) throw err
+            return undefined
+          }), args)
         },
       },
       {

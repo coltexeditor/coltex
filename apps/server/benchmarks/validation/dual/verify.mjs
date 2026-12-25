@@ -1,14 +1,28 @@
 import fs from 'node:fs'
 import { healthySoakCounters, journalHealthy, verifyServerHours } from './soak-evidence.ts'
 import assert from 'node:assert/strict'
-const [dir,stage,kind,seconds,release,profile] = process.argv.slice(2)
+const [dir,stage,kind,seconds,release,profile,mode] = process.argv.slice(2)
+assert(process.argv.length===8 || (process.argv.length===9 && mode==='--running'))
+const read=name=>fs.readFileSync(dir+'/'+name,'utf8').trim()
+const revision='CANDIDATE_REVISION'
+assert.match(revision,/^[0-9a-f]{40}$/)
+assert.equal(fs.readFileSync(new URL('./revision',import.meta.url),'utf8').trim(),revision)
+assert.equal(read('revision'),revision)
+const boot=read('boot')
+assert.match(boot,/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/)
+assert.equal(read('boot-end'),boot)
+if (!mode) {
+  assert.equal(read('exit-code'),'0')
+  assert(Date.parse(read('end'))>=Date.parse(read('start')))
+}
 const r=JSON.parse(fs.readFileSync(dir+'/result.json','utf8'))
 assert.equal(r.ok,true)
 import {stagePlan,checkHost} from './matrix.mjs'
 const spec=stagePlan(process.env.CT_ROLE,stage)
 assert.deepEqual([stage,kind,+seconds,+release],[profile,spec.kind,spec.seconds,spec.release])
+assert.equal(read('plan'),[spec.role,stage,spec.mode,spec.cpu,spec.gib,spec.slots,seconds,release,spec.ip].join(' '))
 const shared=spec.mode==='shared'
-const brief={role:spec.role,target:spec.ip,stage,kind,seconds:+seconds,release:+release,shared,ok:true}
+const brief={revision,boot,role:spec.role,target:spec.ip,stage,kind,seconds:+seconds,release:+release,shared,ok:true}
 const host=fs.readFileSync(dir+'/host.log','utf8').trim().split('\n')
 const stamps=host.map(line=>Date.parse(line.split(' ')[0]))
 assert(stamps.every((ts,i)=>Number.isFinite(ts) && (!i || (ts>stamps[i-1] && ts-stamps[i-1]<40000))), 'host gap')
@@ -19,6 +33,7 @@ assert(oom.length && oom.every(v=>Number.isFinite(v) && v===oom[0]), 'host OOM o
 const services=['server','compiler','postgres','valkey']
 const ids=services.map(service=>process.env['CT_'+service.toUpperCase()+'_ID'])
 assert(ids.every(id=>/^sha256:[0-9a-f]{64}$/.test(id)))
+assert.deepEqual(read('images.pinned').split('\n'),ids)
 const running=services.map((service,i)=>service+' '+ids[i]+' running 0')
 assert.deepEqual(fs.readFileSync(dir+'/runtime-images','utf8').trim().split('\n'),kind==='fixture'?[...running,...running]:running)
 assert.equal(fs.readFileSync(dir+'/queue-state','utf8').trim(),ids[3]+' 0 running')
@@ -130,5 +145,8 @@ if(kind==='capacity'){
     hours:Array.from({length:Math.ceil(seconds/3600)},(_,i)=>interval(3600*i,Math.min(+seconds,(i+1)*3600))),
     halfHours:r.halfHours,hostPeakBytes:Math.max(...live.map(s=>s.host.memoryCurrent))})
 }
-fs.writeFileSync(dir+'/summary.json',JSON.stringify(brief,null,2)+'\n',{mode:0o600,flag:'wx'})
-console.log('Verified',stage)
+// Online validation precedes teardown. Final verification also checks
+// the exit evidence and is repeatable without rewriting the summary.
+if (mode) fs.writeFileSync(dir+'/summary.json',JSON.stringify(brief,null,2)+'\n',{mode:0o600,flag:'wx'})
+else assert.deepEqual(JSON.parse(read('summary.json')), JSON.parse(JSON.stringify(brief)))
+console.log(mode ? 'Validated running stage' : 'Verified completed stage',stage)

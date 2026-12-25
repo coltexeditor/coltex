@@ -840,6 +840,8 @@ export const METADATA_BATCH_BYTES = 512 * 1024
 
 /** The project's LaTeX sources as collaborators currently see them (for the word count and search). */
 export const ProjectSources = z.object({
+  /** Paths omitted because the source bytes cannot be decoded losslessly. */
+  skippedEncoding: z.array(z.string()).optional(),
   files: z.array(z.object({
     path: z.string(),
     content: z.string(),

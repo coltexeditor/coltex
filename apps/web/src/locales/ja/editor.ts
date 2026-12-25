@@ -1,5 +1,7 @@
 // Japanese messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'Skipped non-UTF-8 files: {files}': 'UTF-8 以外のファイルをスキップしました: {files}',
+  'Save this file or download a copy before leaving. The current tab is still open.': '現在のタブは開いたままです。移動する前にファイルを保存するか、コピーをダウンロードしてください。',
   'Unconfirmed edits in {path}. Download a copy before leaving.': '{path} の変更は保存を確認できていません。移動する前にコピーをダウンロードしてください。',
   'Server storage is full.': 'サーバーの空き容量がありません。',
   'Server storage is read-only.': 'サーバーのストレージは読み取り専用です。',

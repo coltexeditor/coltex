@@ -1,5 +1,7 @@
 // Indonesian messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'Skipped non-UTF-8 files: {files}': 'File non-UTF-8 dilewati: {files}',
+  'Save this file or download a copy before leaving. The current tab is still open.': 'Tab saat ini masih terbuka. Simpan berkas atau unduh salinannya sebelum keluar.',
   'Unconfirmed edits in {path}. Download a copy before leaving.': 'Perubahan di {path} belum dikonfirmasi. Unduh salinan sebelum keluar.',
   'Server storage is full.': 'Penyimpanan server penuh.',
   'Server storage is read-only.': 'Penyimpanan server hanya dapat dibaca.',

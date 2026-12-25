@@ -23,7 +23,8 @@ export type RelPos = Record<string, unknown>
 // independent of Item splits, garbage collection and visible positions.
 type Span = { client: number; clock: number; length: number }
 export type InsertRecord = { spans?: Span[]; type: 'insert'; start: RelPos; end: RelPos; userId: string; ts: number }
-export type DeleteRecord = { spans?: Span[]; type: 'delete'; at: RelPos; text: string; userId: string; ts: number }
+// Bind a new deletion to its own Y.Map item. Old proposals remain readable.
+export type DeleteRecord = { created?: { client: number; clock: number }; spans?: Span[]; type: 'delete'; at: RelPos; text: string; userId: string; ts: number }
 export type ChangeRecord = InsertRecord | DeleteRecord
 export type AnchorRecord = { start: RelPos; end: RelPos }
 
@@ -1131,7 +1132,10 @@ export function applyTrackedEdits(doc: Y.Doc, edits: readonly TextEdit[], userId
           }
         }
         ytext.delete(at, e.toA - e.fromA)
-        for (const part of runs) map.set(newReviewId(), { type: 'delete', ...part, userId, ts: now })
+        for (const part of runs) {
+          const created = { client: doc.clientID, clock: Y.getState(doc.store, doc.clientID) }
+          map.set(newReviewId(), { type: 'delete', ...part, userId, ts: now, created })
+        }
       }
 
       // Typing back what you deleted, where it was, restores it instead of adding an insertion.
@@ -1190,7 +1194,8 @@ export function applyTrackedEdits(doc: Y.Doc, edits: readonly TextEdit[], userId
  * change records in that person's name. Returns why it is refused, or null.
  * `doc` itself is not modified.
  */
-export function checkSuggestionUpdate(doc: Y.Doc, update: Uint8Array, userId: string): string | null {
+export function checkSuggestionUpdate(doc: Y.Doc, update: Uint8Array, userId: string,
+  couldHaveSeen?: (client: number, clock: number, end: number, claim: string, record: Y.ID) => boolean): string | null {
   // Encode the server document once; the same bytes seed both the copy that
   // receives the update and, on a cache miss, the copy used to reject changes.
   const docState = Y.encodeStateAsUpdate(doc)
@@ -1231,7 +1236,8 @@ export function checkSuggestionUpdate(doc: Y.Doc, update: Uint8Array, userId: st
     const invalid = 'Reviewers can only submit plain text suggestions'
     if (after.store.pendingStructs || after.store.pendingDs || text._map.size ||
         [...after.share.keys()].some(k => k !== TEXT_KEY && k !== COMMENTS_KEY && k !== CHANGES_KEY)) return invalid
-    for (const item of Y.decodeUpdate(update).structs) {
+    const decoded = Y.decodeUpdate(update)
+    for (const item of decoded.structs) {
       if (item instanceof Y.Item && !(item.content instanceof Y.ContentString ||
           item.content instanceof Y.ContentAny || item.content instanceof Y.ContentDeleted)) return invalid
     }
@@ -1239,8 +1245,9 @@ export function checkSuggestionUpdate(doc: Y.Doc, update: Uint8Array, userId: st
       if (!item.deleted && !(item.content instanceof Y.ContentString)) return invalid
     }
     if (text.length !== text.toString().length || changesMap(after)._start || commentsMap(after)._start) return invalid
-    // Pre-existing concurrent deletes remain readable. A new record cannot
-    // claim a tombstone already held by a different active deletion.
+    // State-vector diffs include old tombstones too. Require a fresh map
+    // item, its own deletion ranges and (on the server) an earlier view
+    // of the shared characters. Two new claims in one update are invalid.
     const claims = new Map<number, { id: string; start: number; end: number }[]>()
     const spansOf = (rec: DeleteRecord) => {
       const anchor = Y.createRelativePositionFromJSON(rec.at).item
@@ -1264,7 +1271,16 @@ export function checkSuggestionUpdate(doc: Y.Doc, update: Uint8Array, userId: st
       if (!rec.at || typeof rec.text !== 'string' || !rec.text) return invalid
       for (const span of spansOf(rec)) {
         const list = claims.get(span.client) ?? []
-        if (list.some(c => c.id !== id && span.clock < c.end && span.clock + span.length > c.start)) return invalid
+        for (const claim of list) {
+          const start = Math.max(span.clock, claim.start)
+          const end = Math.min(span.clock + span.length, claim.end)
+          if (claim.id === id || start >= end) continue
+          const item = changesMap(after)._map.get(id)
+          if (!originals.has(claim.id) || originals.has(id) || !rec.spans || !item ||
+              rec.created?.client !== item.id.client || rec.created.clock !== item.id.clock ||
+              !decoded.ds.clients.get(span.client)?.some(d => d.clock <= span.clock && d.clock + d.len >= span.clock + span.length) ||
+              (couldHaveSeen && !couldHaveSeen(span.client, start, end, claim.id, item.id))) return invalid
+        }
         list.push({ id, start: span.clock, end: span.clock + span.length })
         claims.set(span.client, list)
       }

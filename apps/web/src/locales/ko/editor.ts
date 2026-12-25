@@ -1,5 +1,7 @@
 // Korean messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'Skipped non-UTF-8 files: {files}': 'UTF-8이 아닌 파일을 건너뛰었습니다: {files}',
+  'Save this file or download a copy before leaving. The current tab is still open.': '현재 탭은 열려 있습니다. 나가기 전에 파일을 저장하거나 사본을 다운로드하세요.',
   'Unconfirmed edits in {path}. Download a copy before leaving.': '{path}의 변경 사항이 저장되었는지 확인되지 않았습니다. 나가기 전에 사본을 다운로드하세요.',
   'Server storage is full.': '서버 저장 공간이 가득 찼습니다.',
   'Server storage is read-only.': '서버 저장소가 읽기 전용입니다.',

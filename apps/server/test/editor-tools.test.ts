@@ -149,6 +149,28 @@ describe('compile options, sources, spelling', () => {
     await t.app.inject({ method: 'DELETE', url, headers: { cookie: admin } })
   })
 
+  test('mixed encoding sources never expose replacement characters or break bulk edits', async ctx => {
+    const root = '/api/projects/' + id
+    const headers = { cookie: admin }
+    const bad = Buffer.from([0x61, 0xe9])
+    const paths = ['valid.tex', 'latin.tex', 'latin.bib']
+    ctx.after(async () => { for (const path of paths) await t.store.deleteFile(id, path) })
+    for (const path of paths) await t.store.writeFile(id, path, path === 'valid.tex' ? 'a正文' : bad)
+    for (const url of ['/sources/batch', '/sources?include=text', '/sources']) {
+      const res = await t.app.inject({ url: root + url, headers, ...(url.endsWith('batch') ? { method: 'POST' as const, payload: { paths } } : {}) })
+      assert.equal(res.statusCode, 200)
+      assert.deepEqual(res.json().skippedEncoding, url === '/sources' ? ['latin.tex'] : ['latin.bib', 'latin.tex'])
+      assert.ok(res.json().files.some((f: any) => f.content === 'a正文'))
+      assert.ok(!res.json().files.some((f: any) => f.path.startsWith('latin.')))
+    }
+    const res = await t.app.inject({ method: 'POST', url: root + '/replace', headers,
+      payload: { files: paths.map(path => ({ path, edits: [{ from: 0, to: 1, expected: 'a', insert: 'b' }] })) } })
+    assert.deepEqual(res.json(), { replaced: 1, skipped: paths.slice(1) })
+    await t.collab.flushProject(id)
+    assert.equal((await t.store.readFile(id, paths[0]!)).toString(), 'b正文')
+    for (const path of paths.slice(1)) assert.deepEqual(await t.store.readFile(id, path), bad)
+  })
+
   test('sources can include every searchable text file', async () => {
     const res = await t.app.inject({ method: 'GET', url: `/api/projects/${id}/sources?include=text`, headers: { cookie: admin } })
     const paths = (res.json().files as { path: string }[]).map(f => f.path).sort()

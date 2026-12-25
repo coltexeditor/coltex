@@ -22,6 +22,8 @@ function ancestors(p: string): string[] {
   return parts.slice(0, -1).map((_, i) => parts.slice(0, i + 1).join('/'))
 }
 
+// File keys hold ETags. A trailing slash is reserved for managed folders,
+// including explicit empty folders with no descendants in the inventory.
 type Manifest = Record<string, string>
 
 /**
@@ -192,6 +194,16 @@ export class S3ProjectStore implements ProjectStore {
     await this.s3.put(this.markerKey(id, clean), '')
   }
 
+  async removeEmptyFolder(id: string, p: string): Promise<void> {
+    const clean = cleanPath(p)
+    const marker = this.markerKey(id, clean)
+    const inside = await this.s3.list(this.folderKey(id, clean))
+    if (!inside.length) return
+    if (inside.some(o => o.key !== marker)) throw new ConflictError('Folder is not empty')
+    await this.keepParent(id, clean)
+    await this.s3.delete(marker)
+  }
+
   async deleteFolder(id: string, p: string): Promise<void> {
     const clean = cleanPath(p)
     const inside = await this.s3.list(this.folderKey(id, clean))
@@ -278,7 +290,8 @@ export class S3ProjectStore implements ProjectStore {
     try {
       const parsed: unknown = JSON.parse(data ?? 'null')
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) &&
-          Object.entries(parsed).every(([p, tag]) => typeof tag === 'string' && cleanPath(p) === p)) {
+          Object.entries(parsed).every(([p, tag]) => typeof tag === 'string' &&
+            (p.endsWith('/') ? tag === '' && cleanPath(p.slice(0, -1)) + '/' === p : cleanPath(p) === p))) {
         return Object.assign(Object.create(null), parsed)
       }
     } catch { /* Discard invalid ownership metadata, never trust its paths. */ }
@@ -319,11 +332,24 @@ export class S3ProjectStore implements ProjectStore {
       if (cleanPath(p) !== p) throw new BadRequestError('Invalid S3 source path')
       if (!o.etag || previous[p] !== o.etag) { pending[p] = ''; changed = true }
     }
+    for (const folder of found.folders) {
+      if (cleanPath(folder) !== folder) throw new BadRequestError('Invalid S3 folder path')
+      const key = folder + '/'
+      if (!Object.hasOwn(previous, key)) changed = true
+      pending[key] = next[key] = ''
+    }
     if (changed) await this.writeManifest(id, pending)
 
     // The pending inventory also covers interrupted path type changes.
     // Never recursively delete an untracked child.
-    const removed = Object.keys(previous).filter(p => !found.files.has(p))
+    const removed = Object.keys(previous).filter(p => !p.endsWith('/') && !found.files.has(p))
+    const emptied = new Set(removed.flatMap(p => ancestors(p)))
+    for (const key of Object.keys(previous)) {
+      if (key.endsWith('/') && !Object.hasOwn(next, key)) {
+        emptied.add(key.slice(0, -1))
+        changed = true
+      }
+    }
     for (const p of removed) {
       const full = path.join(dir, p)
       const file = await fs.lstat(full).catch(err => {
@@ -331,7 +357,6 @@ export class S3ProjectStore implements ProjectStore {
       })
       if (file?.isFile()) await fs.unlink(full)
     }
-    const emptied = new Set(removed.flatMap(p => ancestors(p)))
     for (const folder of [...emptied].sort((a, b) => b.length - a.length)) {
       if (!found.folders.has(folder)) await fs.rmdir(path.join(dir, folder)).catch(err => {
         if (!['ENOENT', 'ENOTEMPTY', 'ENOTDIR'].includes(err.code)) throw err
@@ -344,8 +369,16 @@ export class S3ProjectStore implements ProjectStore {
         next[p] = o.etag
         return
       }
-      // Empty explicit folders have no entry in the file inventory.
-      if ((await fs.lstat(full).catch(() => undefined))?.isDirectory()) await fs.rmdir(full)
+      // Old inventories recorded files only. Preserve any unaccounted
+      // descendants outside the mirror, just like an invalid inventory.
+      if ((await fs.lstat(full).catch(() => undefined))?.isDirectory()) {
+        await fs.rmdir(full).catch(async err => {
+          if (err.code !== 'ENOTEMPTY') throw err
+          const old = await fs.mkdtemp(path.join(this.mirrorRoot, '.invalid-' + id + '-'))
+          await fs.rename(full, path.join(old, 'files'))
+          console.warn('S3: retained previous mirror directory', p, old)
+        })
+      }
       const content = await this.s3.get(o.key)
       if (!content) throw new ConflictError('Project changed during source download, retry')
       await fs.mkdir(path.dirname(full), { recursive: true })

@@ -1,5 +1,7 @@
 // Turkish messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'Skipped non-UTF-8 files: {files}': 'UTF-8 olmayan dosyalar atlandı: {files}',
+  'Save this file or download a copy before leaving. The current tab is still open.': 'Geçerli sekme hâlâ açık. Ayrılmadan önce dosyayı kaydedin veya bir kopyasını indirin.',
   'Unconfirmed edits in {path}. Download a copy before leaving.': '{path} dosyasındaki değişikliklerin kaydedildiği doğrulanmadı. Ayrılmadan önce bir kopya indirin.',
   'Server storage is full.': 'Sunucu depolama alanı dolu.',
   'Server storage is read-only.': 'Sunucu depolama alanı salt okunur.',

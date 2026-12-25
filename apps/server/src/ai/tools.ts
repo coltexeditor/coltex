@@ -7,7 +7,7 @@ import { AiSkillBody, OUTPUT, TexLookupJob, type AiPermission, type CompileResul
 import type { CompileQueue } from '../compile-queue.ts'
 import { BadRequestError } from '../errors.ts'
 import { engineFor } from '../projects/engine.ts'
-import { cleanPath, isTextPath } from '../storage/paths.ts'
+import { cleanPath, isTextPath, TextEncodingError } from '../storage/paths.ts'
 import type { ProjectStore } from '../storage/types.ts'
 import { Changeset } from './changeset.ts'
 import type { WebAccess } from './service.ts'
@@ -143,6 +143,7 @@ export async function searchFiles(
   if (regex && query.length > 1024) throw new BadRequestError('Regular expression is too long')
   const scope = within ? cleanPath(within) : undefined
   const results: string[] = []
+  const skipped: string[] = []
   let total = 0
   // RegExp.test can monopolise the event loop. Keep pattern compilation and
   // matching in a disposable worker with a per-search CPU wait budget.
@@ -155,7 +156,13 @@ export async function searchFiles(
   try {
     for (const p of [...paths].sort()) {
       if (scope && p !== scope && !p.startsWith(`${scope}/`)) continue
-      const content = await read(p)
+      let content: string | undefined
+      try { content = await read(p) }
+      catch (err) {
+        if (!(err instanceof TextEncodingError)) throw err
+        skipped.push(p)
+        continue
+      }
       if (content === undefined) continue
       if (!worker) {
         content.split('\n').forEach((line, i) => {
@@ -188,8 +195,10 @@ export async function searchFiles(
       total += reply.total
     }
   } finally { if (worker) await worker.terminate() }
-  if (!total) return 'No matches.'
-  return results.join('\n') + (total > results.length ? `\n… ${total - results.length} more matches` : '')
+  if (!total) results.push('No matches.')
+  else if (total > results.length) results.push(`… ${total - results.length} more matches`)
+  if (skipped.length) results.push(`Skipped ${skipped.length} non-UTF-8 file(s) including ${skipped.slice(0, 10).map(p => JSON.stringify(p)).join(', ')}.`)
+  return results.join('\n')
 }
 
 /** A build's raw log: the lines around each match of `query`, or the last lines (also for MCP). */

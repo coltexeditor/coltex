@@ -98,10 +98,11 @@ export function useProjectMetadata(projectId: string, files: FileEntry[]) {
     // document if it changed while the batch was queued or in flight.
     void eachLimit(groupSources(stale), 2, async batch => {
       if (signal.aborted) return
-      const received = new Map<string, string>()
+      const received = new Map<string, string | undefined>()
       if (batch.length > 1) {
         try {
-          const { files } = await api.readSources(projectId, batch.map(f => f.path), signal)
+          const { files, skippedEncoding } = await api.readSources(projectId, batch.map(f => f.path), signal)
+          for (const path of skippedEncoding ?? []) received.set(path, undefined)
           for (const file of files) received.set(file.path, file.content)
         } catch {
           // Fall back to individual reads when connected to an older server.
@@ -110,11 +111,16 @@ export function useProjectMetadata(projectId: string, files: FileEntry[]) {
       for (const { path, sig, before } of batch) {
         if (signal.aborted) return
         try {
-          const text = received.get(path) ?? await api.readText(projectId, path, signal)
+          const text = received.has(path) ? received.get(path) : await api.readText(projectId, path, signal)
           if (signal.aborted) return
           if (contents.current.get(path) === before) {
-            contents.current.set(path, text)
-            targets.update(path, text)
+            if (text === undefined) {
+              contents.current.delete(path)
+              targets.remove(path)
+            } else {
+              contents.current.set(path, text)
+              targets.update(path, text)
+            }
           }
           signatures.current.set(path, sig)
         } catch {

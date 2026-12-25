@@ -14,7 +14,7 @@ import type { Auth } from '../auth/auth.ts'
 import type { ProjectService } from '../projects/service.ts'
 import { ConflictError, ForbiddenError, UnauthorizedError, reviewStorageError } from '../errors.ts'
 import { isUtf8 } from 'node:buffer'
-import { editableText, encodingError, isTextPath } from '../storage/paths.ts'
+import { editableText, encodingError, isTextPath, TextEncodingError } from '../storage/paths.ts'
 import type { ProjectStore } from '../storage/types.ts'
 import type { DocService } from './docs.ts'
 import { applyTextDiff } from './text-diff.ts'
@@ -91,8 +91,10 @@ export interface CollabHooks {
   removeProject<T>(projectId: string, fn: () => Promise<T>): Promise<T>
   removeFile<T>(projectId: string, path: string, fn: () => Promise<T>): Promise<T>
   withBackup<T>(ids: string[], fn: () => Promise<T>): Promise<T>
+  checkReplacement(projectId: string, path: string, content: Buffer): Promise<void>
+  afterDeleteFiles(projectId: string, paths: string[]): Promise<void>
   /** A text file was written through the API: push the new content into the live doc, if any. */
-  afterWrite(projectId: string, path: string, text: string, expected?: string): Promise<void>
+  afterWrite(projectId: string, path: string, content: string | Buffer, expected?: string): Promise<void>
   afterMove(projectId: string, from: string, to: string): Promise<void>
   afterDelete(projectId: string, path: string): Promise<void>
   /** The file tree changed: tell connected clients to refresh. */
@@ -198,6 +200,38 @@ export class CollabServer implements CollabHooks {
   private readonly saved = new WeakSet<Y.Doc>()
   private readonly persistState = new WeakMap<Y.Doc, PersistState>()
   private readonly reviewPresence = new ReviewPresenceCache()
+  // A reviewer can bring back competing deletions only in the initial
+  // sync reply of a reconnect. Never carry a first-open view forward to
+  // later writes or let a second tab inherit a live connection's view.
+  private readonly offlineViews = new Map<string, Uint8Array>()
+  private readonly handshakes = new WeakMap<object, { snapshot?: Uint8Array; vector?: Map<number, number> }>()
+  private viewBytes = 0
+
+  private takeView(key: string) {
+    const bytes = this.offlineViews.get(key)
+    if (bytes) {
+      this.offlineViews.delete(key)
+      this.viewBytes -= bytes.length
+    }
+    return bytes
+  }
+
+  private rememberDisconnect(context: Context, name: string, doc: Document) {
+    const key = JSON.stringify([context.sessionId, name])
+    this.takeView(key)
+    if (context.revoked || context.expires <= Date.now() || !this.handshakes.has(context)) return
+    if (doc.getConnections().some(c => c.context !== context && c.context?.sessionId === context.sessionId)) return
+    // Snapshot at disconnect, including all deletes that arrived while
+    // online. Keep both ids and tombstones so unseen text is never claimed.
+    const bytes = Y.encodeSnapshot(Y.snapshot(doc))
+    if (bytes.length > 8 * 1024 * 1024) return
+    this.offlineViews.set(key, bytes)
+    this.viewBytes += bytes.length
+    while (this.offlineViews.size > 2048 || this.viewBytes > 8 * 1024 * 1024) {
+      this.takeView(this.offlineViews.keys().next().value!)
+    }
+  }
+
   // Only the documents being journalled pause incoming updates. The
   // connection queue keeps them ordered and unacknowledged until rechecked.
   private readonly reviewWrites = new WeakMap<Y.Doc, Promise<void>>()
@@ -283,7 +317,12 @@ export class CollabServer implements CollabHooks {
         if (this.pauseAt) connection.sendStateless('coltex/countdown:' + Math.max(0, this.pauseAt - Date.now()))
       },
 
-      onDisconnect: async ({ context }) => { context?.unwatch?.() },
+      onDisconnect: async ({ context, documentName, document }) => {
+        context?.unwatch?.()
+        if (context?.role === 'reviewer' && context.docId !== PROJECT_DOC) {
+          this.rememberDisconnect(context, documentName, document)
+        }
+      },
 
       // The client requests a receipt only after the transport has acknowledged its updates.
       // Serialize the clean check with persistence, including a write already in flight.
@@ -310,6 +349,19 @@ export class CollabServer implements CollabHooks {
       },
 
       beforeSync: async ({ context, connection, document, documentName, type, payload }) => {
+        const reviewer = context?.role === 'reviewer' && context.docId !== PROJECT_DOC
+        const handshake = reviewer && this.handshakes.get(context)
+        if (reviewer && !handshake) {
+          const snapshot = this.takeView(JSON.stringify([context.sessionId, documentName]))
+          this.handshakes.set(context, type === 0 && snapshot
+            ? { snapshot, vector: Y.decodeStateVector(payload) } : {})
+        } else if (handshake) {
+          // Consume even an empty reply. Repeating SyncStep1 cannot rearm it.
+          this.handshakes.set(context, {})
+        }
+        // Claims arriving during the asynchronous access check are concurrent.
+        const incoming = reviewer && type === 2
+          ? Y.decodeStateVector(Y.encodeStateVector(document)) : undefined
         // A failed lookup is not a revoked session. Keep this connection's
         // message queue ordered and unacknowledged until we can verify it.
         if (context?.sessionId && (type === 1 || type === 2)) {
@@ -348,12 +400,22 @@ export class CollabServer implements CollabHooks {
             (!this.barrier.waiting.size || this.barrier.frozen.has(context) || context.docId === PROJECT_DOC)) {
           throw new Error('Maintenance')
         }
-        if (context?.role !== 'reviewer' || (type !== 1 && type !== 2)) return
+        if (!reviewer || (type !== 1 && type !== 2)) return
         // Yjs v1 empty sync response, no structs and no deletions.
         if (payload.length === 2 && payload[0] === 0 && payload[1] === 0) return
-        if (parseName(documentName)?.docId === PROJECT_DOC) return
         const start = startTiming()
-        const reason = checkSuggestionUpdate(document, payload, context.userId)
+        let prior: Y.Snapshot | undefined
+        const reason = checkSuggestionUpdate(document, payload, context.userId, (client, start, end, claim, record) => {
+          const existing = changesMap(document)._map.get(claim)?.id
+          if (!existing) return false
+          if (incoming) return (incoming.get(existing.client) ?? 0) <= existing.clock
+          if (!handshake || !handshake.snapshot || !handshake.vector) return false
+          if ((handshake.vector.get(existing.client) ?? 0) > existing.clock ||
+              (handshake.vector.get(record.client) ?? 0) <= record.clock) return false
+          prior ??= Y.decodeSnapshot(handshake.snapshot)
+          return (prior.sv.get(client) ?? 0) >= end &&
+            !prior.ds.clients.get(client)?.some(d => d.clock < end && d.clock + d.len > start)
+        })
         finishTiming('permission', start)
         if (reason) throw Object.assign(new Error(reason), { reason: `${SUGGESTION_REFUSED}: ${reason}` })
       },
@@ -657,7 +719,22 @@ export class CollabServer implements CollabHooks {
     return lock(0)
   }
 
-  async afterWrite(projectId: string, path: string, text: string, expected?: string): Promise<void> {
+  /** Check before touching storage while mutate holds the document load lock. */
+  async checkReplacement(projectId: string, path: string, content: Buffer): Promise<void> {
+    if (!isTextPath(path) || isUtf8(content)) return
+    const id = await this.opts.docs.findId(projectId, path)
+    if (id && this.hocuspocus.documents.has(`${projectId}/${id}`)) throw new TextEncodingError()
+  }
+
+  async afterDeleteFiles(projectId: string, paths: string[]): Promise<void> {
+    for (const id of await this.opts.docs.removeFiles(projectId, paths)) {
+      // The transaction has committed. A broken peer cannot undo it.
+      try { this.hocuspocus.closeConnections(`${projectId}/${id}`) }
+      catch { console.warn('Deleted document connection cleanup failed', id) }
+    }
+  }
+
+  async afterWrite(projectId: string, path: string, content: string | Buffer, expected?: string): Promise<void> {
     if (!isTextPath(path)) return
     const id = await this.opts.docs.findId(projectId, path)
     const document = id && this.hocuspocus.documents.get(`${projectId}/${id}`)
@@ -667,6 +744,7 @@ export class CollabServer implements CollabHooks {
       throw new ConflictError('Local changes')
     }
     if (document) {
+      const text = typeof content === 'string' ? content : editableText(content)
       document.transact(() => applyTextDiff(document.getText(TEXT_KEY), text), SERVER_ORIGIN)
       // Publish ids of server-side replacements before the mutation lock is released.
       await this.persist(projectId, id!, document)

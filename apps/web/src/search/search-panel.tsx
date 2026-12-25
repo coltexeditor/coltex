@@ -179,6 +179,9 @@ export function SearchPanel({
             </Button>
           </div>
         )}
+        {!!query && !!result?.skippedEncoding?.length && (
+          <p className="text-xs break-words text-amber-700 dark:text-amber-400">{t('Skipped non-UTF-8 files: {files}', { files: result.skippedEncoding.join(', ') })}</p>
+        )}
         <div className="text-xs text-muted-foreground">
           {error ? (
             <span className="text-destructive">{error}</span>

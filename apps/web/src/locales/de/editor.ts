@@ -1,5 +1,7 @@
 // German messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'Skipped non-UTF-8 files: {files}': 'Dateien ohne UTF-8 übersprungen: {files}',
+  'Save this file or download a copy before leaving. The current tab is still open.': 'Der aktuelle Tab bleibt geöffnet. Speichere die Datei oder lade vor dem Verlassen eine Kopie herunter.',
   'Unconfirmed edits in {path}. Download a copy before leaving.': 'Änderungen in {path} sind unbestätigt. Vor dem Verlassen eine Kopie herunterladen.',
   'Server storage is full.': 'Der Serverspeicher ist voll.',
   'Server storage is read-only.': 'Der Serverspeicher ist schreibgeschützt.',

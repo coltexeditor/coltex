@@ -203,6 +203,15 @@ export class LocalProjectStore implements ProjectStore {
     await fs.mkdir(full)
   }
 
+  async removeEmptyFolder(id: string, p: string): Promise<void> {
+    try { await fs.rmdir(this.resolve(id, p)) }
+    catch (err) {
+      if (errCode(err) === 'ENOENT') return
+      if (errCode(err) === 'ENOTEMPTY' || errCode(err) === 'EEXIST') throw new ConflictError('Folder is not empty')
+      throw err
+    }
+  }
+
   async deleteFolder(id: string, p: string): Promise<void> {
     const full = this.resolve(id, p)
     const stat = await fs.stat(full).catch(() => undefined)

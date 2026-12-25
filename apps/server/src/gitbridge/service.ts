@@ -11,8 +11,8 @@ import type { CreatedGitToken, CreateGitTokenBody, GitToken, TokenUse } from '@c
 import type { CollabHooks } from '../collab/server.ts'
 import type { Db } from '../db/client.ts'
 import { gitTokens, user, projects as projectsTable } from '../db/schema.ts'
-import { ForbiddenError, NotFoundError } from '../errors.ts'
-import type { HistoryService } from '../history/service.ts'
+import { ConflictError, ForbiddenError, NotFoundError } from '../errors.ts'
+import type { FileChange, HistoryService } from '../history/service.ts'
 import { git, gitOk, mergeText, SnapshotService } from '../history/snapshots.ts'
 import type { ProjectService } from '../projects/service.ts'
 import { cleanPath, editableText, isTextPath } from '../storage/paths.ts'
@@ -241,8 +241,15 @@ export class GitBridgeService {
           await gitOk(['update-ref', BRANCH, before, after], { gitDir: this.repo(projectId) })
           throw error
         }
+        // The batch and its metadata have committed. A notification failure
+        // must not roll back just the ref and pretend the files were restored.
+        this.history.noteChange(projectId, userId, 'git')
+        await this.projects.touch(projectId).catch(() => console.warn('Git project timestamp update failed', projectId))
+        await this.collab.treeChanged(projectId).catch(() => console.warn('Git tree notification failed', projectId))
         // The project may now differ from the pushed commit (merged edits): record that.
-        await this.sync(projectId)
+        // The next fetch also reconciles main. Do not report a rejected
+        // push after its files, document metadata and ref have committed.
+        await this.sync(projectId).catch(() => console.warn('Git post-push sync deferred', projectId))
       }
       res.writeHead(out.status, out.headers)
       res.end(out.body)
@@ -327,52 +334,43 @@ export class GitBridgeService {
   /** Write the changes between two commits of main into the project. */
   private async apply(projectId: string, userId: string, before: string, after: string, authorize: () => Promise<void>): Promise<void> {
     const dir = this.repo(projectId)
-    const listing = (await gitOk(['diff', '--no-renames', '--name-status', '-z', before, after], { gitDir: dir }))
-      .toString('utf8')
+    const listing = editableText(await gitOk(['diff', '--no-renames', '--name-status', '-z', before, after], { gitDir: dir }))
       .split('\0')
     const changes: { status: string; path: string }[] = []
     for (let i = 0; i + 1 < listing.length; i += 2) changes.push({ status: listing[i]!, path: listing[i + 1]! })
     if (!changes.length) return
     // A bulk change: the state before it becomes a version of its own.
     await this.history.checkpoint(projectId)
-    const blob = async (commit: string, file: string) => {
-      const res = await git(['cat-file', 'blob', `${commit}:${file}`], { gitDir: dir })
-      return res.code === 0 ? res.stdout : undefined
-    }
-    for (const change of changes) {
-      let file: string
-      try {
-        file = cleanPath(change.path)
-      } catch {
-        continue // a path the project can't hold (e.g. ../x)
-      }
-      await this.collab.mutate(projectId, async () => {
+    const blob = (commit: string, file: string) =>
+      gitOk(['cat-file', 'blob', `${commit}:${file}`], { gitDir: dir })
+    await this.collab.mutate(projectId, async () => {
+      await authorize()
+      const ops: FileChange[] = []
+      for (const change of changes) {
+        const file = cleanPath(change.path)
+        if (file !== change.path) throw new ConflictError('Unsupported Git path')
         if (change.status === 'D') {
-          await authorize()
-          await this.store.deleteFile(projectId, file).catch(err => {
-            if (!(err instanceof NotFoundError)) throw err
-          })
-          await this.collab.afterDelete(projectId, file)
-          return
+          ops.push({ kind: 'delete', path: file })
+          continue
         }
-        const theirs = (await blob(after, change.path)) ?? Buffer.alloc(0)
-        let content: Buffer | string = theirs
-        if (isTextPath(file)) {
-          // Someone may have edited the file during the push: merge rather than overwrite.
-          const base = await blob(before, change.path)
-          const ours = await this.store.readFile(projectId, file).catch(() => undefined)
-          if (base && ours && !ours.equals(base)) {
-            content = (await mergeText(editableText(ours), editableText(base), editableText(theirs))) ?? theirs.toString('utf8')
+        let content = await blob(after, file)
+        if (isTextPath(file) && change.status !== 'A') {
+          // Merge concurrent edits against the same frozen state we will replace.
+          const base = await blob(before, file)
+          const ours = await this.store.readFile(projectId, file).catch(err => {
+            if (!(err instanceof NotFoundError)) throw err
+            return undefined
+          })
+          if (ours && !ours.equals(base)) {
+            const merged = await mergeText(editableText(ours), editableText(base), editableText(content))
+            if (merged === undefined) throw new ConflictError('Concurrent edits to ' + file)
+            content = Buffer.from(merged)
           }
         }
-        await authorize()
-        await this.store.writeFile(projectId, file, content)
-        await this.collab.afterWrite(projectId, file, content.toString())
-      })
-    }
-    await this.projects.touch(projectId)
-    await this.collab.treeChanged(projectId)
-    this.history.noteChange(projectId, userId, 'git')
+        ops.push({ kind: 'write', path: file, content })
+      }
+      await this.history.applyFiles(this.collab, projectId, userId, ops, authorize)
+    }, true)
   }
 
   /** Back up / restore the bridge repositories (their commit ids are what clones know). */

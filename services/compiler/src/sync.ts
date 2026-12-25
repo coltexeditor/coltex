@@ -60,7 +60,8 @@ async function walk(dir: string, base = dir): Promise<string[]> {
 
 // Only inspect a quiescent tree, under the worker's project lock. Trial
 // copies and recursive ownership changes must obey the same rule as sync.
-export async function checkWorkTree(dir: string): Promise<void> {
+export async function checkWorkTree(dir: string): Promise<Set<string>> {
+  const directories = new Set<string>()
   const root = await fs.lstat(dir)
   if (!root.isDirectory()) throw new Error('Invalid work directory')
   const pending = [dir]
@@ -69,10 +70,13 @@ export async function checkWorkTree(dir: string): Promise<void> {
     const entries = await fs.readdir(parent, { withFileTypes: true })
     await runLimit(entries, STAT_CONCURRENCY, async entry => {
       const p = path.join(parent, entry.name)
-      if (entry.isDirectory()) pending.push(p)
-      else if (!entry.isFile() || (await fs.lstat(p)).nlink !== 1) throw new Error('Unsafe build cache')
+      if (entry.isDirectory()) {
+        directories.add(p)
+        pending.push(p)
+      } else if (!entry.isFile() || (await fs.lstat(p)).nlink !== 1) throw new Error('Unsafe build cache')
     })
   }
+  return directories
 }
 
 // Publish by rename, so the destination is never opened for writing.
@@ -108,7 +112,7 @@ async function readManifest(workDir: string): Promise<{ manifest: Manifest; vali
  */
 export async function syncProject(srcDir: string, workDir: string): Promise<void> {
   await fs.mkdir(workDir, { recursive: true })
-  await checkWorkTree(workDir)
+  const directories = await checkWorkTree(workDir)
   const { manifest: previous, valid: manifestValid } = await readManifest(workDir)
 
   const paths = await walk(srcDir)
@@ -160,6 +164,10 @@ export async function syncProject(srcDir: string, workDir: string): Promise<void
     await runLimit(changed, COPY_CONCURRENCY, async rel => {
       const dest = path.join(workDir, rel)
       await fs.mkdir(path.dirname(dest), { recursive: true })
+      // A new source can displace a cache directory even several builds
+      // after its last tracked child disappeared. Only the validated, quiet
+      // cache at this exact destination is disposable.
+      if (!Object.hasOwn(previous, rel) && directories.has(dest)) await fs.rm(dest, { recursive: true, force: true })
       await publishFile(dest, tmp => fs.copyFile(path.join(srcDir, rel), tmp, constants.COPYFILE_EXCL))
       if (!Object.hasOwn(previous, rel)) added.push(dest)
     })

@@ -28,6 +28,8 @@ export interface ProjectStore {
   writeFile(id: string, filePath: string, content: Buffer | string, opts?: WriteFileOptions): Promise<void>
   deleteFile(id: string, filePath: string): Promise<void>
   createFolder(id: string, folderPath: string): Promise<void>
+  /** Remove only an empty directory. Missing directories are a no-op. */
+  removeEmptyFolder(id: string, folderPath: string): Promise<void>
   /** Recursive. */
   deleteFolder(id: string, folderPath: string): Promise<void>
   /** Move or rename a file or folder. Never overwrites; fails with ConflictError instead. */

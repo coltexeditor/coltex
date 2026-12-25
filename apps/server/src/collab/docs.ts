@@ -1,7 +1,7 @@
 import { and, eq, inArray, isNotNull, like, or, sql } from 'drizzle-orm'
 import { customAlphabet } from 'nanoid'
 import type { Db } from '../db/client.ts'
-import { projectDocs, referenceLinks } from '../db/schema.ts'
+import { linkedFiles, projectDocs, referenceLinks } from '../db/schema.ts'
 
 const newDocId = customAlphabet('0123456789abcdefghijklmnopqrstuvwxyz', 16)
 
@@ -116,6 +116,23 @@ export class DocService {
           or(eq(projectDocs.path, from), like(projectDocs.path, likePrefix(from))),
         ),
       )
+  }
+
+  /** Finish a bulk mutation in one transaction, including file associations. */
+  removeFiles(projectId: string, paths: string[]): Promise<string[]> {
+    return this.db.transaction(async tx => {
+      const ids: string[] = []
+      for (let i = 0; i < paths.length; i += 1000) {
+        const batch = paths.slice(i, i + 1000)
+        for (const table of [linkedFiles, referenceLinks]) {
+          await tx.delete(table).where(and(eq(table.projectId, projectId), inArray(table.path, batch)))
+        }
+        const rows = await tx.delete(projectDocs).where(and(eq(projectDocs.projectId, projectId),
+          inArray(projectDocs.path, batch))).returning({ id: projectDocs.id })
+        for (const row of rows) ids.push(row.id)
+      }
+      return ids
+    })
   }
 
   /** Forget docs for a deleted file or folder; returns the removed ids. */

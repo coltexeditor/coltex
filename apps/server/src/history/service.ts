@@ -1,7 +1,7 @@
 import { verifyWriter } from '../auth/live.ts'
 import { and, eq, inArray } from 'drizzle-orm'
 import { startTiming, finishTiming } from '../soak-metrics.ts'
-import type { HistoryLabel, HistoryPage, HistoryVersion } from '@coltex/shared'
+import type { HistoryLabel, HistoryPage, HistoryVersion, ProjectTree } from '@coltex/shared'
 import type { CollabHooks } from '../collab/server.ts'
 import type { Db } from '../db/client.ts'
 import { historyLabels, user } from '../db/schema.ts'
@@ -286,17 +286,17 @@ export class HistoryService {
 
     const treeChanged = await collab.mutate(projectId, async () => {
       await verifyWriter(this.projects, projectId, userId)
-      const { files } = await this.store.listTree(projectId)
-      const ops: RevertOp[] = []
+      const tree = await this.store.listTree(projectId)
+      const ops: FileChange[] = []
       for (const path of new Set(targets)) {
         const content = await this.snapshots.readFile(projectId, versionId, path)
         if (!content) throw new ConflictError('Cannot read the requested version')
         ops.push({ kind: 'write', path, content })
       }
-      if (!paths) for (const file of files) {
+      if (!paths) for (const file of tree.files) {
         if (!inVersion.has(file.path)) ops.push({ kind: 'delete', path: file.path })
       }
-      return this.applyFiles(collab, projectId, userId, ops)
+      return this.applyFiles(collab, projectId, userId, ops, undefined, tree)
     }, true)
     if (treeChanged) await collab.treeChanged(projectId)
     await this.projects.touch(projectId)
@@ -320,15 +320,17 @@ export class HistoryService {
 
     const treeChanged = await collab.mutate(projectId, async () => {
       await verifyWriter(this.projects, projectId, userId)
-      const now = (p: string) => this.currentFile(projectId, p)
-      const ops: RevertOp[] = []
+      const tree = await this.store.listTree(projectId)
+      const files = new Set(tree.files.map(f => f.path))
+      const now = (p: string) => files.has(p) ? this.currentFile(projectId, p) : undefined
+      const ops: FileChange[] = []
       const conflicts: string[] = []
       for (const c of await this.snapshots.compare(projectId, parent, versionId)) {
         const beforePath = c.from ?? c.path
         const before = c.status === 'added' ? undefined : await this.snapshots.readFile(projectId, parent, beforePath)
         const after = c.status === 'deleted' ? undefined : await this.snapshots.readFile(projectId, versionId, c.path)
         const current = after ? await now(c.path) : undefined
-        const mine: RevertOp[] = []
+        const mine: FileChange[] = []
         if (after && !current) {
           if (!before) continue // it added the file, which is gone already
           conflicts.push(c.path) // deleted since
@@ -370,7 +372,7 @@ export class HistoryService {
       }
       if (conflicts.length) throw new ConflictError(`Changed since in ways that clash with reverting: ${conflicts.join(', ')}`)
       if (!ops.length) throw new BadRequestError('Nothing to revert: those changes are already undone')
-      return this.applyFiles(collab, projectId, userId, ops)
+      return this.applyFiles(collab, projectId, userId, ops, undefined, tree)
     }, true)
     if (treeChanged) await collab.treeChanged(projectId)
     await this.projects.touch(projectId)
@@ -386,52 +388,113 @@ export class HistoryService {
 
   // Called with incoming edits paused. Stage every preimage before writing,
   // and publish document deletions only after all storage operations succeed.
-  private async applyFiles(collab: CollabHooks, projectId: string, userId: string, ops: RevertOp[]) {
-    const plan: { op: RevertOp; before?: Buffer }[] = []
+  async applyFiles(collab: CollabHooks, projectId: string, userId: string, ops: FileChange[],
+    authorize = () => verifyWriter(this.projects, projectId, userId), inventory?: ProjectTree) {
+    const tree = inventory ?? await this.store.listTree(projectId)
+    const files = new Set(tree.files.map(f => f.path))
+    const folders = new Set(tree.folders)
+    const deleting = new Set(ops.filter(op => op.kind === 'delete').map(op => op.path))
+    const writing = new Set(ops.filter(op => op.kind === 'write').map(op => op.path))
+    const parents = (path: string) => {
+      const paths: string[] = []
+      for (let i = path.indexOf('/'); i >= 0; i = path.indexOf('/', i + 1)) paths.push(path.slice(0, i))
+      return paths
+    }
+    // Only dismantle the ancestors of files this batch removes. Refuse
+    // unrelated children (including empty folders) before changing storage.
+    const removable = new Set<string>()
+    const prune: string[] = []
+    const newFolders = new Set<string>()
+    for (const path of deleting) if (files.has(path)) {
+      for (const parent of parents(path)) removable.add(parent)
+    }
+    for (const path of files) {
+      if (!deleting.has(path) && parents(path).some(p => writing.has(p))) {
+        throw new ConflictError('File in the way of a replacement: ' + path)
+      }
+    }
+    for (const path of folders) {
+      if (!writing.has(path) && !parents(path).some(p => writing.has(p))) continue
+      if (!removable.has(path) && !writing.has(path)) throw new ConflictError('Folder in the way of a replacement: ' + path)
+      prune.push(path)
+    }
+    const plan: { op: FileChange; before?: Buffer }[] = []
     for (const op of ops) {
-      const before = await this.currentFile(projectId, op.path)
+      const ancestors = parents(op.path)
+      if (op.kind === 'write') for (const parent of ancestors) {
+        if (writing.has(parent) || (files.has(parent) && !deleting.has(parent))) {
+          throw new ConflictError('File in the way of a replacement: ' + parent)
+        }
+        if (!folders.has(parent)) newFolders.add(parent)
+      }
+      // A folder or a path under a file cannot have a file preimage.
+      const before = folders.has(op.path) || ancestors.some(p => files.has(p))
+        ? undefined : await this.currentFile(projectId, op.path)
       if (op.kind === 'delete' ? !before : before?.equals(op.content)) continue
+      if (op.kind === 'write') await collab.checkReplacement(projectId, op.path, op.content)
       plan.push({ op, before })
     }
     if (!plan.length) return false
     // A contributor may have saved after the route's initial checkpoint.
-    await this.snapshots.snapshot(projectId, { kind: 'edit', authors: [], message: 'Before history change' })
-    const applied: typeof plan = []
+    const snapshot = await this.snapshots.snapshot(projectId, { kind: 'edit', authors: [], message: 'Before bulk change' })
+    const undo: Array<() => Promise<void>> = []
     const published = new Set<string>()
+    const deepestFirst = (a: string, b: string) => b.length - a.length
     try {
-      for (const entry of plan) {
-        const { op } = entry
-        await verifyWriter(this.projects, projectId, userId)
-        applied.push(entry)
-        if (op.kind === 'delete') await this.store.deleteFile(projectId, op.path)
-        else await this.store.writeFile(projectId, op.path, op.content)
-      }
-      for (const { op } of plan) if (op.kind === 'write' && isTextPath(op.path)) {
-        published.add(op.path)
-        await collab.afterWrite(projectId, op.path, op.content.toString())
-      }
-      for (const { op } of plan) if (op.kind === 'delete') await collab.afterDelete(projectId, op.path)
-    } catch (error) {
-      const errors = [error]
-      for (const { op, before } of applied.reverse()) {
-        try {
+      for (const { op, before } of plan) if (op.kind === 'delete') {
+        await authorize()
+        undo.push(async () => {
           const current = await this.currentFile(projectId, op.path)
-          if (current && !(before && current.equals(before)) &&
-              (op.kind === 'delete' || !op.content.equals(current))) throw new ConflictError('Storage changed during rollback')
+          if (!current) await this.store.writeFile(projectId, op.path, before!, { createOnly: true })
+          else if (!current.equals(before!)) throw new ConflictError('Storage changed during rollback')
+        })
+        await this.store.deleteFile(projectId, op.path)
+      }
+      for (const path of prune.sort(deepestFirst)) {
+        await authorize()
+        await this.store.removeEmptyFolder(projectId, path)
+        undo.push(() => this.store.createFolder(projectId, path))
+      }
+      const staged = new Set<string>()
+      for (const { op, before } of plan) if (op.kind === 'write') {
+        await authorize()
+        for (const parent of parents(op.path)) if (newFolders.has(parent) && !staged.has(parent)) {
+          staged.add(parent)
+          undo.push(() => this.store.removeEmptyFolder(projectId, parent))
+        }
+        undo.push(async () => {
+          const current = await this.currentFile(projectId, op.path)
+          if (current && !before?.equals(current) && !op.content.equals(current)) throw new ConflictError('Storage changed during rollback')
           if (before) {
             if (!current?.equals(before)) await this.store.writeFile(projectId, op.path, before)
-            if (published.has(op.path)) await collab.afterWrite(projectId, op.path, before.toString())
+            if (published.has(op.path)) await collab.afterWrite(projectId, op.path, before)
           } else if (current) await this.store.deleteFile(projectId, op.path)
-        } catch (err) { errors.push(err) }
+        })
+        await this.store.writeFile(projectId, op.path, op.content)
       }
-      if (errors.length > 1) throw new AggregateError(errors, 'History rollback incomplete. Check the preceding snapshot.')
+      await authorize()
+      for (const { op } of plan) if (op.kind === 'write' && isTextPath(op.path)) {
+        published.add(op.path)
+        await collab.afterWrite(projectId, op.path, op.content)
+      }
+      const deleted = plan.flatMap(({ op }) => op.kind === 'delete' ? [op.path] : [])
+      if (deleted.length) await collab.afterDeleteFiles(projectId, deleted)
+    } catch (error) {
+      const errors = [error]
+      for (const restore of undo.reverse()) {
+        try { await restore() } catch (err) { errors.push(err) }
+      }
+      if (errors.length > 1) {
+        console.error('Bulk change rollback incomplete', { projectId, snapshot: snapshot.id, failedRestores: errors.length - 1 })
+        throw new AggregateError(errors, 'Bulk change rollback incomplete. Check the preceding snapshot.')
+      }
       throw error
     }
     return plan.some(({ op, before }) => op.kind === 'delete' || !before)
   }
 }
 
-type RevertOp = { kind: 'write'; path: string; content: Buffer } | { kind: 'delete'; path: string }
+export type FileChange = { kind: 'write'; path: string; content: Buffer } | { kind: 'delete'; path: string }
 
 function toLabel(row: typeof historyLabels.$inferSelect): HistoryLabel {
   return {

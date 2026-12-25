@@ -381,12 +381,22 @@ async function main() {
     const builds = [await compile(env, owner.jar, swap)]
     if (!(await api(env, owner.jar, 'DELETE', '/projects/' + swap + '/files/part')).ok) throw new Error('Delete source failed')
     await putFile(env, owner.jar, swap, 'part/entry.tex', 'inside')
+    await putFile(env, owner.jar, swap, 'main.tex', '\\documentclass{article}\n\\begin{document}\n\\include{part/entry}\n\\end{document}\n')
     builds.push(await compile(env, owner.jar, swap))
+    await putFile(env, owner.jar, swap, 'main.tex', makeArticle(1))
     if (!(await api(env, owner.jar, 'DELETE', '/projects/' + swap + '/folders/part')).ok) throw new Error('Delete folder failed')
     await putFile(env, owner.jar, swap, 'part', 'restored')
     builds.push(await compile(env, owner.jar, swap))
     check('incremental compile survives file and directory swaps', builds.every(b => b.ok && b.body?.status === 'success'),
       { results: builds.map(b => b.body?.status ?? b.status) })
+
+    await json(env, owner.jar, 'POST', '/projects/' + swap + '/folders', { path: 'empty/a/b' })
+    const emptyBuild = await compile(env, owner.jar, swap)
+    if (!(await api(env, owner.jar, 'DELETE', '/projects/' + swap + '/folders/empty')).ok) throw Error('Delete nested folder failed')
+    await putFile(env, owner.jar, swap, 'empty', 'flat')
+    const flatBuild = await compile(env, owner.jar, swap)
+    check('nested empty folders can become a source file', [emptyBuild, flatBuild].every(b => b.ok && b.body?.status === 'success') &&
+      await readSource(env, owner.jar, swap, 'empty') === 'flat')
 
     const bytes = Buffer.from([99, 97, 102, 233])
     await putFile(env, owner.jar, swap, 'old.bib', bytes)
@@ -396,6 +406,51 @@ async function main() {
     catch (err) { refused = /UTF-8/.test(String(err)) }
     check('non UTF-8 sources keep the original bytes and refuse lossy edits', refused &&
       bytes.equals(Buffer.from(await (await getFile(env, owner.jar, swap, 'old.bib')).arrayBuffer())))
+
+    const sourceRoot = '/projects/' + swap
+    const listing = await json<any>(env, owner.jar, 'GET', sourceRoot + '/sources?include=text')
+    const batch = await json<any>(env, owner.jar, 'POST', sourceRoot + '/sources/batch', { paths: ['old.bib', 'main.tex'] })
+    const skippedEdit = await json<any>(env, owner.jar, 'POST', sourceRoot + '/replace',
+      { files: [{ path: 'old.bib', edits: [{ from: 0, to: 1, expected: 'c', insert: 'C' }] }] })
+    check('source APIs skip invalid UTF-8 and replacement preserves bytes', [listing, batch].every(s =>
+      s.skippedEncoding?.join() === 'old.bib' && !s.files.some((f: any) => f.path === 'old.bib') &&
+      s.files.some((f: any) => f.path === 'main.tex' && f.content === makeArticle(1))) &&
+      skippedEdit.replaced === 0 && skippedEdit.skipped.join() === 'old.bib' &&
+      bytes.equals(Buffer.from(await (await getFile(env, owner.jar, swap, 'old.bib')).arrayBuffer())))
+
+    {
+      const pid = await createProject(env, owner.jar, 'Path transitions', { 'main.tex': 'unchanged', slot: 'flat' })
+      const root = '/projects/' + pid
+      const head = async () => (await historyVersions(env, owner.jar, pid)).versions[0]!.id
+      const flat = await head()
+      if (!(await api(env, owner.jar, 'DELETE', root + '/files/slot')).ok) throw Error('Delete slot failed')
+      const child = 'slot/sub/chapter.tex'
+      await putFile(env, owner.jar, pid, child, 'nested')
+      const nested = await head()
+      const action = (version: string, op: string) => json<any>(env, owner.jar, 'POST', root + '/history/' + version + '/' + op, {})
+      const read = (path: string) => readSource(env, owner.jar, pid, path)
+      const first = await action(nested, 'revert')
+      const after = await read('slot')
+      await action(first.versionId, 'revert')
+      const undo = await read(child)
+      await action(flat, 'restore')
+      const restored = await read('slot')
+      await action(nested, 'restore')
+      check('history restore and revert exchange files and nested directories', after === 'flat' && undo === 'nested' &&
+        restored === 'flat' && await read(child) === 'nested' && await read('main.tex') === 'unchanged')
+    }
+
+    const legacyVersion = (await historyVersions(env, owner.jar, swap)).versions[0]!.id
+    await putFile(env, owner.jar, swap, 'old.bib', 'valid text')
+    await putFile(env, owner.jar, swap, 'part', 'unchanged')
+    const opened = await connectCollab(env, owner.cookie(), swap, oldId)
+    try {
+      const res = await api(env, owner.jar, 'POST', '/projects/' + swap + '/history/' + legacyVersion + '/restore',
+        { json: { paths: ['part', 'old.bib'] } })
+      check('live legacy restore refuses the entire batch before writing', res.status === 400 && (await res.text()).includes('UTF-8') &&
+        opened.text.toString() === 'valid text' && await readSource(env, owner.jar, swap, 'old.bib') === 'valid text' &&
+        await readSource(env, owner.jar, swap, 'part') === 'unchanged', { status: res.status })
+    } finally { await opened.close() }
 
     for (const [kind, at] of [['left', 2], ['right', 1], ['both', 1]] as const) {
       const source = Buffer.from(legacyUpdates[kind], 'base64')
@@ -580,29 +635,57 @@ async function main() {
 
 
     // Each side starts with the same Yjs characters, then deletes offline.
-    for (const [value, left, right] of [['a', 1, 0], ['abcd', 2, 1], ['aa', 1, 1]] as const) {
-      const id = await createProject(env, owner.jar, 'Overlapping edits ' + value, { 'main.tex': value })
-      await addMember(env, owner, id, editor, 'editor')
+    for (const [value, left, right, role] of [
+      ['a', 1, 0, 'editor'], ['abcd', 2, 1, 'editor'], ['aa', 1, 1, 'editor'],
+      ['a', 1, 0, 'reviewer'], ['abcd', 2, 1, 'reviewer'], ['aa', 1, 1, 'reviewer'],
+    ] as const) {
+      const actor = role === 'editor' ? editor : reviewer
+      const author = role === 'reviewer' && right ? editor : owner
+      const extend = role === 'reviewer' && right > 0
+      const id = await createProject(env, owner.jar, 'Overlapping edits ' + value, { 'main.tex': extend ? 'a' : value })
+      await addMember(env, owner, id, actor, role)
+      if (author !== owner) await addMember(env, owner, id, author, 'reviewer')
       const file = await resolveDoc(env, owner.jar, id, 'main.tex')
-      const live = await connectCollab(env, owner.cookie(), id, file)
+      const live = await connectCollab(env, author.cookie(), id, file)
       const stale = new Y.Doc()
-      const offline = await connectCollabExistingDoc(env, editor.cookie(), id, file, stale)
+      const offline = await connectCollabExistingDoc(env, actor.cookie(), id, file, stale)
+      if (extend) {
+        // The overlapping characters can arrive after the first handshake.
+        await putFile(env, owner.jar, id, 'main.tex', value)
+        await waitFor(() => stale.getText(TEXT_KEY).toString() === value && live.text.toString() === value, 'new characters')
+      }
       await waitUnsynced(offline.provider)
+      const socket = offline.provider.configuration.websocketProvider.webSocket
+      if (!socket) throw Error('Missing offline transport')
       offline.provider.destroy()
-      applyTrackedEdits(live.doc, [{ fromA: 0, toA: left, insert: '' }], owner.id, 1)
+      await waitFor(() => socket.readyState === WebSocket.CLOSED, 'offline transport closed')
+      applyTrackedEdits(live.doc, [{ fromA: 0, toA: left, insert: '' }], author.id, 1)
       await waitUnsynced(live.provider)
-      applyTrackedEdits(stale, [{ fromA: right, toA: right + left, insert: '' }], editor.id, 2)
-      const peer = await connectCollabExistingDoc(env, editor.cookie(), id, file, stale)
+      applyTrackedEdits(stale, [{ fromA: right, toA: right + left, insert: '' }], actor.id, 2)
+      const peer = await connectCollabExistingDoc(env, actor.cookie(), id, file, stale)
       try {
-        await waitFor(() => changesMap(live.doc).size === 2, 'both deletion records reach owner')
+        await waitFor(() => changesMap(live.doc).size === 2, 'both deletion records reach the online peer')
         const before = baseText(live.doc)
+        if (role === 'reviewer') {
+          const action = '/projects/' + id + '/review/changes/'
+          const ids = [...changesMap(live.doc)].filter(([, rec]) => rec.userId === actor.id).map(([key]) => key)
+          if (ids.length !== 1) throw Error('Expected an independent reviewer deletion')
+          for (const user of [actor.id, author.id]) {
+            const selected = [...changesMap(live.doc)].filter(([, rec]) => rec.userId === user).map(([key]) => key)
+            const one = await json<any>(env, owner.jar, 'POST', action + 'reject', { docId: file, ids: selected })
+            const remaining = user === actor.id ? value.slice(left) : value.slice(0, right) + value.slice(right + left)
+            await waitFor(() => live.text.toString() === remaining && changesMap(live.doc).size === 1, 'independent rejection')
+            await json(env, owner.jar, 'POST', action + 'undo', { undoId: one.undoId })
+            await waitFor(() => changesMap(live.doc).size === 2 && live.text.toString() === value.slice(right + left), 'undo restores overlap')
+          }
+        }
         const result = await json<any>(env, owner.jar, 'POST', '/projects/' + id + '/review/changes/reject', { docId: file })
         await waitFor(async () => live.text.toString() === value && peer.text.toString() === value &&
           await storedDocText(pg, file) === value && (await readDiskFile(env, id, 'main.tex')).toString() === value,
           'original characters restored once')
         const reopened = await connectCollab(env, owner.cookie(), id, file)
         try {
-          check('offline deletions restore original identities once: ' + value,
+          check((role === 'reviewer' ? 'offline reviewer overlap and undo: ' : 'offline deletions restore original identities once: ') + value,
             before === value && result.count === 2 && !changesMap(reopened.doc).size &&
             reopened.text.toString() === value && await readSource(env, owner.jar, id, 'main.tex') === value, { before, count: result.count })
         } finally { await reopened.close() }

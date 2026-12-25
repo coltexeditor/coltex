@@ -1,5 +1,7 @@
 // French messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
+  'Skipped non-UTF-8 files: {files}': 'Fichiers ignorés (encodage autre que UTF-8) : {files}',
+  'Save this file or download a copy before leaving. The current tab is still open.': 'L’onglet reste ouvert. Enregistrez le fichier ou téléchargez une copie avant de quitter.',
   'Unconfirmed edits in {path}. Download a copy before leaving.': 'Modifications non confirmées dans {path}. Téléchargez une copie avant de quitter.',
   'Server storage is full.': 'Le stockage du serveur est plein.',
   'Server storage is read-only.': 'Le stockage du serveur est en lecture seule.',

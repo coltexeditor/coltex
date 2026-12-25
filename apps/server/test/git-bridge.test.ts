@@ -189,6 +189,76 @@ describe('Git bridge', () => {
     assert.match((await gitCli(['ls-remote', remote(expired.token)], tmp)).out, /401|Authentication failed|could not read/)
   })
 
+  test('a directory swap commits even when post-push reconciliation needs a retry', async ctx => {
+    const work = path.join(tmp, 'swaps')
+    await api('PUT', `/projects/${id}/files/slot`, 'flat', admin, 'text/plain')
+    assert.equal((await gitCli(['clone', remote(token), work], tmp)).code, 0)
+    const sync = t.collab.flushProject.bind(t.collab)
+    let deferred = false
+    const warn = ctx.mock.method(console, 'warn', () => {})
+    ctx.mock.method(t.collab, 'flushProject', async (pid: string) => {
+      if (!deferred && pid === id && await t.store.readFile(id, 'slot/sub/main.tex').then(() => true, () => false)) {
+        deferred = true
+        throw new Error('temporary post-commit failure')
+      }
+      await sync(pid)
+    })
+    const commit = async () => {
+      assert.equal((await gitCli(['add', '-A'], work)).code, 0)
+      assert.equal((await gitCli(['commit', '-m', 'shape'], work)).code, 0)
+      const pushed = await gitCli(['push', 'origin', 'main'], work)
+      assert.equal(pushed.code, 0)
+      const head = (await gitCli(['rev-parse', 'HEAD'], work)).out.trim()
+      assert.equal((await gitCli(['ls-remote', 'origin', 'refs/heads/main'], work)).out.split('\t')[0], head)
+    }
+    await fs.unlink(path.join(work, 'slot'))
+    await fs.mkdir(path.join(work, 'slot/sub'), { recursive: true })
+    await fs.writeFile(path.join(work, 'slot/sub/main.tex'), 'nested')
+    await commit()
+    assert.ok(deferred && warn.mock.calls.some(c => c.arguments[0] === 'Git post-push sync deferred'))
+    assert.equal(await read('slot/sub/main.tex'), 'nested')
+    await fs.rm(path.join(work, 'slot'), { recursive: true })
+    await fs.writeFile(path.join(work, 'slot'), 'again')
+    await commit()
+    assert.equal(await read('slot'), 'again')
+  })
+
+  for (const fault of ['revoke', 'write']) test('a multi-file push rolls back on ' + fault, async ctx => {
+    const key = (await api('POST', '/me/git-tokens', { name: 'bulk-' + fault })).json()
+    const work = path.join(tmp, 'bulk-' + fault)
+    const files = ['a-delete.tex', 'b-edit.tex', 'c-edit.tex']
+    for (const file of files) assert.equal((await api('PUT', `/projects/${id}/files/${file}`, file, admin, 'text/plain')).statusCode, 204)
+    const doc = async () => (await api('GET', `/projects/${id}/docs/resolve?path=a-delete.tex`)).json().docId
+    const original = await doc()
+    assert.ok(original)
+    assert.equal((await gitCli(['clone', remote(key.token), work], tmp)).code, 0)
+    const head = (await gitCli(['rev-parse', 'HEAD'], work)).out.trim()
+    await fs.writeFile(path.join(work, 'a-added.tex'), 'new file')
+    assert.equal((await gitCli(['add', 'a-added.tex'], work)).code, 0)
+    await fs.unlink(path.join(work, files[0]!))
+    for (const file of files.slice(1)) await fs.writeFile(path.join(work, file), 'changed')
+    assert.equal((await gitCli(['commit', '-am', 'batch'], work)).code, 0)
+    const write = t.store.writeFile.bind(t.store)
+    let hit = false
+    ctx.mock.method(t.store, 'writeFile', async (...args: Parameters<typeof write>) => {
+      if (args[0] === id && args[1] === 'c-edit.tex' && fault === 'write' && !hit) {
+        hit = true
+        throw new Error('simulated second write failure')
+      }
+      await write(args[0], args[1], args[2], args[3])
+      if (args[0] === id && args[1] === 'b-edit.tex' && fault === 'revoke' && !hit) {
+        hit = true
+        assert.equal((await api('DELETE', '/me/git-tokens/' + key.id)).statusCode, 204)
+      }
+    })
+    assert.notEqual((await gitCli(['push', 'origin', 'main'], work)).code, 0)
+    assert.ok(hit)
+    assert.equal(await read('a-added.tex'), undefined)
+    for (const file of files) assert.equal(await read(file), file)
+    assert.equal(await doc(), original)
+    assert.equal((await gitCli(['ls-remote', remote(token), 'refs/heads/main'], tmp)).out.split('\t')[0], head)
+  })
+
   test('an admin password reset revokes only that user’s sessions and Git/MCP tokens', async () => {
     const bobId = (await api('GET', '/auth/get-session', undefined, bob)).json().user.id
     const reset = (password: string) => api('POST', '/admin/users/' + bobId + '/password', { password })
