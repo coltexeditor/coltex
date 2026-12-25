@@ -14,6 +14,8 @@ allowBuilds:
 # closeBrackets `buildInsert`). Keep one patched copy for the whole workspace.
 overrides:
   '@codemirror/autocomplete': 6.18.4
+  # Pi 1.2.0 permits any 1.x telemetry release. Keep the bundled SDK together.
+  '@earendil-works/pi-ai@1.2.0>@earendil-works/pi-telemetry': 1.2.0
   # Patched releases of transitive dependencies (pnpm audit, and for esbuild
   # the image scan: older releases are built with an old Go); drop each once
   # the package that pulls it in requires the fixed version itself.
@@ -24,6 +26,18 @@ overrides:
   'micromark-extension-math>katex': ~0.19.0
   '@esbuild-kit/core-utils>esbuild': ^0.28.2
   'drizzle-kit>esbuild': ^0.28.2
+
+  'glob@>=14 <14.0.6': 14.0.6
+  'minimatch@>=10 <11.0.10': 11.0.10
+  'ws@>=8 <8.23.0': 8.23.0
+  'cross-spawn@>=7 <7.1.1': 7.1.1
+  'systeminformation@>=5 <5.33.16': 5.33.16
+  'es-toolkit@>=1 <1.53.1': 1.53.1
+  'hono@>=4 <4.13.26': 4.13.26
+  '@hono/node-server@>=2 <2.1.6': 2.1.6
+  'semver@>=7 <7.8.6': 7.8.6
+  'semver@>=6 <6.3.2': 6.3.2
+  'postcss-selector-parser@>=7 <7.1.8': 7.1.8
 
 patchedDependencies:
   '@codemirror/autocomplete@6.18.4': patches/@codemirror__autocomplete@6.18.4.patch
