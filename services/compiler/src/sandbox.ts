@@ -36,15 +36,28 @@ export const serverUser: User = { uid: int(process.env.COLTEX_UID, 1000), gid: i
 /** TeX Live lookups (package sources and manuals) and their caches. */
 export const lookupUser: User = { uid: 9_999_999, gid: 9_999_999 }
 
-/**
- * A project's own user and group, the same on every start. From a hash of
- * the id: a collision (two projects sharing one) is about one in a million
- * for a thousand projects.
- */
+// The worker owns the whole volume. Reserve IDs for every existing project
+// during prepare(), before any job can run. Reapply ownership on each boot.
+export class ProjectUsers {
+  private readonly assigned = new Map<string, User>()
+  private readonly used = new Set<number>([serverUser.uid, serverUser.gid, serverUser.uid - 1_000_000_000])
+
+  get(id: string, seed = crypto.createHash('sha256').update(id).digest().readUInt32BE(0)): User {
+    const known = this.assigned.get(id)
+    if (known) return known
+    let n = seed % 1_000_000_000
+    while (this.used.has(10_000_000 + n)) n = (n + 1) % 1_000_000_000
+    const uid = 10_000_000 + n
+    this.used.add(uid)
+    const user = { uid, gid: uid }
+    this.assigned.set(id, user)
+    return user
+  }
+}
+
+const users = new ProjectUsers()
 export function projectUser(projectId: string): User {
-  const n = crypto.createHash('sha256').update(projectId).digest().readUInt32BE(0) % 1_000_000_000
-  const uid = 10_000_000 + n
-  return { uid, gid: uid }
+  return users.get(projectId)
 }
 
 // Read published outputs through the project group, but never run as
@@ -119,14 +132,24 @@ export async function shareBuild(dir: string, user: User): Promise<void> {
  */
 export async function killUser(user: User): Promise<void> {
   if (!isolated) return
-  for (const name of await fs.readdir('/proc').catch(() => [])) {
-    if (!/^\d+$/.test(name)) continue
-    const st = await fs.stat(`/proc/${name}`).catch(() => undefined)
-    if (st?.uid !== user.uid) continue
-    try {
-      process.kill(Number(name), 'SIGKILL')
-    } catch {}
+  // A detached descendant may still be exiting or may have forked while
+  // /proc was being scanned. Never hand the directory back to root until quiet.
+  for (let attempt = 0; attempt < 100; attempt++) {
+    let found = false
+    for (const name of await fs.readdir('/proc')) {
+      if (!/^\d+$/.test(name)) continue
+      const st = await fs.stat(`/proc/${name}`).catch(err => {
+        if (err.code !== 'ENOENT') throw err
+      })
+      if (st?.uid !== user.uid) continue
+      found = true
+      try { process.kill(Number(name), 'SIGKILL') }
+      catch (err) { if ((err as NodeJS.ErrnoException).code !== 'ESRCH') throw err }
+    }
+    if (!found) return
+    await new Promise(resolve => setTimeout(resolve, 10))
   }
+  throw new Error('Project processes did not stop')
 }
 
 /**
@@ -141,9 +164,20 @@ export async function prepare(dirs: { workDir: string; outputsDir: string }): Pr
   await fs.mkdir(dirs.workDir, { recursive: true })
   await fs.chown(dirs.workDir, 0, 0)
   await fs.chmod(dirs.workDir, 0o711)
-  for (const e of await fs.readdir(dirs.workDir, { withFileTypes: true })) {
+  // Reserve the same disjoint identities before opening any worker queue.
+  // Old scratch directories are disposable and may contain links.
+  const existing = await fs.readdir(dirs.workDir, { withFileTypes: true })
+  for (const e of existing) {
+    if (!e.name.startsWith('.') && e.isDirectory()) projectUser(e.name)
+  }
+  for (const e of existing) {
     const full = path.join(dirs.workDir, e.name)
+    if (e.isSymbolicLink()) { await fs.unlink(full); continue }
     if (!e.isDirectory()) continue
+    if (e.name === '.trials' || e.name === '.word') {
+      await fs.rm(full, { recursive: true, force: true })
+      continue
+    }
     if (e.name === '.texmf-var' || e.name === '.texdoc-cache') await ownTree(full, lookupUser)
     else if (e.name.startsWith('.')) await ownTree(full, { uid: 0, gid: 0 })
     if (e.name.startsWith('.')) await fs.chmod(full, e.name === '.trials' || e.name === '.word' ? 0o711 : 0o700)
@@ -201,7 +235,7 @@ export function runProcess(command: string, args: string[], o: { cwd: string; en
     const timer = setTimeout(() => {
       timedOut = true
       killGroup()
-      if (o.user) void killUser(o.user)
+      if (o.user) void killUser(o.user).catch(() => {})
     }, o.timeoutMs)
     let done = false
     const finish = (exitCode: number | null) => {

@@ -1,3 +1,4 @@
+import { editableText } from '../storage/paths.ts'
 import { diffLines } from 'diff'
 import type { AiChanges, AiItem, AiTrialCompile } from '@coltex/shared'
 import { BadRequestError, ConflictError, NotFoundError } from '../errors.ts'
@@ -60,7 +61,7 @@ export class Changeset {
 
   private async readProject(path: string): Promise<string | undefined> {
     try {
-      return (await this.store.readFile(this.projectId, path)).toString('utf8')
+      return editableText(await this.store.readFile(this.projectId, path))
     } catch (err) {
       if (err instanceof NotFoundError) return undefined
       throw err

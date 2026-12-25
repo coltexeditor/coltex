@@ -13,13 +13,14 @@ import {
   ProjectTree,
   UpdateProjectBody,
 } from '@coltex/shared'
+import { verifyWriter } from '../auth/live.ts'
 import { requireUser, sendWebResponse } from '../auth/fastify.ts'
 import type { Deps } from '../deps.ts'
 
 const IdParams = z.object({ id: ProjectId })
 const COPY_READ_CONCURRENCY = 8
 
-export const projectRoutes: FastifyPluginAsyncZod<Deps> = async (app, { projects, store, collab, aiSessions, history, notifications, templates, groups }) => {
+export const projectRoutes: FastifyPluginAsyncZod<Deps> = async (app, { projects, store, collab, history, notifications, templates, groups }) => {
   app.get('/projects', { schema: { response: { 200: z.array(ProjectSummary) } } }, req =>
     projects.listForUser(requireUser(req).id),
   )
@@ -95,10 +96,10 @@ export const projectRoutes: FastifyPluginAsyncZod<Deps> = async (app, { projects
 
   app.delete('/projects/:id', { schema: { params: IdParams } }, async (req, reply) => {
     await projects.requireAccess(req.params.id, requireUser(req).id, 'owner')
-    collab.closeProject(req.params.id)
-    aiSessions.dropProject(req.params.id)
-    history.dropProject(req.params.id)
-    await collab.mutate(req.params.id, () => projects.delete(req.params.id))
+    await collab.removeProject(req.params.id, async () => {
+      await verifyWriter(projects, req.params.id, requireUser(req).id, 'owner')
+      await projects.delete(req.params.id)
+    })
     return reply.code(204).send()
   })
 

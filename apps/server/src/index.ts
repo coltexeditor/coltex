@@ -27,6 +27,7 @@ import { DocService } from './collab/docs.ts'
 import { ConvertService } from './convert/service.ts'
 import { WordExport } from './convert/word.ts'
 import { GroupService } from './groups/service.ts'
+import { storageBlocked } from './collab/journal.ts'
 import { CollabServer } from './collab/server.ts'
 import { liveAccess } from './auth/live.ts'
 import { createDb, pendingMigrations, runMigrations, upgradeGuard } from './db/client.ts'
@@ -222,12 +223,16 @@ void pi.start()
 // The built-in Tailscale, if it's turned on. `cli.ts tailscale` changes the setting and sends SIGUSR2.
 await network.apply().catch(err => app.log.error(err, 'tailscale'))
 process.on('SIGUSR2', () => void network.apply().catch(err => app.log.error(err, 'tailscale')))
-await fs.mkdir(config.cacheDir, { recursive: true })
+const storageWarning = (err: unknown) => {
+  if (!storageBlocked(err)) throw err
+  app.log.warn(err, 'Storage unavailable. Restore writable space and restart to enable all operations.')
+}
+await fs.mkdir(config.cacheDir, { recursive: true }).catch(storageWarning)
 // Builds run as users of their projects' own in the compiler: the sources are closed to them
 // (the compiler's worker copies them), the outputs only passable (each project's is shared
 // with its own group). Owned by this server's user, so it may set them.
 for (const [dir, mode] of [[config.projectsDir, 0o700], [config.outputsDir, 0o711]] as const) {
-  await fs.mkdir(dir, { recursive: true })
+  await fs.mkdir(dir, { recursive: true }).catch(storageWarning)
   await fs.chmod(dir, mode).catch(err => app.log.warn(err, `could not restrict ${dir}`))
 }
-await fs.writeFile(path.join(config.cacheDir, 'server.pid'), String(process.pid))
+await fs.writeFile(path.join(config.cacheDir, 'server.pid'), String(process.pid)).catch(storageWarning)

@@ -1,7 +1,7 @@
 import { and, eq, inArray, isNotNull, like, or, sql } from 'drizzle-orm'
 import { customAlphabet } from 'nanoid'
 import type { Db } from '../db/client.ts'
-import { projectDocs } from '../db/schema.ts'
+import { projectDocs, referenceLinks } from '../db/schema.ts'
 
 const newDocId = customAlphabet('0123456789abcdefghijklmnopqrstuvwxyz', 16)
 
@@ -120,6 +120,9 @@ export class DocService {
 
   /** Forget docs for a deleted file or folder; returns the removed ids. */
   async remove(projectId: string, path: string): Promise<string[]> {
+    // A new bibliography at the same path must never inherit credentials.
+    await this.db.delete(referenceLinks).where(and(eq(referenceLinks.projectId, projectId),
+      or(eq(referenceLinks.path, path), like(referenceLinks.path, likePrefix(path)))))
     const rows = await this.db
       .delete(projectDocs)
       .where(

@@ -70,6 +70,16 @@ export class LocalProjectStore implements ProjectStore {
     }
   }
 
+  // A read-only mount must fail before the database cascade. Checking access
+  // needs no free blocks, so a full volume can still be reclaimed.
+  async checkDeletable(id: string) {
+    for (const dir of [this.root, this.projectDir(id)]) {
+      await fs.access(dir, fs.constants.W_OK).catch(err => {
+        if (err.code !== 'ENOENT') throw err
+      })
+    }
+  }
+
   async deleteProject(id: string): Promise<void> {
     await fs.rm(this.projectDir(id), { recursive: true, force: true })
   }

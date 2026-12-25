@@ -12,6 +12,7 @@ import {
   validatorCompiler,
   type ZodTypeProvider,
 } from 'fastify-type-provider-zod'
+import { asDevice } from './auth/live.ts'
 import { registerAuth, requireUser } from './auth/fastify.ts'
 import { maintenancePage, maintenancePolicy } from './maintenance-page.ts'
 import { config } from './config.ts'
@@ -138,6 +139,10 @@ export async function buildApp(
 
   await app.register(
     async api => {
+      api.addHook('preHandler', (req, _reply, done) => {
+        if (req.sessionId && req.user) asDevice(deps.db, req, done)
+        else done()
+      })
       api.get('/health', () => ({ ok: true }))
       // The API's description is for people who use it, not for whoever finds the server.
       api.get('/openapi.json', req => {

@@ -50,7 +50,7 @@ export class Supervised {
 
   /** Whether the program can be run here (the Docker image has it; a development machine may not). */
   installed(): boolean {
-    this.installedCache ??= spawnSync(this.binary, ['--version'], { stdio: 'ignore' }).status === 0
+    this.installedCache ??= spawnSync(this.binary, ['--version'], { stdio: 'ignore', env: this.environment() }).status === 0
     return this.installedCache
   }
 
@@ -116,11 +116,19 @@ export class Supervised {
     })
   }
 
+  private environment() {
+    const env: NodeJS.ProcessEnv = {}
+    for (const key of ['PATH', 'HOME', 'LANG', 'TZ', 'TMPDIR', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY', 'TUNNEL_TRANSPORT_PROTOCOL']) {
+      if (process.env[key] !== undefined) env[key] = process.env[key]
+    }
+    return env
+  }
+
   private spawn(launch: Launch): void {
     this.lines.length = 0
     this.onStart?.()
     const started = Date.now()
-    const child = spawn(this.binary, launch.args, { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...launch.env } })
+    const child = spawn(this.binary, launch.args, { stdio: ['ignore', 'pipe', 'pipe'], env: { ...this.environment(), ...launch.env } })
     this.child = child
     const keep = (chunk: Buffer) => {
       for (const raw of chunk.toString('utf8').split('\n')) {

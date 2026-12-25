@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { FastifyRequest } from 'fastify'
+import type { ProjectService } from '../projects/service.ts'
 import type { Db } from '../db/client.ts'
 import { ForbiddenError } from '../errors.ts'
 
@@ -29,6 +30,12 @@ export function watchTurn(stop: () => void) {
 export async function verifyDevice() {
   const owner = current.getStore()
   if (owner && !await owner.access.active(owner)) throw new ForbiddenError('Session expired')
+}
+
+// Invoke inside the mutation lock, after any remote lookup or checkpoint.
+export async function verifyWriter(projects: ProjectService, projectId: string, userId: string, role: 'owner' | 'editor' = 'editor') {
+  await projects.requireAccess(projectId, userId, role)
+  await verifyDevice()
 }
 
 class LiveAccess {

@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { CreatedGitToken, CreateGitTokenBody, GitToken, ProjectId } from '@coltex/shared'
 import { requireUser } from '../auth/fastify.ts'
 import type { Deps } from '../deps.ts'
-import { NotFoundError } from '../errors.ts'
+import { ForbiddenError, NotFoundError } from '../errors.ts'
 import { grantReaches } from '../gitbridge/service.ts'
 
 const GIT_BODY_TYPES = ['application/x-git-upload-pack-request', 'application/x-git-receive-pack-request']
@@ -74,7 +74,7 @@ export const gitRoutes: FastifyPluginAsyncZod<Deps> = async (app, { gitBridge, p
       try {
         await gitBridge.serve(
           projectId,
-          userId,
+          grant,
           {
             method: req.method as 'GET' | 'POST',
             service,
@@ -87,7 +87,7 @@ export const gitRoutes: FastifyPluginAsyncZod<Deps> = async (app, { gitBridge, p
         )
       } catch (err) {
         req.log.error(err, 'git bridge request failed')
-        if (!reply.raw.headersSent) reply.raw.writeHead(500, { 'Content-Type': 'text/plain' })
+        if (!reply.raw.headersSent) reply.raw.writeHead(err instanceof ForbiddenError || err instanceof NotFoundError ? 403 : 500, { 'Content-Type': 'text/plain' })
         reply.raw.end('ColTex could not complete the git request\n')
       }
     },

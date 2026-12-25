@@ -64,7 +64,7 @@ export function relPos(ytext: Y.Text, index: number, assoc: number): RelPos {
 export function resolvePos(ytext: Y.Text, rel: RelPos): number | null {
   try {
     const abs = Y.createAbsolutePositionFromRelativePosition(Y.createRelativePositionFromJSON(rel), ytext.doc!)
-    return abs ? Math.min(abs.index, ytext.length) : null
+    return abs?.type === ytext ? Math.min(abs.index, ytext.length) : null
   } catch {
     return null
   }
@@ -309,7 +309,10 @@ export function separateUntracked(doc: Y.Doc) {
     const ids: string[] = []
     if (!pieces.length) map.delete(id)
     for (const piece of pieces) {
-      const key = ids.length ? newReviewId() : id
+      // Replicas observing the same ordinary insertion must agree on the
+      // identity of the right fragment before they exchange map updates.
+      const first = sliceSpans(current, piece.from - from, 1)[0]!
+      const key = ids.length ? `${id.split('~')[0]}~${first.client.toString(36)}~${first.clock.toString(36)}` : id
       ids.push(key)
       map.set(key, { ...r, start: relPos(text, piece.from, 0), end: relPos(text, piece.to, -1),
         spans: sliceSpans(current, piece.from - from, piece.to - piece.from) })
@@ -588,6 +591,7 @@ export type DecisionUndo =
 
 /** Keep the change: drop its record. Returns the ids that existed; `undo` collects how to take it back. */
 export function acceptChanges(doc: Y.Doc, ids: readonly string[] | 'all', origin?: unknown, undo?: DecisionUndo[]): string[] {
+  pinLegacyInsertions(doc)
   checkInsertions(doc, ids)
   const map = changesMap(doc)
   const extra = separateUntracked(doc)
@@ -698,15 +702,19 @@ function separateRestored(text: Y.Text, start: number, length: number, except?: 
     const a = resolvePos(text, original.start)
     const b = resolvePos(text, original.end)
     if (a === null || b === null || a >= end || b <= start) continue
+    // The historical map write proves ownership only under its original
+    // key. Carry that proof across the split, including a cold reload.
+    const spans = original.spans ?? legacySpans.get(original)
+    const owned = spans ? { ...original, spans } : original
     if (a >= start || b <= end) {
       // A deleted endpoint can expand when an earlier character comes back.
-      if (b > end) map.set(id, { ...original, start: relPos(text, end, 0) })
-      else if (a < start) map.set(id, { ...original, end: relPos(text, start, -1) })
+      if (b > end) map.set(id, { ...owned, start: relPos(text, end, 0) })
+      else if (a < start) map.set(id, { ...owned, end: relPos(text, start, -1) })
       else map.delete(id)
       continue
     }
-    const left = { ...original, end: relPos(text, start, -1) }
-    const right = { ...original, start: relPos(text, end, 0) }
+    const left = { ...owned, end: relPos(text, start, -1) }
+    const right = { ...owned, start: relPos(text, end, 0) }
     const rightId = newReviewId()
     splits.push({ id, rightId, original, left, right })
     map.set(id, left)
@@ -753,6 +761,7 @@ function insertionParts(doc: Y.Doc, targets: Set<string>) {
 
 /** Undo the change in the text (remove an insertion, restore a deletion) and drop its record. `undo` collects how to take it back. */
 export function rejectChanges(doc: Y.Doc, ids: readonly string[] | 'all', origin?: unknown, undo?: DecisionUndo[]): string[] {
+  pinLegacyInsertions(doc)
   checkInsertions(doc, ids)
   const map = changesMap(doc)
   const ytext = doc.getText(TEXT_KEY)
@@ -1055,6 +1064,7 @@ export function applyTrackedEdits(doc: Y.Doc, edits: readonly TextEdit[], userId
   const map = changesMap(doc)
   const ytext = doc.getText(TEXT_KEY)
   doc.transact(transaction => {
+    pinLegacyInsertions(doc)
     // Review state before the edit, in the same (old) positions as `edits`.
     separateUntracked(doc)
     const projection = projectReview(doc)
@@ -1188,6 +1198,7 @@ export function checkSuggestionUpdate(doc: Y.Doc, update: Uint8Array, userId: st
   try {
     Y.applyUpdate(after, docState)
     copyPins(doc, after)
+    pinLegacyInsertions(after)
     const commentsBefore = JSON.stringify(commentsMap(after).toJSON())
     const originals = new Map(changesMap(after))
     const recordsBefore = new Map<string, string>()
@@ -1215,6 +1226,49 @@ export function checkSuggestionUpdate(doc: Y.Doc, update: Uint8Array, userId: st
     Y.applyUpdate(after, update)
     text.unobserve(capture)
     if (JSON.stringify(commentsMap(after).toJSON()) !== commentsBefore) return 'Reviewers cannot change comment anchors'
+    // Only plain text and JSON change records are part of this protocol.
+    // A string projection hides embeds, attributes and unrelated shared roots.
+    const invalid = 'Reviewers can only submit plain text suggestions'
+    if (after.store.pendingStructs || after.store.pendingDs || text._map.size ||
+        [...after.share.keys()].some(k => k !== TEXT_KEY && k !== COMMENTS_KEY && k !== CHANGES_KEY)) return invalid
+    for (const item of Y.decodeUpdate(update).structs) {
+      if (item instanceof Y.Item && !(item.content instanceof Y.ContentString ||
+          item.content instanceof Y.ContentAny || item.content instanceof Y.ContentDeleted)) return invalid
+    }
+    for (let item = text._start; item; item = item.right) {
+      if (!item.deleted && !(item.content instanceof Y.ContentString)) return invalid
+    }
+    if (text.length !== text.toString().length || changesMap(after)._start || commentsMap(after)._start) return invalid
+    // Pre-existing concurrent deletes remain readable. A new record cannot
+    // claim a tombstone already held by a different active deletion.
+    const claims = new Map<number, { id: string; start: number; end: number }[]>()
+    const spansOf = (rec: DeleteRecord) => {
+      const anchor = Y.createRelativePositionFromJSON(rec.at).item
+      return rec.spans ?? (anchor ? [{ ...anchor, length: 1 }] : [])
+    }
+    for (const [id, rec] of originals) if (rec.type === 'delete' && changesMap(after).has(id)) {
+      for (const span of spansOf(rec)) {
+        const list = claims.get(span.client) ?? []
+        list.push({ id, start: span.clock, end: span.clock + span.length })
+        claims.set(span.client, list)
+      }
+    }
+    for (const [id, rec] of changesMap(after)) {
+      if (!rec || typeof rec.userId !== 'string' || !Number.isFinite(rec.ts) ||
+          (rec.type !== 'delete' && rec.type !== 'insert')) return invalid
+      if (rec.spans !== undefined && (!Array.isArray(rec.spans) || rec.spans.some(s => !s ||
+          !Number.isSafeInteger(s.client) || s.client < 0 || !Number.isSafeInteger(s.clock) || s.clock < 0 ||
+          !Number.isSafeInteger(s.length) || s.length <= 0))) return invalid
+      if (rec.type === 'insert' && (!rec.start || !rec.end)) return invalid
+      if (rec.type !== 'delete' || rec.userId !== userId || rec === originals.get(id)) continue
+      if (!rec.at || typeof rec.text !== 'string' || !rec.text) return invalid
+      for (const span of spansOf(rec)) {
+        const list = claims.get(span.client) ?? []
+        if (list.some(c => c.id !== id && span.clock < c.end && span.clock + span.length > c.start)) return invalid
+        list.push({ id, start: span.clock, end: span.clock + span.length })
+        claims.set(span.client, list)
+      }
+    }
     // Foreign proposals may only split around newly inserted text. Compare
     // each surviving fragment against the old anchors on the updated text.
     const foreign = new Map([...changesMap(after)].filter(([, r]) => r.userId !== userId))
@@ -1235,7 +1289,7 @@ export function checkSuggestionUpdate(doc: Y.Doc, update: Uint8Array, userId: st
         if (gap.from <= cursor) { cursor = gap.to; continue }
         const part = [...foreign].find(([key, r]) => (!first || key === id) &&
           r.type === 'insert' && r.userId === rec.userId && r.ts === rec.ts &&
-          JSON.stringify(r.spans) === JSON.stringify(rec.spans) &&
+          JSON.stringify(r.spans) === JSON.stringify(rec.spans ?? legacySpans.get(rec)) &&
           resolvePos(text, r.start) === cursor && resolvePos(text, r.end) === gap.from)
         if (!part) return denied
         foreign.delete(part[0])
@@ -1282,6 +1336,7 @@ export function checkSuggestionUpdate(doc: Y.Doc, update: Uint8Array, userId: st
     return null
   } catch (error) {
     if (error instanceof ReviewConflict) return error.message
+    if (error instanceof TypeError || error instanceof RangeError) return 'Invalid suggestion data'
     throw error
   } finally {
     after.destroy()

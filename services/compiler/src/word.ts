@@ -1,3 +1,6 @@
+import { createWriteStream } from 'node:fs'
+import { pipeline } from 'node:stream/promises'
+import { openOutput } from './outputs.ts'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -78,7 +81,11 @@ export async function toWord(job: WordJob, dirs: { projectsDir: string; workDir:
     const run = await runPandoc(path.dirname(entry), args, user)
     if (run.timedOut) throw new Error(`The export took longer than ${TIMEOUT_MS / 1000}s and was stopped`)
     if (run.exitCode !== 0) throw new Error(run.output.trim().split('\n').slice(-5).join('\n') || `pandoc exited with ${run.exitCode}`)
-    await fs.copyFile(written, path.join(outDir, file))
+    await killUser(user)
+    const handle = await openOutput(written)
+    try {
+      await pipeline(handle.createReadStream(), createWriteStream(path.join(outDir, file), { flags: 'wx' }))
+    } finally { await handle.close() }
     await ownTree(path.join(outDir, file), serverUser, { dir: 0o700, file: 0o600 })
     const warnings = run.output
       .split('\n')

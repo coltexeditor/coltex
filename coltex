@@ -1852,10 +1852,10 @@ finish_update() {
   # Installs whose PATH line went only into ~/.bashrc, which SSH logins don't read.
   if [ -L "$HOME/.local/bin/coltex" ] && [ ! -e /usr/local/bin/coltex ] && path_started; then add_to_path || true; fi
   texlive_note
-  setting COLTEX_IMAGE_TAG "$2"
   # Until the new images run: an update that stopped half way (no images, a broken download) is
   # finished by running it again, though the checkout already says the new version.
   setting COLTEX_UPDATING "$2"
+  setting COLTEX_IMAGE_TAG "$2"
   docker compose config -q >/dev/null 2>&1 || { T config_error >&2; T retry_update >&2; return 1; }
   deploy
 }
@@ -1973,7 +1973,6 @@ case "${1:-help}" in
     [ -n "$to" ] || { T no_release >&2; exit 1; }
     if [ "$to" = main ]; then
       deployment_preflight update
-      deployment_intent "$to"
       net git fetch -q --depth 1 origin main
       deployment_intent "$to" "" FETCH_HEAD
       git checkout -q -B main FETCH_HEAD
@@ -1984,7 +1983,6 @@ case "${1:-help}" in
         exit 0
       fi
       deployment_preflight update
-      deployment_intent "$to"
       net git fetch -q --depth 1 --force origin tag "$to"
       deployment_intent "$to" "" "$to"
       git -c advice.detachedHead=false checkout -q "$to"

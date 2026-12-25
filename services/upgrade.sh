@@ -131,7 +131,11 @@ upgrade_start_previous() {
   if [ -n "$(docker compose ps -aq server)" ]; then
     docker compose start
   else
-    tag=$(get COLTEX_IMAGE_TAG)
+    if [ -s "$upgrade_dir/previous.env" ]; then
+      tag=$(sed -n 's/^COLTEX_IMAGE_TAG=//p' "$upgrade_dir/previous.env" | tail -1)
+    else
+      tag=$(get COLTEX_IMAGE_TAG)
+    fi
     [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]
     [ "$tag" != "$(cat "$(git rev-parse --git-path coltex-update-pending)")" ]
     deployment_inputs

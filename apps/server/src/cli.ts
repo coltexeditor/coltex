@@ -126,8 +126,12 @@ async function restore(file: string | undefined): Promise<void> {
     const bridges = new SnapshotService(config.gitBridgeDir, store)
     for (const id of manifest.projects) {
       if (await exists(store, id)) throw new Error(`Project ${id} already has files in the storage; restore into an empty one`)
-      const repo = path.join(config.historyDir, `${id}.git`)
-      if (await fs.access(repo).then(() => true, () => false)) throw new Error(`${repo} already exists; restore into an empty data directory`)
+      for (const root of [config.historyDir, config.gitBridgeDir]) {
+        const repo = path.join(root, id + '.git')
+        if (await fs.lstat(repo).catch(err => { if (err.code !== 'ENOENT') throw err })) {
+          throw new Error(repo + ' already exists; restore into an empty data directory')
+        }
+      }
     }
 
     // Check the data volume after decryption. PG and remote storage

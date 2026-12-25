@@ -169,6 +169,7 @@ export class ProjectService {
   }
 
   async delete(projectId: string): Promise<void> {
+    await this.store.checkDeletable?.(projectId)
     await this.db.delete(projects).where(eq(projects.id, projectId))
     await this.store.deleteProject(projectId)
     await this.cleanup?.(projectId)

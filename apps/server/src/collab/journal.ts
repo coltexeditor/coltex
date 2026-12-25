@@ -1,11 +1,15 @@
 import fs from 'node:fs/promises'
-import { ReviewUncertainError } from '../errors.ts'
+import { isUtf8 } from 'node:buffer'
+import { ReviewUncertainError, ServiceUnavailableError } from '../errors.ts'
 import { renameSync } from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 import * as Y from 'yjs'
 import type { DocService } from './docs.ts'
 import type { ProjectStore } from '../storage/types.ts'
+
+export const storageBlocked = (err: unknown) =>
+  ['ENOSPC', 'EDQUOT', 'EROFS'].includes((err as NodeJS.ErrnoException)?.code ?? '')
 
 export const contentHash = (content: string | Uint8Array) => createHash('sha256').update(content).digest('hex')
 
@@ -15,6 +19,14 @@ export class SaveJournal {
   private readonly dir: string
   private readonly batches = new Map<string, string>()
   constructor(dir: string) { this.dir = dir }
+
+  // If batch expansion is interrupted, never admit edits against only
+  // part of the published state. Other projects and raw downloads remain available.
+  private readonly blocked = new Set<string>()
+
+  checkProject(projectId: string) {
+    if (this.blocked.has(projectId)) throw new ServiceUnavailableError('Pending saves need storage recovery. Restore space and restart.')
+  }
 
   hasReviewBatch(projectId: string) {
     return [...this.batches.values()].includes(path.join(this.dir, projectId + '-review.pending'))
@@ -123,30 +135,48 @@ export class SaveJournal {
 
   /** Run before accepting requests. Never recreate a removed path or overwrite unrelated edits. */
   async recover(docs: DocService, store: ProjectStore) {
-    await fs.mkdir(this.dir, { recursive: true, mode: 0o700 })
+    const deferred = new Map<string, { projectId: string; state: Uint8Array }>()
+    // Recovery rebuilds the index from disk, including after a partial expansion.
+    this.batches.clear()
+    this.blocked.clear()
+    const postpone = (err: unknown, project?: string) => {
+      if (!storageBlocked(err)) throw err
+      if (project) this.blocked.add(project)
+      console.warn('Save recovery deferred. Restore writable space and restart.', project ?? '')
+    }
+    await fs.mkdir(this.dir, { recursive: true, mode: 0o700 }).catch(err => postpone(err))
+    const names = await fs.readdir(this.dir).catch(err => {
+      if (err.code !== 'ENOENT') throw err
+      return []
+    })
     // Move each committed entry to the ordinary log before recovery.
     // Interrupted expansion can be resumed, including an empty directory.
-    for (const name of await fs.readdir(this.dir)) {
+    for (const name of names) {
       if (!/^[a-zA-Z0-9]{12}-review\.(tmp|pending)$/.test(name)) continue
-      const folder = path.join(this.dir, name)
-      if (name.endsWith('.tmp')) {
-        await fs.rm(folder, { recursive: true, force: true })
-        continue
-      }
-      for (const file of await fs.readdir(folder)) {
-        if (!file.startsWith(name.slice(0, 13)) || !/^[a-zA-Z0-9]{12}-[a-z0-9]{16}\.(pending|tmp)$/.test(file)) {
-          throw new Error('Unexpected review journal entry')
+      try {
+        const folder = path.join(this.dir, name)
+        if (name.endsWith('.tmp')) {
+          await fs.rm(folder, { recursive: true, force: true })
+          continue
         }
-        await fs.rename(path.join(folder, file), path.join(this.dir, file))
+        for (const file of await fs.readdir(folder)) {
+          if (!file.startsWith(name.slice(0, 13)) || !/^[a-zA-Z0-9]{12}-[a-z0-9]{16}\.(pending|tmp)$/.test(file)) {
+            throw new Error('Unexpected review journal entry')
+          }
+          await fs.rename(path.join(folder, file), path.join(this.dir, file))
+        }
+        await this.syncDirectory()
+        await fs.rmdir(folder)
+        await this.syncDirectory()
+      } catch (err) {
+        postpone(err, name.endsWith('.pending') ? name.slice(0, 12) : undefined)
       }
-      await this.syncDirectory()
-      await fs.rmdir(folder)
-      await this.syncDirectory()
     }
-    const deferred = new Map<string, { projectId: string; state: Uint8Array }>()
+    if (!names.length) return deferred
     for (const file of await fs.readdir(this.dir)) {
+      if (this.blocked.has(file.slice(0, 12))) continue
       if (/^[a-zA-Z0-9]{12}-[a-z0-9]{16}\.tmp$/.test(file)) {
-        await fs.rm(path.join(this.dir, file))
+        await fs.rm(path.join(this.dir, file)).catch(err => postpone(err))
         continue
       }
       if (!/^[a-zA-Z0-9]{12}-[a-z0-9]{16}\.pending$/.test(file)) continue
@@ -155,12 +185,14 @@ export class SaveJournal {
       if (!row) {
         // Deletion can commit before its cleanup callback runs. Keep the
         // original bytes for diagnosis without replaying a deleted document.
-        const quarantine = await fs.mkdtemp(path.join(this.dir, 'orphan-'))
-        await fs.rename(path.join(this.dir, file), path.join(quarantine, file))
-        const fd = await fs.open(quarantine, 'r')
-        try { await fd.sync() } finally { await fd.close() }
-        await this.syncDirectory()
-        console.warn('save recovery: quarantined orphan record', file, path.basename(quarantine))
+        try {
+          const quarantine = await fs.mkdtemp(path.join(this.dir, 'orphan-'))
+          await fs.rename(path.join(this.dir, file), path.join(quarantine, file))
+          const fd = await fs.open(quarantine, 'r')
+          try { await fd.sync() } finally { await fd.close() }
+          await this.syncDirectory()
+          console.warn('save recovery: quarantined orphan record', file, path.basename(quarantine))
+        } catch (err) { postpone(err) }
         continue
       }
       if (row.projectId !== file.slice(0, 12)) throw new Error('Save journal project mismatch: ' + file)
@@ -173,14 +205,38 @@ export class SaveJournal {
         Y.applyUpdate(doc, state)
         const text = doc.getText('content').toString()
         const disk = await store.readFile(row.projectId, row.path)
-        if (disk.toString('utf8') !== text) {
-          if (contentHash(disk) !== bytes.subarray(0, 32).toString('hex')) {
+        if (!disk.equals(Buffer.from(text))) {
+          const previous = bytes.subarray(0, 32).toString('hex')
+          const raw = contentHash(disk)
+          if (!isUtf8(disk) && (previous === raw || previous === contentHash(disk.toString('utf8')))) {
+            // Older writers hashed a lossy decoding. Never destroy the
+            // original bytes, even if the old checksum happens to match.
+            try {
+              const archive = await fs.mkdtemp(path.join(this.dir, 'orphan-'))
+              await fs.writeFile(path.join(archive, id + '.original'), disk, { flag: 'wx', flush: true, mode: 0o600 })
+              const handle = await fs.open(archive, 'r')
+              try { await handle.sync() } finally { await handle.close() }
+              await this.syncDirectory()
+              console.warn('Preserved non-UTF-8 source before save recovery', id, path.basename(archive))
+              if (raw !== previous) {
+                // An old lossy hash cannot exclude a concurrent external change.
+                await fs.rename(path.join(this.dir, file), path.join(archive, file))
+                const fd = await fs.open(archive, 'r')
+                try { await fd.sync() } finally { await fd.close() }
+                await this.syncDirectory()
+                console.warn('Ambiguous legacy encoding. Pending edits retained for manual reconciliation.', id)
+                continue
+              }
+            } catch (err) { postpone(err, row.projectId); continue }
+          }
+          if (raw !== previous) {
             throw new Error(`Pending save conflicts with project storage for document ${id}`)
           }
           try {
             await store.writeFile(row.projectId, row.path, text, { updateOnly: true })
           } catch (err) {
-            if (!['ENOSPC', 'EDQUOT', 'EROFS'].includes((err as NodeJS.ErrnoException).code ?? '')) throw err
+            if (!storageBlocked(err)) throw err
+            if (!isUtf8(disk)) { postpone(err, row.projectId); continue }
             // Keep the redo record, but allow the API to start so space can be freed.
             deferred.set(id, { projectId: row.projectId, state })
             continue
@@ -190,7 +246,7 @@ export class SaveJournal {
       } finally {
         doc.destroy()
       }
-      await this.finish(row.projectId, id)
+      await this.finish(row.projectId, id).catch(err => postpone(err, row.projectId))
     }
     return deferred
   }

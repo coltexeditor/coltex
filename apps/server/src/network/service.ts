@@ -62,8 +62,12 @@ export class NetworkService {
     }
     if (this.cloudflare) {
       const cf = stored.cloudflare
-      let token = cf?.token && this.box ? this.box.open(cf.token) : undefined
+      let token: string | undefined
       this.cloudflareProblem = null
+      if (cf?.mode === 'token' && cf.token && this.box) {
+        try { token = this.box.open(cf.token) }
+        catch { this.cloudflareProblem = 'Re-enter the Cloudflare token. The stored token cannot be opened.' }
+      }
       if (cf?.enabled && cf.mode === 'token' && token) {
         try {
           token = tunnelToken(token)
@@ -86,7 +90,11 @@ export class NetworkService {
     const cf = (await this.stored()).cloudflare
     const off: CloudflareState = { state: 'unavailable', enabled: false, mode: null, url: null, urls: [], hasToken: false, tunnelId: null, error: null }
     if (!this.cloudflare) return off
-    const tunnelId = cf?.token && this.box ? tunnelIdOf(this.box.open(cf.token)) : null
+    let tunnelId: string | null = null
+    if (cf?.token && this.box) {
+      try { tunnelId = tunnelIdOf(this.box.open(cf.token)) }
+      catch { if (cf.mode === 'token') this.cloudflareProblem = 'Re-enter the Cloudflare token. The stored token cannot be opened.' }
+    }
     const state = { ...(await this.cloudflare.state(cf?.enabled === true, !!cf?.token)), tunnelId }
     if (cf?.enabled && this.cloudflareProblem) return { ...state, state: 'error', mode: cf.mode, error: this.cloudflareProblem }
     return { ...state, mode: state.mode ?? cf?.mode ?? null }

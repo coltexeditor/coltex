@@ -189,7 +189,7 @@ describe('network: public address, same-origin sign-in and Tailscale', () => {
     }
   })
 
-  test('the built-in Cloudflare Tunnel: quick and token tunnels, their addresses in links, the token sealed', async () => {
+  test('the built-in Cloudflare Tunnel: quick and token tunnels, their addresses in links, the token sealed', async ctx => {
     const network = new NetworkService({
       db: t.db,
       envPublicUrl: undefined,
@@ -232,6 +232,13 @@ describe('network: public address, same-origin sign-in and Tailscale', () => {
       const [row] = await t.db.execute<{ value: { cloudflare: { token: string } } }>(`select value from app_settings where key = 'network'`).then(r => r.rows)
       assert.ok(!JSON.stringify(row!.value).includes(token('good-secret').slice(0, 30)), 'the token is sealed')
 
+      const open = ctx.mock.method(SecretBox.prototype, 'open', () => { throw new Error('private diagnosis') })
+      await network.apply()
+      const unreadable = await network.cloudflareState()
+      assert.equal(unreadable.state, 'error')
+      assert.match(unreadable.error ?? '', /Re-enter/)
+      assert.doesNotMatch(JSON.stringify(unreadable), /private diagnosis/)
+      open.mock.restore()
       await network.setCloudflare({ enabled: true, mode: 'token', token: token('revoked-secret') })
       const failed = await until(s => s.state === 'error')
       assert.match(failed.error ?? '', /not valid/)
@@ -245,9 +252,17 @@ describe('network: public address, same-origin sign-in and Tailscale', () => {
 
   test('cloudflared: one at a time, HTTP/2 when QUIC is blocked, longer waits when rate-limited', async () => {
     const pids = await fs.mkdtemp(path.join(t.dataDir, 'cf-pids-'))
-    process.env.FAKE_CLOUDFLARED_PIDS = pids
+    const binary = path.join(t.dataDir, 'cloudflared.mjs')
+    const fixture = await fs.readFile(path.join(import.meta.dirname, 'fixtures/fake-cloudflared.mjs'), 'utf8')
+    const mode = async (quick: string) => fs.writeFile(binary, fixture.replace('const args =', `
+if (process.env.COLTEX_PRIVATE_SENTINEL) process.exit(2)
+process.env.FAKE_CLOUDFLARED_PIDS = ${JSON.stringify(pids)}
+process.env.FAKE_CLOUDFLARED = ${JSON.stringify(quick)}
+const args =`), { mode: 0o700 })
+    process.env.COLTEX_PRIVATE_SENTINEL = 'never forwarded'
+    await mode('')
     const tunnel = new CloudflareTunnel({
-      binary: path.join(import.meta.dirname, 'fixtures/fake-cloudflared.mjs'),
+      binary,
       target: 'http://127.0.0.1:3690',
       metrics: '127.0.0.1:20978',
       restartDelayMs: 300,
@@ -287,7 +302,7 @@ describe('network: public address, same-origin sign-in and Tailscale', () => {
       assert.equal((await fs.readdir(pids)).length, 1)
 
       // A rate-limited temporary link is explained, and asked for less and less often.
-      process.env.FAKE_CLOUDFLARED = '429'
+      await mode('429')
       await network.setCloudflare({ enabled: true, mode: 'quick' })
       const limited = await until(s => s.state === 'error')
       assert.match(limited.error ?? '', /limiting temporary links/)
@@ -296,10 +311,8 @@ describe('network: public address, same-origin sign-in and Tailscale', () => {
       // Asking again with the same choice keeps the wait.
       await network.setCloudflare({ enabled: true, mode: 'quick' })
       assert.equal((await fs.readdir(pids)).length, 0)
-      delete process.env.FAKE_CLOUDFLARED
     } finally {
-      delete process.env.FAKE_CLOUDFLARED
-      delete process.env.FAKE_CLOUDFLARED_PIDS
+      delete process.env.COLTEX_PRIVATE_SENTINEL
       await network.dispose()
     }
   })

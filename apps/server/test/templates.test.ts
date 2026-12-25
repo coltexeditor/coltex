@@ -98,7 +98,7 @@ describe('project templates', () => {
 
     const published = (await api('PUT', `/projects/${source}/template`, bob, body({ groupIds: [group] }))).json()
     assert.deepEqual([published.name, published.field, published.audience.groups.map((g: { name: string }) => g.name)], ['Lab thesis', 'math', ['Thesis lab']])
-    assert.deepEqual((await api('GET', `/projects/${source}/template`, carol)).json(), published)
+    assert.equal((await api('GET', `/projects/${source}/template`, carol)).statusCode, 403)
     // Renaming keeps the same entry.
     const renamed = (await api('PUT', `/projects/${source}/template`, bob, { ...body({ groupIds: [group] }), name: 'Lab thesis 2026' })).json()
     assert.equal(renamed.id, published.id)

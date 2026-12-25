@@ -1,3 +1,4 @@
+import { Worker } from 'node:worker_threads'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { Type, type Static, type TSchema } from '@earendil-works/pi-ai'
@@ -139,25 +140,54 @@ export async function searchFiles(
   read: (p: string) => Promise<string | undefined>,
   { query, regex, path: within }: { query: string; regex?: boolean; path?: string },
 ): Promise<string> {
-  let re: RegExp
-  try {
-    re = regex ? new RegExp(query) : new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-  } catch (err) {
-    throw new BadRequestError(`Invalid regular expression: ${(err as Error).message}`)
-  }
+  if (regex && query.length > 1024) throw new BadRequestError('Regular expression is too long')
   const scope = within ? cleanPath(within) : undefined
   const results: string[] = []
   let total = 0
-  for (const p of [...paths].sort()) {
-    if (scope && p !== scope && !p.startsWith(`${scope}/`)) continue
-    const content = await read(p)
-    if (content === undefined) continue
-    content.split('\n').forEach((line, i) => {
-      if (!re.test(line)) return
-      total++
-      if (results.length < MAX_SEARCH_RESULTS) results.push(`${p}:${i + 1}: ${line.trim().slice(0, 200)}`)
-    })
-  }
+  // RegExp.test can monopolise the event loop. Keep pattern compilation and
+  // matching in a disposable worker with a per-search CPU wait budget.
+  const worker = regex ? new Worker(new URL('./search-worker.ts', import.meta.url), {
+    workerData: query, env: {}, resourceLimits: { maxOldGenerationSizeMb: 96 },
+  }) : undefined
+  let remaining = 1500
+  let failure: Error | undefined
+  worker?.on('error', err => { failure = err as Error })
+  try {
+    for (const p of [...paths].sort()) {
+      if (scope && p !== scope && !p.startsWith(`${scope}/`)) continue
+      const content = await read(p)
+      if (content === undefined) continue
+      if (!worker) {
+        content.split('\n').forEach((line, i) => {
+          if (!line.includes(query)) return
+          total++
+          if (results.length < MAX_SEARCH_RESULTS) results.push(`${p}:${i + 1}: ${line.trim().slice(0, 200)}`)
+        })
+        continue
+      }
+      if (failure || remaining <= 0) throw new BadRequestError('Regular expression search exceeded its limit')
+      const start = performance.now()
+      const reply = await new Promise<{ hits: string[]; total: number; error?: string }>((resolve, reject) => {
+        const stop = () => {
+          clearTimeout(timer)
+          worker.off('message', done)
+          worker.off('error', fail)
+          worker.off('exit', fail)
+        }
+        const done = (data: { hits: string[]; total: number }) => { stop(); resolve(data) }
+        const fail = () => { stop(); reject(new BadRequestError('Regular expression search exceeded its limit')) }
+        const timer = setTimeout(fail, remaining)
+        worker.once('message', done)
+        worker.once('error', fail)
+        worker.once('exit', fail)
+        worker.postMessage({ content, limit: MAX_SEARCH_RESULTS - results.length })
+      })
+      remaining -= performance.now() - start
+      if (reply.error) throw new BadRequestError(reply.error)
+      results.push(...reply.hits.map(line => p + ':' + line))
+      total += reply.total
+    }
+  } finally { if (worker) await worker.terminate() }
   if (!total) return 'No matches.'
   return results.join('\n') + (total > results.length ? `\n… ${total - results.length} more matches` : '')
 }

@@ -1,4 +1,5 @@
-import { verifyDevice } from '../auth/live.ts'
+import { editableText } from '../storage/paths.ts'
+import { verifyWriter } from '../auth/live.ts'
 import { Agent } from '@earendil-works/pi-agent-core'
 import type { Guard } from './runtime/process.ts'
 import type { SimpleStreamOptions } from '@earendil-works/pi-ai'
@@ -489,6 +490,16 @@ export class AiSession extends AgentChat {
   }
 
   /** delete_file (full access): at once, outside the draft. */
+  private async authorizeWrite(mode: 'manual' | 'auto' | 'full') {
+    if (mode !== 'manual') {
+      const permission = await this.deps.ai.permission(this.userId)
+      if (this.stopped || permission === 'manual' || (mode === 'full' && permission !== 'full')) {
+        throw new ForbiddenError('Agent permissions changed')
+      }
+    }
+    await verifyWriter(this.deps.projects, this.projectId, this.userId)
+  }
+
   private async deleteNow(raw: string): Promise<string> {
     const path = cleanPath(raw)
     if (!(await this.inProject(path))) {
@@ -497,7 +508,7 @@ export class AiSession extends AgentChat {
       return `${path} was only in your draft; dropped it there.`
     }
     await this.beforeFileChange()
-    const { folder } = await deletePath(this.deps, this.projectId, path)
+    const { folder } = await deletePath(this.deps, this.projectId, path, () => this.authorizeWrite('full'))
     this.changeset.forget(path)
     this.deps.history.noteChange(this.projectId, this.userId, 'ai')
     this.turnOps.push({ path: folder ? `${path}/` : path, kind: 'deleted', added: 0, removed: 0 })
@@ -516,7 +527,7 @@ export class AiSession extends AgentChat {
       return `Moved ${from} to ${to} in your draft (it is not in the project yet).`
     }
     await this.beforeFileChange()
-    await movePath(this.deps, this.projectId, from, to)
+    await movePath(this.deps, this.projectId, from, to, () => this.authorizeWrite('full'))
     this.changeset.rename(from, to)
     this.deps.history.noteChange(this.projectId, this.userId, 'ai')
     this.turnOps.push({ path: from, kind: 'moved', to, added: 0, removed: 0 })
@@ -530,7 +541,7 @@ export class AiSession extends AgentChat {
 
   private async readText(path: string): Promise<string | undefined> {
     try {
-      return (await this.deps.store.readFile(this.projectId, path)).toString('utf8')
+      return editableText(await this.deps.store.readFile(this.projectId, path))
     } catch (err) {
       if (err instanceof NotFoundError) return undefined
       throw err
@@ -538,11 +549,10 @@ export class AiSession extends AgentChat {
   }
 
   /** Write files through the collaboration layer so open editors merge the change. */
-  private async writeFiles(writes: { path: string; content: string | null }[]): Promise<void> {
+  private async writeFiles(writes: { path: string; content: string | null }[], auto = false): Promise<void> {
     const { store, collab, projects } = this.deps
-    await projects.requireAccess(this.projectId, this.userId, 'editor')
-    await verifyDevice()
     for (const w of writes) {
+      await this.authorizeWrite(auto ? 'auto' : 'manual')
       if (w.content === null) {
         await store.deleteFile(this.projectId, w.path)
         await collab.afterDelete(this.projectId, w.path)
@@ -606,7 +616,7 @@ export class AiSession extends AgentChat {
           `Someone changed ${conflicts.join(', ')} in the same places since the assistant read ${conflicts.length === 1 ? 'it' : 'them'}. Nothing was applied; ask the assistant to try again.`,
         )
       }
-      await this.writeFiles(applied.map(f => ({ path: f.path, content: f.applied })))
+      await this.writeFiles(applied.map(f => ({ path: f.path, content: f.applied })), auto)
     })
     if (applied.some(f => f.kind === 'created')) await collab.treeChanged(this.projectId)
     history.noteChange(this.projectId, user.id, 'ai')

@@ -376,6 +376,55 @@ async function main() {
     check('comment anchor shifts and tracked change accept/reject/undo stay consistent', reviewMatches && accept.count === 1 && reject.count === 1 && undo?.count === 1 && proposalOk && commentPersist && afterUndoReview.changes.length === 1, report.sections.reviewFlow)
     await ownerClient.close()
     await reviewerClient.close()
+    // Both mirroring layers must survive path type changes without a clean build.
+    const swap = await createProject(env, owner.jar, 'Source swap', { 'main.tex': makeArticle(1), part: 'original' })
+    const builds = [await compile(env, owner.jar, swap)]
+    if (!(await api(env, owner.jar, 'DELETE', '/projects/' + swap + '/files/part')).ok) throw new Error('Delete source failed')
+    await putFile(env, owner.jar, swap, 'part/entry.tex', 'inside')
+    builds.push(await compile(env, owner.jar, swap))
+    if (!(await api(env, owner.jar, 'DELETE', '/projects/' + swap + '/folders/part')).ok) throw new Error('Delete folder failed')
+    await putFile(env, owner.jar, swap, 'part', 'restored')
+    builds.push(await compile(env, owner.jar, swap))
+    check('incremental compile survives file and directory swaps', builds.every(b => b.ok && b.body?.status === 'success'),
+      { results: builds.map(b => b.body?.status ?? b.status) })
+
+    const bytes = Buffer.from([99, 97, 102, 233])
+    await putFile(env, owner.jar, swap, 'old.bib', bytes)
+    const oldId = await resolveDoc(env, owner.jar, swap, 'old.bib')
+    let refused = false
+    try { await (await connectCollab(env, owner.cookie(), swap, oldId, { timeoutMs: 3000 })).close() }
+    catch (err) { refused = /UTF-8/.test(String(err)) }
+    check('non UTF-8 sources keep the original bytes and refuse lossy edits', refused &&
+      bytes.equals(Buffer.from(await (await getFile(env, owner.jar, swap, 'old.bib')).arrayBuffer())))
+
+    for (const [kind, at] of [['left', 2], ['right', 1], ['both', 1]] as const) {
+      const source = Buffer.from(legacyUpdates[kind], 'base64')
+      const previous = new Y.Doc()
+      Y.applyUpdate(previous, source)
+      const original = previous.getText(TEXT_KEY).toString()
+      const pid = await createProject(env, owner.jar, 'Nested legacy ' + kind, { 'main.tex': original })
+      await addMember(env, owner, pid, reviewer, 'reviewer')
+      const file = await resolveDoc(env, owner.jar, pid, 'main.tex')
+      await pg.query('update project_docs set state=$1 where id=$2 and project_id=$3', [source, file, pid])
+      const live = await connectCollab(env, reviewer.cookie(), pid, file)
+      try {
+        applyTrackedEdits(live.doc, [{ fromA: at, toA: at, insert: 'Q' }], reviewer.id, Date.now())
+        await waitUnsynced(live.provider)
+        await waitFor(async () => (await readDiskFile(env, pid, 'main.tex')).toString() === original.slice(0, at) + 'Q' + original.slice(at),
+          'nested legacy edit persisted')
+      } finally { await live.close() }
+      const cold = new Y.Doc()
+      Y.applyUpdate(cold, (await pg.query('select state from project_docs where id=$1', [file])).rows[0].state)
+      const ids = resolveReview(cold).changes.filter(c => c.userId !== reviewer.id).map(c => c.id)
+      const prefix = '/projects/' + pid + '/review/changes/'
+      const decision = await json<any>(env, owner.jar, 'POST', prefix + 'reject', { docId: file, ids })
+      await waitFor(async () => (await readDiskFile(env, pid, 'main.tex')).toString() === 'Qa', 'nested decision')
+      const undone = await json<any>(env, owner.jar, 'POST', prefix + 'undo', { undoId: decision.undoId })
+      check('cross-author legacy split and undo ' + kind, baseText(cold) === 'a' && ids.length === 2 && decision.count === 2 && undone.count === 2)
+      cold.destroy()
+      previous.destroy()
+    }
+
     // Simulate an unopened pre-upgrade document. Seed only this fixture's
     // newly resolved row, before any client has established a live identity.
     for (const kind of ['left', 'interleaved'] as const) {

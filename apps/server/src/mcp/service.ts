@@ -290,6 +290,14 @@ export class McpService {
     if (tracked) await this.deps.collab.reviewChanged(caller.projectId)
   }
 
+  private async authorizeTree(caller: Caller, destructive = false) {
+    const { projectId, userId } = caller
+    const { role } = await this.deps.projects.requireAccess(projectId, userId, 'editor')
+    const permission = permissionInProject(await this.deps.ai.permission(userId), role)
+    if (permission === null || (destructive && permission !== 'full') ||
+        !await this.deps.gitBridge.canWriteMcp(caller.grant, projectId)) throw new ForbiddenError('Write access changed')
+  }
+
   private writer(caller: Caller, tracked?: boolean) {
     const { userId, projectId, grant } = caller
     return { userId, role: caller.role, authorize: async (role: ProjectRole) => {
@@ -587,6 +595,7 @@ export class McpService {
           if (caller.role === 'reviewer') throw new BadRequestError('Reviewers can only suggest changes to existing files')
           await this.beforeWrite(caller)
           await d.collab.mutate(caller.projectId, async () => {
+            await this.authorizeTree(caller)
             await d.store.writeFile(caller.projectId, p, content, { createOnly: true })
             await d.collab.afterWrite(caller.projectId, p, content)
           })
@@ -605,7 +614,7 @@ export class McpService {
         run: async (caller, { path: raw }) => {
           const p = cleanPath(raw)
           await this.beforeWrite(caller)
-          const { folder } = await deletePath(d, caller.projectId, p)
+          const { folder } = await deletePath(d, caller.projectId, p, () => this.authorizeTree(caller, true))
           await this.afterWrite(caller, false)
           return `Deleted ${p}${folder ? '/' : ''}.`
         },
@@ -621,7 +630,7 @@ export class McpService {
           const from = cleanPath(args.from)
           const to = cleanPath(args.to)
           await this.beforeWrite(caller)
-          await movePath(d, caller.projectId, from, to)
+          await movePath(d, caller.projectId, from, to, () => this.authorizeTree(caller, true))
           await this.afterWrite(caller, false)
           return `Moved ${from} to ${to}.`
         },

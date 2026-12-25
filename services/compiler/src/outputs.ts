@@ -19,10 +19,11 @@ export async function outputTimes(dir: string) {
 
 // The worker can read more than the project's user. Never follow a link out
 // of the work directory or wait for a writer on a named pipe.
-async function openOutput(file: string) {
+export async function openOutput(file: string) {
   const handle = await fs.open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
-    if (!(await handle.stat()).isFile()) throw new Error('Not a regular output file')
+    const stat = await handle.stat()
+    if (!stat.isFile() || stat.nlink !== 1) throw new Error('Not a regular output file')
     return handle
   } catch (error) {
     await handle.close()

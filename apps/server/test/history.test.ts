@@ -272,6 +272,43 @@ describe('version history', () => {
     assert.deepEqual([...entries.keys()], ['main.tex'])
   })
 
+  test('a failed second write restores both preimages', async ctx => {
+    const files = ['rollback-a.tex', 'rollback-b.tex']
+    for (const path of files) await put(path, 'old')
+    const [target] = await versions()
+    for (const path of files) await put(path, 'new')
+    const write = t.store.writeFile.bind(t.store)
+    let failed = false
+    ctx.mock.method(t.store, 'writeFile', async (...args: Parameters<typeof write>) => {
+      if (!failed && args[1] === files[1]) {
+        failed = true
+        throw Object.assign(new Error('full'), { code: 'ENOSPC' })
+      }
+      return write(args[0], args[1], args[2], args[3])
+    })
+    const res = await api('POST', `/history/${target!.id}/restore`, owner, { paths: files })
+    assert.ok(failed && res.statusCode >= 500)
+    for (const path of files) assert.equal(await read(path), 'new')
+  })
+
+  test('a missing version is never a reusable blob identity', async ctx => {
+    const inventory = t.store.listTree.bind(t.store)
+    ctx.mock.method(t.store, 'listTree', async (id: string) => {
+      const tree = await inventory(id)
+      for (const file of tree.files) if (file.path === 'weak.tex') {
+        delete file.version
+        file.modifiedAt = 1000
+      }
+      return tree
+    })
+    await put('weak.tex', 'AAA')
+    const [first] = await versions()
+    await put('weak.tex', 'BBB')
+    const [next] = await versions()
+    assert.notEqual(first!.id, next!.id)
+    assert.equal((await fileAt(next!.id, 'weak.tex')).text, 'BBB')
+  })
+
   test('history pages backwards', async () => {
     const all = await versions()
     const first = (await api('GET', '/history?limit=2', owner)).json() as HistoryPage

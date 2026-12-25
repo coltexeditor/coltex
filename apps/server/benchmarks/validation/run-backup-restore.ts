@@ -76,8 +76,9 @@ async function startTarget(env: ReturnType<typeof valEnv>, extraEnv: Record<stri
 }
 
 async function main() {
-  const dav = await startValidationWebDav({ username: 'alice', password: 'app-password' })
-  const s3 = await startValidationS3('coltex')
+  const bindAddress = process.env.VAL_FIXTURE_BIND
+  const dav = await startValidationWebDav({ username: 'alice', password: 'app-password', bindAddress })
+  const s3 = await startValidationS3('coltex', 0, bindAddress)
   const scratch = await fs.mkdtemp('/tmp/coltex-validation-backup-')
   const gitDir = path.join(scratch, 'git')
   let sourceAdmin: any
@@ -578,6 +579,13 @@ Original backup content.
     // Non-empty target restore protection (target currently fresh; restore once then try again).
     await docker(['stop', '-t', '20', containerName(targetEnv, 'server')], { allowFailure: true })
     await fs.copyFile(plainHostPath, path.join(targetEnv.dataDir, 'data', corruptName))
+    const staleBridge = path.join(targetEnv.dataDir, 'data/git-bridge', projectId + '.git')
+    await fs.mkdir(staleBridge, { recursive: true })
+    const refused = await restoreCli(targetEnv, corruptName)
+    const marked = (await fs.readdir(path.join(targetEnv.dataDir, 'data'))).includes('.restore-in-progress')
+    check('restore preflights an existing Git bridge before database import',
+      refused.code !== 0 && (refused.stderr + refused.stdout).includes(projectId + '.git already exists') && !marked)
+    await fs.rmdir(staleBridge)
     const firstRestore = await restoreCli(targetEnv, corruptName)
     const secondRestore = await restoreCli(targetEnv, corruptName)
     report.sections.nonEmptyProtection = { firstCode: firstRestore.code, secondCode: secondRestore.code, secondOutput: (secondRestore.stderr + secondRestore.stdout).slice(-500) }

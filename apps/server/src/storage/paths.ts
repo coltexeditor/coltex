@@ -1,3 +1,4 @@
+import { isUtf8 } from 'node:buffer'
 import path from 'node:path'
 import { BadRequestError } from '../errors.ts'
 
@@ -6,6 +7,13 @@ const TEXT_EXTENSIONS = new Set([
   '.dtx', '.ins', '.ltx', '.txt', '.md', '.csv', '.tsv', '.json', '.yaml', '.yml',
   '.lua', '.py', '.r', '.rnw', '.tikz', '.pgf', '.mtx', '.lbx', '.gitignore', '.latexmkrc',
 ])
+
+export const encodingError = 'This file is not UTF-8. Download the original and convert a copy to UTF-8 before editing.'
+
+export function editableText(bytes: Buffer): string {
+  if (!isUtf8(bytes)) throw new BadRequestError(encodingError)
+  return bytes.toString('utf8')
+}
 
 export function isTextPath(p: string): boolean {
   const base = path.basename(p).toLowerCase()

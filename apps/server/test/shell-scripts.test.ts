@@ -258,3 +258,72 @@ test('opening recovery only resumes with one complete, valid target record', () 
     fs.rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('repair resumes a locked drain and refuses publication after an unclean stop', () => {
+  for (const code of [0, 137]) {
+    const result = spawnSync('bash', ['-ec', `
+      source services/repair.sh
+      server=server compiler=compiler
+      T() { echo "$1"; }
+      repair_running() { return 0; }
+      repair_save() { echo "saved $1"; }
+      upgrade_control() { echo "control $1"; }
+      docker() {
+        if [ "$1" = inspect ]; then echo "$EXIT_STATUS"; fi
+        return 0
+      }
+      repair_offline
+    `], { cwd: root, encoding: 'utf8', env: { ...process.env, EXIT_STATUS: String(code) } })
+    assert.equal(result.status, code ? 1 : 0)
+    assert.equal(result.stdout.trim(), code ? 'control refreeze' : 'control refreeze\nsaved publish')
+    if (code) assert.match(result.stderr, /repair_manual/)
+  }
+})
+
+test('recreating a missing deployment uses the saved release', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'upgrade-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  fs.writeFileSync(path.join(dir, 'previous.env'), 'COLTEX_IMAGE_TAG=v0.0.6\n')
+  fs.writeFileSync(path.join(dir, 'pending'), 'v0.0.7\n')
+  const out = execFileSync('bash', ['-ec', `
+    source services/upgrade.sh
+    upgrade_dir="$DIR"
+    get() { echo v0.0.7; }
+    deployment_inputs() { project=isolated; }
+    wait_for_deployment() { :; }
+    git() {
+      case "$1" in
+        rev-parse) echo "$DIR/pending" ;;
+        show) echo "$2" ;;
+        cat-file) return 1 ;;
+      esac
+    }
+    docker() {
+      case "$1 $2" in
+        "volume inspect") echo isolated ;;
+        "compose --project-directory") echo "$COLTEX_IMAGE_TAG"; cat "$COMPOSE_FILE" ;;
+      esac
+    }
+    upgrade_start_previous
+  `], { cwd: root, encoding: 'utf8', env: { ...process.env, DIR: dir } })
+  assert.equal(out.trim(), 'v0.0.6\nv0.0.6:docker-compose.yml')
+})
+
+test('hourly reporting preserves the driver failure and fails independently', t => {
+  const stage = fs.readFileSync(path.join(root, 'apps/server/benchmarks/validation/dual/stage.sh'), 'utf8')
+  const block = between(stage.slice(stage.indexOf('    worker=$!')), '    worker=$!', ' ;;')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hourly-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  fs.writeFileSync(path.join(dir, 'samples.jsonl'), '{}\n')
+  for (const [driver, hourly] of [[0, 0], [1, 0], [0, 2], [3, 2]] as const) {
+    const res = spawnSync('bash', ['-ec', `
+      set -o pipefail
+      compose=(echo)
+      seconds=1
+      node() { cat >/dev/null; return "${hourly}"; }
+      (exit ${driver}) &
+      ${block}
+    `], { env: { ...process.env, dir }, encoding: 'utf8' })
+    assert.equal(res.status, driver || hourly, res.stderr)
+  }
+})

@@ -25,7 +25,7 @@ These scripts are manual release-validation tools. They are not part of `pnpm te
 | `run-soak.ts` | Recoverable continuous soak with JSONL samples/state, 20 WS connections, 4 writers, 2 reviewers, 14 readers, bounded edits, 100 comments/100 tracked suggestions, snapshots, compiles, backups, reconnects, file/project switches and release-phase sampling. |
 | `run-browser-resilience.ts` | Real Chromium + production web build: multi-user offline 5 s/30 s/optional 5 min, 1 s flapping, same-user multi-tab, refresh/close/reopen, convergence/duplication. |
 | `run-inserttext.ts` | Isolates Playwright/CDP `keyboard.insertText` vs `ClipboardEvent` vs real clipboard Ctrl+V for 100–1800-line input in a textarea and the CodeMirror editor. |
-| `run-storage-readonly.ts` | Linux read-only project mount, rejected writes, blocked journal restart, exact replay and subsequent editing. |
+| `run-storage-readonly.ts` | Read-only project and data mounts, safe deletion refusal, interrupted review recovery, orphan retention and exact replay. |
 | `run-storage-full.ts` | Disposable 8 MiB tmpfs project-storage volume for ENOSPC + collaborative save failure/recovery. |
 
 ## Example commands
@@ -90,15 +90,21 @@ drain. Short prechecks never count toward that interval. Runs of at least 90
 minutes also verify a scheduled backup. Check for missing samples, service
 replacements, failed operations and exact whole-document convergence across
 all clients, persisted Yjs state and files. The single-edit test distinguishes
-transport acknowledgement from the server's save receipt. A skipped chmod
-probe is not evidence of read-only storage support.
+transport acknowledgement from the server's save receipt. The fault driver fails if the chmod
+probe cannot demonstrate a denied write.
 
 Run `run-storage-readonly.ts` separately on a Docker host with ports
-3804, 5450 and 6400 available. It mounts only the server's projects as
-read-only, keeping its private journal writable. It checks EROFS, no false
-save receipt, a restart while blocked and exact recovery after remounting.
-This does not simulate failure of the entire data volume. The browser
-fixture also checks the unsaved UTF-8 download, retry and automatic recovery.
+3804, 5450 and 6400 available. First it mounts the projects read-only
+with a writable journal. It checks rejected writes and project deletion,
+save receipts and a blocked restart. Then it mounts the entire data
+volume read-only with a review batch and an orphan record. A writable
+restart must quarantine the orphan, replay the batch once and accept new
+edits. The 8 MiB fixture also checks that an owner can delete a project
+with a pending save to reclaim space.
+
+On Docker Desktop, set `VAL_FIXTURE_BIND=127.0.0.1` to keep the backup
+driver's synthetic WebDAV and S3 endpoints on loopback when
+`host.docker.internal` can reach it.
 
 For the larger encrypted drill, pass `--large` to `run-backup-restore.ts`
 on a fresh validation source. Allow several GiB of local disk space and

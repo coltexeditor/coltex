@@ -27,9 +27,9 @@ import {
 } from '@coltex/shared'
 import { parseBibLog, parseLatexLog } from '@coltex/log-parser'
 import { config } from './config.ts'
-import { syncProject } from './sync.ts'
+import { checkWorkTree, publishFile, syncProject } from './sync.ts'
 import { compileMessage, runLatexmk } from './latexmk.ts'
-import { collectOutputs, outputTimes } from './outputs.ts'
+import { collectOutputs, openOutput, outputTimes } from './outputs.ts'
 import { synctex } from './synctex.ts'
 import { renderPage } from './page.ts'
 import { texLookup } from './texlive.ts'
@@ -56,7 +56,8 @@ function withProjectLock<T>(projectId: string, fn: () => Promise<T>): Promise<T>
 
 async function readIfExists(file: string): Promise<string | undefined> {
   try {
-    return await fs.readFile(file, 'utf8')
+    const handle = await openOutput(file)
+    try { return await handle.readFile('utf8') } finally { await handle.close() }
   } catch {
     return undefined
   }
@@ -97,6 +98,15 @@ async function compile(job: CompileJob): Promise<CompileResult> {
   // A build queued before its project was deleted: leave nothing behind.
   if (!(await fs.stat(srcDir).then(s => s.isDirectory(), () => false))) throw new Error('Project not found')
 
+  const user = projectUser(job.projectId)
+  await killUser(user)
+  // The previous build owned this tree. Drop a contaminated cache as a
+  // unit before reading metadata or seeding a trial from it.
+  try { await checkWorkTree(projectWorkDir) }
+  catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') await fs.rm(projectWorkDir, { recursive: true, force: true })
+  }
+
   // latexmk uses the same output.* names for all roots. Never seed a different
   // document with the previous document's bibliography or cross-references.
   const saved = await readIfExists(path.join(projectWorkDir, OPTIONS_FILE))
@@ -115,7 +125,6 @@ async function compile(job: CompileJob): Promise<CompileResult> {
       if (job.clean || !sameRoot) await fs.rm(workDir, { recursive: true, force: true })
       await syncProject(srcDir, workDir)
     }
-    const user = projectUser(job.projectId)
     await ownWorkDir(workDir, user)
     return await build(job, workDir, outDir, started, user, job.clean ? undefined : saved)
   } finally {
@@ -138,7 +147,8 @@ async function build(job: CompileJob, workDir: string, outDir: string, started: 
     force,
     user,
   })
-  await fs.writeFile(optionsFile, options)
+  await killUser(user)
+  await publishFile(optionsFile, tmp => fs.writeFile(tmp, options, { flag: 'wx' }))
 
   await fs.mkdir(outDir, { recursive: true })
   if (job.overlay) await fs.writeFile(path.join(outDir, TRIAL_MARKER), '')

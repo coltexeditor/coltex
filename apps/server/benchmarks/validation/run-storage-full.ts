@@ -20,6 +20,8 @@ async function main() {
     const admin = await setupAdmin(env)
     const projectId = await createProject(env, admin.jar, 'StorageFull ' + Date.now(), { 'main.tex': 'base content\n' })
     const docId = (await json<any>(env, admin.jar, 'GET', `/projects/${projectId}/docs/resolve?path=main.tex`)).docId
+    const disposable = await createProject(env, admin.jar, 'Reclaim space', { 'main.tex': 'discard me' })
+    const disposableDoc = (await json<any>(env, admin.jar, 'GET', `/projects/${disposable}/docs/resolve?path=main.tex`)).docId
     // Upload 1 MiB files until ENOSPC is observed.
     const uploads: Array<{ file: string; status: number; body: string }> = []
     let firstFailure = -1
@@ -35,6 +37,20 @@ async function main() {
     const server = containerName(env, 'server')
     await docker(['exec', server, 'sh', '-ec',
       'test "$(stat -f -c %T /data/projects)" = tmpfs; test "$(df -k /data/projects | tail -1 | awk \'{print $2}\')" -le 8192; dd if=/dev/zero of=/data/projects/fixture.fill bs=4096 count=2048 2>/dev/null || true'])
+    const discard = await connectCollab(env, admin.cookie(), disposable, disposableDoc)
+    try {
+      const messages: string[] = []
+      discard.provider.on('stateless', ({ payload }: { payload: string }) => messages.push(payload))
+      discard.text.insert(0, 'pending')
+      await waitFor(() => !discard.provider.hasUnsyncedChanges, 'pending edit transport')
+      discard.provider.sendStateless('coltex/flush:40')
+      await waitFor(() => messages.includes('coltex/storage-full:40'), 'pending save blocked by ENOSPC')
+      const deleted = await api(env, admin.jar, 'DELETE', '/projects/' + disposable)
+      const missing = await api(env, admin.jar, 'GET', '/projects/' + disposable)
+      check('owner can delete a project with a blocked save', deleted.status === 204 && missing.status === 404)
+    } finally { await discard.close() }
+    await docker(['exec', server, 'sh', '-ec',
+      'test "$(stat -f -c %T /data/projects)" = tmpfs; dd if=/dev/zero of=/data/projects/refill bs=4096 count=256 2>/dev/null || true'])
     const healthAfterFull = await api(env, admin.jar, 'GET', '/health')
     // Collaborative edit while storage is full: ack happens, disk/DB cannot save.
     const client = await connectCollab(env, admin.cookie(), projectId, docId)

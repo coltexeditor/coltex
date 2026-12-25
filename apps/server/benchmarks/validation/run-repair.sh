@@ -105,6 +105,7 @@ test "$server" = "$(docker compose ps -q server)"
 echo 'PASS scoped compiler repair and recreation'
 sql 'CREATE TABLE repair_test AS SELECT 617 AS n'
 echo persistent >data/projects/sentinel
+docker compose exec -T server sh -ec 'mkdir -p /data/pending-saves/orphan-test; echo retained >/data/pending-saves/orphan-test/diagnostic'
 test "$(vk set repair-sentinel kept)" = OK
 if [ "${1:-}" = --guest ]; then docker compose stop compiler server; fi
 docker compose stop valkey
@@ -144,6 +145,7 @@ test "$(vk get repair-sentinel)" = kept
 test "$(sql 'SELECT n FROM repair_test')" = 617
 test "$(cat data/projects/sentinel)" = persistent
 test ! -e .git/coltex-repair
+test "$(cat data/pending-saves/orphan-test/diagnostic)" = retained
 echo 'PASS live editing barrier, Valkey, database and project sentinel'
 docker compose stop compiler server
 VALKEY_APPENDFSYNC=everysec docker compose up -d --no-build --pull never --no-deps --wait valkey

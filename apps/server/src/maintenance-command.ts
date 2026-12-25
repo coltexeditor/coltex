@@ -1,7 +1,7 @@
 // Invoked via docker exec inside the running server container.
 import http from 'node:http'
 const action = process.argv[2]
-if (!action || !['announce', 'freeze', 'cancel'].includes(action)) throw new Error('Invalid maintenance request')
+if (!action || !['announce', 'freeze', 'refreeze', 'cancel'].includes(action)) throw new Error('Invalid maintenance request')
 const req = http.request({ socketPath: '/tmp/coltex-maintenance.sock', path: '/' + action, method: 'POST' }, res => {
   res.resume()
   if (res.statusCode !== 204) {

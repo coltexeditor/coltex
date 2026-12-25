@@ -242,9 +242,14 @@ export class BackupService {
     return this.view(next)
   }
 
+  private password(value: string) {
+    try { return this.box.open(value) }
+    catch { throw new BadRequestError('Unable to open stored backup credentials. Re-enter the WebDAV and encryption passwords.') }
+  }
+
   private client(s: Stored): WebDav {
     if (!s.url) throw new BadRequestError('Set the WebDAV folder first')
-    return new WebDav({ signal: this.shutdown.signal, url: s.url, username: s.username, password: s.password ? this.box.open(s.password) : '' })
+    return new WebDav({ signal: this.shutdown.signal, url: s.url, username: s.username, password: s.password ? this.password(s.password) : '' })
   }
 
   /** Check that the folder exists (or can be made) and is writable, with unsaved changes applied. */
@@ -332,7 +337,7 @@ export class BackupService {
       await fs.mkdir(this.opts.tmpDir, { recursive: true })
       const work = await fs.mkdtemp(path.join(this.opts.tmpDir, 'backup-'))
       cleanup = work
-      const password = s.encryption ? this.box.open(s.encryption) : undefined
+      const password = s.encryption ? this.password(s.encryption) : undefined
       const name = fileName(run.startedAt, !!password)
       const dav = this.client(s)
       // Fail before the heavy work if the server can't be reached.

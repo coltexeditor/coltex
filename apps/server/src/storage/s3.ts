@@ -238,9 +238,11 @@ export class S3ProjectStore implements ProjectStore {
       await this.keepParent(id, src)
     } catch (err) {
       for (const key of copied) {
-        const source = await this.s3.get(from_ + key.slice(to_.length))
-        const dest = await this.s3.get(key)
-        if (source && dest?.equals(source)) await this.s3.delete(key)
+        try {
+          const source = await this.s3.head(from_ + key.slice(to_.length))
+          const dest = await this.s3.head(key)
+          if (source?.etag && dest?.etag === source.etag && dest.size === source.size) await this.s3.delete(key)
+        } catch { console.warn('S3: could not undo one folder copy') }
       }
       throw err
     }
@@ -315,16 +317,35 @@ export class S3ProjectStore implements ProjectStore {
     let changed = false
     for (const [p, o] of found.files) {
       if (cleanPath(p) !== p) throw new BadRequestError('Invalid S3 source path')
-      if (previous[p] !== o.etag) { pending[p] = ''; changed = true }
+      if (!o.etag || previous[p] !== o.etag) { pending[p] = ''; changed = true }
     }
     if (changed) await this.writeManifest(id, pending)
 
+    // The pending inventory also covers interrupted path type changes.
+    // Never recursively delete an untracked child.
+    const removed = Object.keys(previous).filter(p => !found.files.has(p))
+    for (const p of removed) {
+      const full = path.join(dir, p)
+      const file = await fs.lstat(full).catch(err => {
+        if (!['ENOENT', 'ENOTDIR'].includes(err.code)) throw err
+      })
+      if (file?.isFile()) await fs.unlink(full)
+    }
+    const emptied = new Set(removed.flatMap(p => ancestors(p)))
+    for (const folder of [...emptied].sort((a, b) => b.length - a.length)) {
+      if (!found.folders.has(folder)) await fs.rmdir(path.join(dir, folder)).catch(err => {
+        if (!['ENOENT', 'ENOTEMPTY', 'ENOTDIR'].includes(err.code)) throw err
+      })
+    }
+
     await writeProjectEntries([...found.files], async ([p, o]) => {
       const full = path.join(dir, p)
-      if (previous[p] === o.etag && (await fs.stat(full).catch(() => undefined))?.isFile()) {
+      if (o.etag && previous[p] === o.etag && (await fs.stat(full).catch(() => undefined))?.isFile()) {
         next[p] = o.etag
         return
       }
+      // Empty explicit folders have no entry in the file inventory.
+      if ((await fs.lstat(full).catch(() => undefined))?.isDirectory()) await fs.rmdir(full)
       const content = await this.s3.get(o.key)
       if (!content) throw new ConflictError('Project changed during source download, retry')
       await fs.mkdir(path.dirname(full), { recursive: true })
@@ -335,17 +356,6 @@ export class S3ProjectStore implements ProjectStore {
       next[p] = o.etag
     })
     for (const folder of found.folders) await fs.mkdir(path.join(dir, folder), { recursive: true })
-
-    // Remove what this mirror wrote earlier and the bucket no longer has, then
-    // folders left empty that the bucket doesn't have either.
-    for (const p of Object.keys(previous)) {
-      if (!found.files.has(p)) await fs.rm(path.join(dir, p), { force: true })
-    }
-    const removed = Object.keys(previous).filter(p => !found.files.has(p))
-    const emptied = new Set(removed.flatMap(p => ancestors(p)))
-    for (const folder of [...emptied].sort((a, b) => b.length - a.length)) {
-      if (!found.folders.has(folder)) await fs.rmdir(path.join(dir, folder)).catch(() => {})
-    }
 
     if (changed || removed.length) await this.writeManifest(id, next)
   }

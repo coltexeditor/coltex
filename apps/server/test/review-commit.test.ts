@@ -6,7 +6,8 @@ import { setTimeout as wait } from 'node:timers/promises'
 import { connectCollab, valEnv, waitFor } from '../benchmarks/validation/lib.ts'
 import { hash } from '@node-rs/argon2'
 import * as Y from 'yjs'
-import { applyTrackedEdits, changesMap, commentsMap, relPos, TEXT_KEY } from '@coltex/review'
+import { legacyUpdates } from '../../../packages/review/test/legacy-updates.ts'
+import { baseText, resolveReview, applyTrackedEdits, changesMap, commentsMap, relPos, TEXT_KEY } from '@coltex/review'
 import { resetAccountPassword } from '../src/auth/reset-password.ts'
 import { SaveJournal } from '../src/collab/journal.ts'
 import { DocService } from '../src/collab/docs.ts'
@@ -60,6 +61,78 @@ describe('review commit boundaries', () => {
       },
       async close() { for (const { conn } of files) await conn.disconnect() },
     }
+  }
+
+  test('owner deletion can reclaim space with an unwritable pending edit', async ctx => {
+    const f = await fixture()
+    ctx.after(() => f.close())
+    f.files[0]!.conn.document!.getText(TEXT_KEY).insert(0, 'unsaved')
+    ctx.mock.method(app.store, 'writeFile', async () => { throw Object.assign(new Error('full'), { code: 'ENOSPC' }) })
+    assert.equal((await call(owner, 'DELETE', '/projects/' + f.pid)).statusCode, 204)
+    assert.equal((await call(owner, 'GET', '/projects/' + f.pid)).statusCode, 404)
+  })
+
+  for (const fallback of [false, true]) {
+    test('deleting a group revokes live access, fallback viewer=' + fallback, async ctx => {
+      const f = await fixture()
+      ctx.after(() => f.close())
+      const root = '/projects/' + f.pid
+      await call(owner, 'DELETE', root + '/members/' + f.uid)
+      const share = async (role: string) => {
+        const group = (await call(owner, 'POST', '/groups', { name: role + serial })).json().id
+        assert.equal((await call(owner, 'POST', '/groups/' + group + '/invites', { userId: f.uid })).statusCode, 204)
+        assert.equal((await call(f.editor, 'POST', '/groups/' + group + '/accept')).statusCode, 204)
+        assert.equal((await call(owner, 'PUT', root + '/groups/' + group, { role })).statusCode, 204)
+        return group
+      }
+      if (fallback) await share('viewer')
+      const group = await share('editor')
+      const address = app.app.server.address()
+      assert.ok(address && typeof address === 'object')
+      let reason = ''
+      const live = await connectCollab(valEnv({ httpPort: address.port }), f.editor, f.pid, f.files[0]!.id, { onClose: r => { reason = r } })
+      ctx.after(() => live.close())
+      assert.equal((await call(owner, 'DELETE', '/groups/' + group)).statusCode, 204)
+      await waitFor(() => reason === 'coltex/access-changed', 'group socket revoked', { timeoutMs: 3000 })
+      assert.equal((await call(f.editor, 'PUT', root + '/files/main.tex', 'denied')).statusCode, fallback ? 403 : 404)
+      assert.equal((await call(f.editor, 'GET', root)).statusCode, fallback ? 200 : 404)
+    })
+  }
+
+  test('backup reconciles a closed legacy insertion without taking ownership of new text', async ctx => {
+    const f = await fixture(0)
+    ctx.after(() => f.close())
+    const docs = new DocService(app.db)
+    const id = await docs.resolve(f.pid, 'main.tex')
+    await docs.saveState(id, Buffer.from(legacyUpdates.both, 'base64'))
+    await app.store.writeFile(f.pid, 'main.tex', 'XQYZa')
+    await app.collab.withBackup([f.pid], async () => {})
+    const doc = new Y.Doc()
+    Y.applyUpdate(doc, (await docs.get(id))!.state!)
+    assert.equal(baseText(doc), 'Qa')
+    assert.equal(resolveReview(doc).changes.length, 2)
+  })
+
+  for (const action of ['upload', 'folder', 'delete', 'sign-out']) {
+    test('queued tree operation revalidates ' + action, async ctx => {
+      const f = await fixture()
+      ctx.after(() => f.close())
+      const root = '/projects/' + f.pid
+      const release = Promise.withResolvers<void>()
+      const held = app.collab.mutate(f.pid, () => release.promise)
+      const locks = app.collab['locks']
+      const gate = locks.get(f.pid)
+      const req = action === 'folder' ? call(f.editor, 'POST', root + '/folders', { path: 'denied' }) :
+        action === 'delete' ? call(f.editor, 'DELETE', root + '/files/main.tex') :
+        call(f.editor, 'PUT', root + '/files/main.tex', 'forbidden')
+      try {
+        await waitFor(() => locks.get(f.pid) !== gate, 'write queued', { timeoutMs: 3000 })
+        if (action === 'sign-out') await call(f.editor, 'POST', '/auth/sign-out', {})
+        else await call(owner, 'PATCH', root + '/members/' + f.uid, { role: 'viewer' })
+      } finally { release.resolve(); await held }
+      assert.equal((await req).statusCode, 403)
+      assert.equal((await app.store.readFile(f.pid, 'main.tex')).toString(), 'Za')
+    })
   }
 
   for (const [action, revoke, n] of [['accept', 'suspend', 2], ['reject', 'expire', 1], ['undo', 'expire', 2],

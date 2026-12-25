@@ -151,6 +151,21 @@ function contract(name: string, setup: () => Promise<{ store: ProjectStore; mirr
       await store.deleteProject(id)
     })
 
+    test('source files and folders exchange names without stale mirrors', async () => {
+      const id = newId()
+      await store.createProject(id, new Map([['foo', 'a']]))
+      await store.syncForCompile(id)
+      await store.deleteFile(id, 'foo')
+      await store.writeFile(id, 'foo/bar.tex', 'b')
+      await store.syncForCompile(id)
+      assert.equal(await fs.readFile(path.join(mirror, id, 'foo/bar.tex'), 'utf8'), 'b')
+      await store.deleteFolder(id, 'foo')
+      await store.writeFile(id, 'foo', 'c')
+      await store.syncForCompile(id)
+      assert.equal(await fs.readFile(path.join(mirror, id, 'foo'), 'utf8'), 'c')
+      await store.deleteProject(id)
+    })
+
     test('keeps the compiler’s copy in step', async () => {
       const id = newId()
       await store.createProject(id, new Map([['main.tex', 'v1'], ['old.tex', 'o'], ['d/x.tex', 'x']]))
@@ -346,4 +361,60 @@ test('an interrupted S3 folder copy drains and preserves the source for retry', 
   await store.move(id, 'old', 'new')
   assert.equal((await store.readFile(id, 'new/a.tex')).toString(), 'A')
   assert.equal((await store.readFile(id, 'new/b.tex')).toString(), 'B')
+})
+
+test('an absent object version cannot prove cache validity', async t => {
+  const fake = await startFakeS3()
+  t.after(() => fake.close())
+  const { store, client, root, mirror } = await s3Store(
+    { endpoint: fake.endpoint, region: 'us-east-1', bucket: 'test', accessKeyId: 'k', secretAccessKey: 's', pathStyle: true },
+    'coltex',
+  )
+  t.after(() => fs.rm(root, { recursive: true, force: true }))
+  const list = client.list.bind(client)
+  t.mock.method(client, 'list', async (...args: Parameters<typeof list>) =>
+    (await list(...args)).map(row => ({ ...row, etag: '' })))
+  const id = newId()
+  await store.createProject(id, new Map([['main.tex', 'old']]))
+  await store.syncForCompile(id)
+  await store.writeFile(id, 'main.tex', 'new')
+  await store.syncForCompile(id)
+  assert.equal(await fs.readFile(path.join(mirror, id, 'main.tex'), 'utf8'), 'new')
+})
+
+test('S3 rollback keeps independently changed objects and continues after one failed check', async t => {
+  const fake = await startFakeS3()
+  t.after(() => fake.close())
+  const { store, client, root } = await s3Store(
+    { endpoint: fake.endpoint, region: 'us-east-1', bucket: 'test', accessKeyId: 'k', secretAccessKey: 's', pathStyle: true },
+    'coltex',
+  )
+  t.after(() => fs.rm(root, { recursive: true, force: true }))
+  const id = newId()
+  await store.createProject(id, new Map([['old/a', 'A'], ['old/b', 'B'], ['old/c', 'C']]))
+  const list = client.list.bind(client)
+  let copied = false
+  t.mock.method(client, 'list', async (prefix: string) => {
+    const rows = await list(prefix)
+    if (prefix.endsWith('/new/') && rows.length) {
+      copied = true
+      throw new Error('copy verification failed')
+    }
+    return rows
+  })
+  const head = client.head.bind(client)
+  let checked = 0
+  t.mock.method(client, 'head', async (key: string) => {
+    if (copied && key.includes('/new/')) {
+      if (++checked === 1) throw new Error('unavailable')
+      if (checked === 2) return { size: 1, etag: 'changed' }
+    }
+    return head(key)
+  })
+  const get = t.mock.method(client, 'get')
+  const del = t.mock.method(client, 'delete')
+  await assert.rejects(store.move(id, 'old', 'new'), /copy verification failed/)
+  assert.equal(checked, 3)
+  assert.equal(get.mock.callCount(), 0)
+  assert.equal(del.mock.callCount(), 1)
 })

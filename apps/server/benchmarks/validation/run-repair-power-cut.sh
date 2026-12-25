@@ -115,6 +115,7 @@ cd /root/repair-test
 read -r _ _ archive _ _ <.git/coltex-repair
 printf 'y\nn\n' | ./coltex repair
 test ! -e .git/coltex-repair
+test "$(cat data/pending-saves/orphan-test/diagnostic)" = retained
 ./coltex check
 vk() { docker compose exec -T valkey sh -ec 'export VALKEYCLI_AUTH="$VALKEY_PASSWORD"; exec valkey-cli --raw "$@"' test "$@"; }
 test "$(vk get repair-sentinel)" = kept

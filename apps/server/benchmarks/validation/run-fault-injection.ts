@@ -318,7 +318,10 @@ async function main() {
       gracefulRestartAfterRestoreWithoutEdit: { beforeRestore: gracefulBeforeRestore, afterRestart: gracefulAfterRestart },
       chmodRestoreExit: chmodRestore.code,
     }
-    if (diskDuringFailure) report.scenarios.readonlyStorage.skipped = 'chmod ineffective on this mount; see ENOSPC fixture'
+    if (diskDuringFailure) {
+      report.scenarios.readonlyStorage.skipped = 'chmod ineffective on this mount'
+      report.errors.push('Read-only storage was not exercised. Use a Linux volume and rerun.')
+    }
     else check('read-only storage failure: acknowledged edit is retained in memory and recovers on retry/graceful restart', !savedStatusDuringFailure && receipts.includes('coltex/failed:97') && !diskDuringFailure && retryHasBoth && gracefulAfterRestart, report.scenarios.readonlyStorage)
     await client.close()
   } catch (err) {

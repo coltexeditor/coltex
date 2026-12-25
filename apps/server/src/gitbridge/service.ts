@@ -11,11 +11,11 @@ import type { CreatedGitToken, CreateGitTokenBody, GitToken, TokenUse } from '@c
 import type { CollabHooks } from '../collab/server.ts'
 import type { Db } from '../db/client.ts'
 import { gitTokens, user, projects as projectsTable } from '../db/schema.ts'
-import { NotFoundError } from '../errors.ts'
+import { ForbiddenError, NotFoundError } from '../errors.ts'
 import type { HistoryService } from '../history/service.ts'
 import { git, gitOk, mergeText, SnapshotService } from '../history/snapshots.ts'
 import type { ProjectService } from '../projects/service.ts'
-import { cleanPath, isTextPath } from '../storage/paths.ts'
+import { cleanPath, editableText, isTextPath } from '../storage/paths.ts'
 import type { ProjectStore } from '../storage/types.ts'
 
 const newId = customAlphabet('0123456789abcdefghijklmnopqrstuvwxyz', 16)
@@ -160,10 +160,14 @@ export class GitBridgeService {
   }
 
   async canWriteMcp(grant: TokenGrant, projectId: string): Promise<boolean> {
+    return this.canWrite(grant, projectId, 'mcp')
+  }
+
+  private async canWrite(grant: TokenGrant, projectId: string, use: TokenUse): Promise<boolean> {
     const [match] = await this.db.select({ token: gitTokens, banned: user.banned }).from(gitTokens)
       .innerJoin(user, eq(user.id, gitTokens.userId)).where(eq(gitTokens.id, grant.tokenId))
     const row = match?.token
-    return !!row && !match.banned && row.userId === grant.userId && row.uses.includes('mcp') &&
+    return !!row && !match.banned && row.userId === grant.userId && row.uses.includes(use) &&
       !row.readOnly && (!row.expiresAt || row.expiresAt.getTime() > Date.now()) &&
       (!row.projectIds || row.projectIds.includes(projectId))
   }
@@ -217,15 +221,26 @@ export class GitBridgeService {
    * into the project before the response ends, so git reports success only
    * once the change is in.
    */
-  serve(projectId: string, userId: string, req: GitRequest, res: ServerResponse): Promise<void> {
+  serve(projectId: string, grant: TokenGrant, req: GitRequest, res: ServerResponse): Promise<void> {
+    const userId = grant.userId
+    const authorize = async () => {
+      await this.projects.requireAccess(projectId, userId, 'editor')
+      if (!await this.canWrite(grant, projectId, 'git')) throw new ForbiddenError('Git access changed')
+    }
     return this.withLock(projectId, async () => {
       const before = await this.sync(projectId)
       const pushing = req.method === 'POST' && req.service === 'git-receive-pack'
+      if (pushing) await authorize()
       const out = await this.backend(projectId, userId, req, res, { buffer: pushing })
       if (!pushing || !out) return
       const after = (await git(['rev-parse', '--verify', '--quiet', BRANCH], { gitDir: this.repo(projectId) })).stdout.toString().trim()
       if (after && after !== before) {
-        await this.apply(projectId, userId, before, after)
+        try {
+          await this.apply(projectId, userId, before, after, authorize)
+        } catch (error) {
+          await gitOk(['update-ref', BRANCH, before, after], { gitDir: this.repo(projectId) })
+          throw error
+        }
         // The project may now differ from the pushed commit (merged edits): record that.
         await this.sync(projectId)
       }
@@ -310,7 +325,7 @@ export class GitBridgeService {
   }
 
   /** Write the changes between two commits of main into the project. */
-  private async apply(projectId: string, userId: string, before: string, after: string): Promise<void> {
+  private async apply(projectId: string, userId: string, before: string, after: string, authorize: () => Promise<void>): Promise<void> {
     const dir = this.repo(projectId)
     const listing = (await gitOk(['diff', '--no-renames', '--name-status', '-z', before, after], { gitDir: dir }))
       .toString('utf8')
@@ -333,6 +348,7 @@ export class GitBridgeService {
       }
       await this.collab.mutate(projectId, async () => {
         if (change.status === 'D') {
+          await authorize()
           await this.store.deleteFile(projectId, file).catch(err => {
             if (!(err instanceof NotFoundError)) throw err
           })
@@ -346,9 +362,10 @@ export class GitBridgeService {
           const base = await blob(before, change.path)
           const ours = await this.store.readFile(projectId, file).catch(() => undefined)
           if (base && ours && !ours.equals(base)) {
-            content = (await mergeText(ours.toString('utf8'), base.toString('utf8'), theirs.toString('utf8'))) ?? theirs.toString('utf8')
+            content = (await mergeText(editableText(ours), editableText(base), editableText(theirs))) ?? theirs.toString('utf8')
           }
         }
+        await authorize()
         await this.store.writeFile(projectId, file, content)
         await this.collab.afterWrite(projectId, file, content.toString())
       })

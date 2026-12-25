@@ -100,14 +100,22 @@ repair_inspect() {
 repair_offline() {
   # Resume a cut during the countdown by repeating the complete drain.
   if repair_running "$server"; then
-    if docker exec "$server" test -e /tmp/coltex-maintenance.lock; then upgrade_control cancel; fi
     docker exec "$server" test -f src/maintenance-command.ts
-    upgrade_control freeze
+    if docker exec "$server" test -e /tmp/coltex-maintenance.lock; then
+      upgrade_control refreeze
+    else
+      upgrade_control freeze
+    fi
   else
     [ "$(docker inspect -f '{{.State.Status}}' "$server")" = exited ]
   fi
   docker update --restart=no "$server" "$compiler" >/dev/null
-  docker stop -t 90 "$server" "$compiler" >/dev/null
+  docker stop -t 180 "$server" >/dev/null
+  if [ "$(docker inspect -f '{{.State.ExitCode}}' "$server")" != 0 ]; then
+    T repair_manual >&2
+    return 1
+  fi
+  docker stop -t 300 "$compiler" >/dev/null
   repair_save publish
 }
 
@@ -124,8 +132,10 @@ repair_open() {
   wait_for_deployment 90 repair </dev/null
   docker exec "$server" node -e '
     const fs = require("fs"), dir = "/data/pending-saves"
-    if (fs.existsSync(dir) && fs.readdirSync(dir).length) process.exit(1)
-  '
+    try {
+      if (fs.readdirSync(dir).some(name => /\.(pending|tmp)$/.test(name))) process.exit(1)
+    } catch (err) { if (err.code !== "ENOENT") throw err }
+  ' || { T repair_resume >&2; return 1; }
   upgrade_control cancel
   wait_for_deployment 15 </dev/null
   repair_close

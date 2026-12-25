@@ -53,7 +53,13 @@ export class Maintenance {
       this.jobs.collab.resumeEditing()
       return
     }
-    if (action !== 'freeze' || this.locked || this.countdown) throw new Error('Unexpected upgrade state')
+    const resume = action === 'refreeze'
+    if ((action !== 'freeze' && !resume) || this.locked !== resume || this.countdown) throw new Error('Unexpected upgrade state')
+    if (resume) {
+      await fs.access(this.marker)
+      countdownMs = 0
+      this.confirmed = false
+    }
     const ticket = ++this.serial
     try {
       if (countdownMs > 0) {
@@ -68,7 +74,7 @@ export class Maintenance {
       this.locked = true
       this.jobs.pause(true)
       const deadline = Date.now() + timeout
-      await fs.writeFile(this.marker, 'paused', { mode: 0o600, flag: 'wx', flush: true })
+      if (!resume) await fs.writeFile(this.marker, 'paused', { mode: 0o600, flag: 'wx', flush: true })
       if (ticket !== this.serial) throw new Error('Upgrade cancelled')
       const drained = this.jobs.collab.pauseEditing()
       while (!drained() || this.requests.size || this.jobs.busy()) {
@@ -80,7 +86,7 @@ export class Maintenance {
       this.confirmed = true
       this.jobs.collab.notifyUpgrade('coltex/confirmed')
     } catch (err) {
-      if (ticket === this.serial) await this.command('cancel')
+      if (!resume && ticket === this.serial) await this.command('cancel')
       throw err
     }
   }

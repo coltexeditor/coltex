@@ -164,11 +164,14 @@ case "$kind" in
     trap 'kill -TERM "$worker" 2>/dev/null || true; wait "$worker" || true; exit 130' INT TERM HUP
     rc=0
     wait "$worker" || rc=$?
+    trap - INT TERM HUP
+    hourly_rc=0
     if [[ -s "$dir/samples.jsonl" ]]; then
       "${compose[@]}" logs --no-color --no-log-prefix server 2>"$dir/server-log-errors.private" |
-        node hourly.mjs "$dir" "$seconds"
+        node hourly.mjs "$dir" "$seconds" || hourly_rc=$?
     fi
-    if [[ $rc != 0 ]]; then exit "$rc"; fi ;;
+    if [[ $rc != 0 ]]; then exit "$rc"; fi
+    if [[ $hourly_rc != 0 ]]; then exit "$hourly_rc"; fi ;;
 esac
 if [[ $mode = shared ]]; then check_limits; test ! -e "$dir/invalid-limits"; fi
 kill -0 "$sampler"

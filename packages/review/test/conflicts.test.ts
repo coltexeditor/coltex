@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import * as Y from 'yjs'
 import { legacyUpdates } from './legacy-updates.ts'
 import {
-  acceptChanges, applyTrackedEdits, baseText, checkSuggestionUpdate, guardWithdrawal, changesMap, pinLegacyInsertions, prepareDecision, pruneEmptyInsertions, rejectChanges, relPos, resolveReview,
+  acceptChanges, applyTrackedEdits, baseText, checkSuggestionUpdate, guardWithdrawal, changesMap, pinLegacyInsertions, prepareDecision, pruneEmptyInsertions, rejectChanges, relPos, resolveReview, separateUntracked,
   TEXT_KEY, undoDecision, type DecisionUndo,
 } from '../src/index.ts'
 
@@ -354,4 +354,35 @@ test('a genuinely erased old suggestion extended on either edge can be pruned', 
   const cold = copy(doc)
   pruneEmptyInsertions(cold)
   assert.equal(changesMap(cold).size, 0)
+})
+
+for (const [key, at] of [['left', 2], ['right', 1], ['both', 1]] as const) {
+  test('foreign tracked typing splits legacy ' + key + ' across reload and undo', () => {
+    const doc = new Y.Doc()
+    Y.applyUpdate(doc, Buffer.from(legacyUpdates[key], 'base64'))
+    const peer = copy(doc)
+    edit(peer, at, at, 'Q', 'second')
+    assert.equal(checkSuggestionUpdate(doc, Y.encodeStateAsUpdate(peer, Y.encodeStateVector(doc)), 'second'), null)
+    const cold = copy(peer)
+    assert.equal(baseText(cold), 'a')
+    const selected = ids(cold, 'reviewer')
+    assert.equal(selected.length, 2)
+    const undo = decision(cold, selected)
+    assert.equal(text(cold), 'Qa')
+    undoDecision(cold, undo)
+    assert.equal(baseText(copy(cold)), 'a')
+  })
+}
+
+test('independent observers splitting the same ordinary edit converge', () => {
+  const initial = start('a')
+  edit(initial, 0, 0, 'ABC')
+  const a = copy(initial)
+  a.getText(TEXT_KEY).insert(1, 'Q')
+  const b = copy(a)
+  separateUntracked(a)
+  separateUntracked(b)
+  Y.applyUpdate(a, Y.encodeStateAsUpdate(b))
+  assert.equal(changesMap(a).size, 2)
+  assert.equal(baseText(a), 'Qa')
 })

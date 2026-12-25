@@ -16,13 +16,14 @@ export type FileOpsDeps = Pick<Deps, 'store' | 'collab'> & {
 }
 
 /** Delete a file or a folder with everything in it; NotFound for neither. */
-export async function deletePath(d: FileOpsDeps, projectId: string, path: string): Promise<{ folder: boolean }> {
+export async function deletePath(d: FileOpsDeps, projectId: string, path: string, authorize: () => Promise<void>): Promise<{ folder: boolean }> {
   const { folders } = await d.store.listTree(projectId)
   const folder = folders.includes(path)
   await d.collab.mutate(projectId, async () => {
+    if (!folder) await d.store.checkFile(projectId, path)
+    await authorize()
     if (folder) await d.store.deleteFolder(projectId, path)
     else {
-      await d.store.readFile(projectId, path) // NotFound rather than rm -f
       await d.store.deleteFile(projectId, path)
     }
     await d.linkedFiles.forget(projectId, path)
@@ -33,8 +34,9 @@ export async function deletePath(d: FileOpsDeps, projectId: string, path: string
 }
 
 /** Move or rename a file or folder; never overwrites. */
-export async function movePath(d: FileOpsDeps, projectId: string, from: string, to: string): Promise<void> {
+export async function movePath(d: FileOpsDeps, projectId: string, from: string, to: string, authorize: () => Promise<void>): Promise<void> {
   await d.collab.mutate(projectId, async () => {
+    await authorize()
     await d.store.move(projectId, from, to)
     await d.projects.followMove(projectId, from, to)
     await d.references.followMove(projectId, from, to)

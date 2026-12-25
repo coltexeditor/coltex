@@ -1,3 +1,4 @@
+import { verifyWriter } from '../auth/live.ts'
 import { and, eq, inArray } from 'drizzle-orm'
 import { startTiming, finishTiming } from '../soak-metrics.ts'
 import type { HistoryLabel, HistoryPage, HistoryVersion } from '@coltex/shared'
@@ -6,7 +7,7 @@ import type { Db } from '../db/client.ts'
 import { historyLabels, user } from '../db/schema.ts'
 import { BadRequestError, ConflictError, NotFoundError } from '../errors.ts'
 import type { ProjectService } from '../projects/service.ts'
-import { cleanPath, isTextPath } from '../storage/paths.ts'
+import { cleanPath, editableText, isTextPath } from '../storage/paths.ts'
 import type { ProjectStore } from '../storage/types.ts'
 import { mergeText, type Snapshot, type SnapshotService } from './snapshots.ts'
 
@@ -283,26 +284,20 @@ export class HistoryService {
     const targets = paths ? paths.map(p => cleanPath(p)) : [...inVersion]
     for (const p of targets) if (!inVersion.has(p)) throw new BadRequestError(`${p} does not exist in that version`)
 
-    const { files: current } = await this.store.listTree(projectId)
-    let treeChanged = false
-    await collab.mutate(projectId, async () => {
-      for (const p of targets) {
-        const content = (await this.snapshots.readFile(projectId, versionId, p))!
-        const existing = await this.store.readFile(projectId, p).catch(() => undefined)
-        if (existing?.equals(content)) continue
-        if (!existing) treeChanged = true
-        await this.store.writeFile(projectId, p, content)
-        if (isTextPath(p)) await collab.afterWrite(projectId, p, content.toString('utf8'))
+    const treeChanged = await collab.mutate(projectId, async () => {
+      await verifyWriter(this.projects, projectId, userId)
+      const { files } = await this.store.listTree(projectId)
+      const ops: RevertOp[] = []
+      for (const path of new Set(targets)) {
+        const content = await this.snapshots.readFile(projectId, versionId, path)
+        if (!content) throw new ConflictError('Cannot read the requested version')
+        ops.push({ kind: 'write', path, content })
       }
-      if (!paths) {
-        for (const f of current) {
-          if (inVersion.has(f.path)) continue
-          await this.store.deleteFile(projectId, f.path)
-          await collab.afterDelete(projectId, f.path)
-          treeChanged = true
-        }
+      if (!paths) for (const file of files) {
+        if (!inVersion.has(file.path)) ops.push({ kind: 'delete', path: file.path })
       }
-    })
+      return this.applyFiles(collab, projectId, userId, ops)
+    }, true)
     if (treeChanged) await collab.treeChanged(projectId)
     await this.projects.touch(projectId)
     return this.record(projectId, 'restore', [userId], { 'Restored-From': versionId })
@@ -323,75 +318,116 @@ export class HistoryService {
     if (!parent) throw new BadRequestError('The first version has nothing before it to go back to')
     await this.checkpoint(projectId)
 
-    const now = (p: string) => this.store.readFile(projectId, p).catch(() => undefined)
-    const ops: RevertOp[] = []
-    const conflicts: string[] = []
-    for (const c of await this.snapshots.compare(projectId, parent, versionId)) {
-      const beforePath = c.from ?? c.path
-      const before = c.status === 'added' ? undefined : await this.snapshots.readFile(projectId, parent, beforePath)
-      const after = c.status === 'deleted' ? undefined : await this.snapshots.readFile(projectId, versionId, c.path)
-      const current = after ? await now(c.path) : undefined
-      const mine: RevertOp[] = []
-      if (after && !current) {
-        if (!before) continue // it added the file, which is gone already
-        conflicts.push(c.path) // deleted since
-        continue
-      }
-      let content: Buffer | undefined
-      if (before && after && current) {
-        if (current.equals(after)) content = before
-        else if (isTextPath(c.path) && isTextPath(beforePath)) {
-          const merged = await mergeText(current.toString('utf8'), after.toString('utf8'), before.toString('utf8'))
-          if (merged === undefined) {
+    const treeChanged = await collab.mutate(projectId, async () => {
+      await verifyWriter(this.projects, projectId, userId)
+      const now = (p: string) => this.currentFile(projectId, p)
+      const ops: RevertOp[] = []
+      const conflicts: string[] = []
+      for (const c of await this.snapshots.compare(projectId, parent, versionId)) {
+        const beforePath = c.from ?? c.path
+        const before = c.status === 'added' ? undefined : await this.snapshots.readFile(projectId, parent, beforePath)
+        const after = c.status === 'deleted' ? undefined : await this.snapshots.readFile(projectId, versionId, c.path)
+        const current = after ? await now(c.path) : undefined
+        const mine: RevertOp[] = []
+        if (after && !current) {
+          if (!before) continue // it added the file, which is gone already
+          conflicts.push(c.path) // deleted since
+          continue
+        }
+        let content: Buffer | undefined
+        if (before && after && current) {
+          if (current.equals(after)) content = before
+          else if (isTextPath(c.path) && isTextPath(beforePath)) {
+            const merged = await mergeText(editableText(current), editableText(after), editableText(before))
+            if (merged === undefined) {
+              conflicts.push(c.path)
+              continue
+            }
+            content = Buffer.from(merged)
+          } else {
             conflicts.push(c.path)
             continue
           }
-          content = Buffer.from(merged)
-        } else {
-          conflicts.push(c.path)
-          continue
+        } else if (before) content = before
+        // Added (or moved here) by this version: it goes, unless it was changed since.
+        if (after && current && (!before || beforePath !== c.path)) {
+          if (!before && !current.equals(after)) {
+            conflicts.push(c.path)
+            continue
+          }
+          mine.push({ kind: 'delete', path: c.path })
         }
-      } else if (before) content = before
-      // Added (or moved here) by this version: it goes, unless it was changed since.
-      if (after && current && (!before || beforePath !== c.path)) {
-        if (!before && !current.equals(after)) {
-          conflicts.push(c.path)
-          continue
-        }
-        mine.push({ kind: 'delete', path: c.path })
+        if (content && (beforePath !== c.path || !after)) {
+          // Brought back where it was: that place must be free (or already hold it).
+          const there = await now(beforePath)
+          if (there && !there.equals(content)) {
+            conflicts.push(beforePath)
+            continue
+          }
+          if (!there) mine.push({ kind: 'write', path: beforePath, content })
+        } else if (content && current && !content.equals(current)) mine.push({ kind: 'write', path: c.path, content })
+        ops.push(...mine)
       }
-      if (content && (beforePath !== c.path || !after)) {
-        // Brought back where it was: that place must be free (or already hold it).
-        const there = await now(beforePath)
-        if (there && !there.equals(content)) {
-          conflicts.push(beforePath)
-          continue
-        }
-        if (!there) mine.push({ kind: 'write', path: beforePath, content })
-      } else if (content && current && !content.equals(current)) mine.push({ kind: 'write', path: c.path, content })
-      ops.push(...mine)
-    }
-    if (conflicts.length) throw new ConflictError(`Changed since in ways that clash with reverting: ${conflicts.join(', ')}`)
-    if (!ops.length) throw new BadRequestError('Nothing to revert: those changes are already undone')
-
-    let treeChanged = false
-    await collab.mutate(projectId, async () => {
-      for (const op of ops) {
-        if (op.kind === 'delete') {
-          await this.store.deleteFile(projectId, op.path)
-          await collab.afterDelete(projectId, op.path)
-          treeChanged = true
-          continue
-        }
-        const existed = await now(op.path)
-        if (!existed) treeChanged = true
-        await this.store.writeFile(projectId, op.path, op.content)
-        if (isTextPath(op.path)) await collab.afterWrite(projectId, op.path, op.content.toString('utf8'))
-      }
-    })
+      if (conflicts.length) throw new ConflictError(`Changed since in ways that clash with reverting: ${conflicts.join(', ')}`)
+      if (!ops.length) throw new BadRequestError('Nothing to revert: those changes are already undone')
+      return this.applyFiles(collab, projectId, userId, ops)
+    }, true)
     if (treeChanged) await collab.treeChanged(projectId)
     await this.projects.touch(projectId)
     return this.record(projectId, 'revert', [userId], { Reverted: versionId })
+  }
+  private async currentFile(projectId: string, path: string) {
+    try { return await this.store.readFile(projectId, path) }
+    catch (err) {
+      if (!(err instanceof NotFoundError)) throw err
+      return undefined
+    }
+  }
+
+  // Called with incoming edits paused. Stage every preimage before writing,
+  // and publish document deletions only after all storage operations succeed.
+  private async applyFiles(collab: CollabHooks, projectId: string, userId: string, ops: RevertOp[]) {
+    const plan: { op: RevertOp; before?: Buffer }[] = []
+    for (const op of ops) {
+      const before = await this.currentFile(projectId, op.path)
+      if (op.kind === 'delete' ? !before : before?.equals(op.content)) continue
+      plan.push({ op, before })
+    }
+    if (!plan.length) return false
+    // A contributor may have saved after the route's initial checkpoint.
+    await this.snapshots.snapshot(projectId, { kind: 'edit', authors: [], message: 'Before history change' })
+    const applied: typeof plan = []
+    const published = new Set<string>()
+    try {
+      for (const entry of plan) {
+        const { op } = entry
+        await verifyWriter(this.projects, projectId, userId)
+        applied.push(entry)
+        if (op.kind === 'delete') await this.store.deleteFile(projectId, op.path)
+        else await this.store.writeFile(projectId, op.path, op.content)
+      }
+      for (const { op } of plan) if (op.kind === 'write' && isTextPath(op.path)) {
+        published.add(op.path)
+        await collab.afterWrite(projectId, op.path, op.content.toString())
+      }
+      for (const { op } of plan) if (op.kind === 'delete') await collab.afterDelete(projectId, op.path)
+    } catch (error) {
+      const errors = [error]
+      for (const { op, before } of applied.reverse()) {
+        try {
+          const current = await this.currentFile(projectId, op.path)
+          if (current && !(before && current.equals(before)) &&
+              (op.kind === 'delete' || !op.content.equals(current))) throw new ConflictError('Storage changed during rollback')
+          if (before) {
+            if (!current?.equals(before)) await this.store.writeFile(projectId, op.path, before)
+            if (published.has(op.path)) await collab.afterWrite(projectId, op.path, before.toString())
+          } else if (current) await this.store.deleteFile(projectId, op.path)
+        } catch (err) { errors.push(err) }
+      }
+      if (errors.length > 1) throw new AggregateError(errors, 'History rollback incomplete. Check the preceding snapshot.')
+      throw error
+    }
+    return plan.some(({ op, before }) => op.kind === 'delete' || !before)
   }
 }
 

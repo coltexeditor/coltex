@@ -202,6 +202,20 @@ describe('references: Zotero and DOI', () => {
     const res = await api('POST', `/projects/${id}/references/refresh`, { path: 'ch2.bib' })
     assert.equal(res.statusCode, 400)
     assert.match(res.json().error, /disconnected Zotero/)
+    assert.equal((await api('DELETE', `/projects/${id}/folders/bib`)).statusCode, 204)
+    assert.equal((await api('DELETE', `/projects/${id}/files/ch2.bib`)).statusCode, 204)
+    assert.deepEqual((await api('GET', `/projects/${id}/references`)).json(), [])
+  })
+
+  test('a departed member cannot supply credentials for refresh', async () => {
+    const key = await api('PUT', '/me/zotero', { apiKey: 'good-key-1234567890' }, bob)
+    assert.equal(key.statusCode, 200)
+    const root = '/projects/' + id
+    const member = (await api('POST', root + '/members', { email: 'bob@lab.test', role: 'editor' })).json()
+    const path = 'former.bib'
+    assert.equal((await api('POST', root + '/references/zotero', { library: 'user:42', path }, bob)).statusCode, 200)
+    assert.equal((await api('DELETE', root + '/members/' + member.userId)).statusCode, 204)
+    assert.equal((await api('POST', root + '/references/refresh', { path })).statusCode, 404)
   })
 
   test('add by DOI: new file, appended entry, key clash, duplicate', async () => {

@@ -39,7 +39,11 @@ for (const [range, prefix] of [
   blocked.addSubnet(range, prefix, 'ipv4')
 }
 for (const [range, prefix] of [
-  ['::', 128],
+  ['::', 96],
+  ['::ffff:0:0:0', 96],
+  ['64:ff9b:1::', 48],
+  ['2002::', 16],
+  ['2001::', 32],
   ['::1', 128],
   ['64:ff9b::', 96],
   ['100::', 64],

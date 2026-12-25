@@ -1,3 +1,4 @@
+import { constants } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import type { Stats } from 'node:fs'
 import fs from 'node:fs/promises'
@@ -57,11 +58,42 @@ async function walk(dir: string, base = dir): Promise<string[]> {
   return files
 }
 
+// Only inspect a quiescent tree, under the worker's project lock. Trial
+// copies and recursive ownership changes must obey the same rule as sync.
+export async function checkWorkTree(dir: string): Promise<void> {
+  const root = await fs.lstat(dir)
+  if (!root.isDirectory()) throw new Error('Invalid work directory')
+  const pending = [dir]
+  while (pending.length) {
+    const parent = pending.pop()!
+    const entries = await fs.readdir(parent, { withFileTypes: true })
+    await runLimit(entries, STAT_CONCURRENCY, async entry => {
+      const p = path.join(parent, entry.name)
+      if (entry.isDirectory()) pending.push(p)
+      else if (!entry.isFile() || (await fs.lstat(p)).nlink !== 1) throw new Error('Unsafe build cache')
+    })
+  }
+}
+
+// Publish by rename, so the destination is never opened for writing.
+export async function publishFile(dest: string, write: (tmp: string) => Promise<void>) {
+  const tmp = path.join(path.dirname(dest), randomUUID() + '.coltex-tmp')
+  try {
+    await write(tmp)
+    await fs.rename(tmp, dest)
+  } finally { await fs.rm(tmp, { force: true }) }
+}
+
 async function readManifest(workDir: string): Promise<{ manifest: Manifest; valid: boolean }> {
   try {
     const raw = JSON.parse(await fs.readFile(path.join(workDir, MANIFEST), 'utf8')) as unknown
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { manifest: {}, valid: false }
-    return { manifest: raw as Manifest, valid: true }
+    for (const key of Object.keys(raw)) {
+      if (!key || path.isAbsolute(key) || key.split(path.sep).some(p => !p || p === '.' || p === '..')) {
+        return { manifest: {}, valid: false }
+      }
+    }
+    return { manifest: Object.assign(Object.create(null), raw), valid: true }
   } catch {
     return { manifest: {}, valid: false }
   }
@@ -76,26 +108,49 @@ async function readManifest(workDir: string): Promise<{ manifest: Manifest; vali
  */
 export async function syncProject(srcDir: string, workDir: string): Promise<void> {
   await fs.mkdir(workDir, { recursive: true })
+  await checkWorkTree(workDir)
   const { manifest: previous, valid: manifestValid } = await readManifest(workDir)
 
   const paths = await walk(srcDir)
   const stats = new Array<Stats | undefined>(paths.length)
+  const present = new Set<string>()
   await runLimit(paths, STAT_CONCURRENCY, async (rel, index) => {
     stats[index] = await fs.stat(path.join(srcDir, rel))
+    if (previous[rel] && (await fs.lstat(path.join(workDir, rel)).catch(() => undefined))?.isFile()) present.add(rel)
   })
 
-  const next: Manifest = {}
+  const next: Manifest = Object.create(null)
   const changed: string[] = []
   for (let i = 0; i < paths.length; i++) {
     const rel = paths[i]!
     const stat = stats[i]!
     next[rel] = { size: stat.size, mtimeMs: stat.mtimeMs }
     const prev = previous[rel]
-    if (!prev || prev.size !== stat.size || prev.mtimeMs !== stat.mtimeMs) changed.push(rel)
+    if (!prev || prev.size !== stat.size || prev.mtimeMs !== stat.mtimeMs ||
+        !present.has(rel)) changed.push(rel)
   }
 
   const removed = Object.keys(previous).filter(rel => !(rel in next))
   if (manifestValid && !changed.length && !removed.length) return
+
+  // A source may become a directory or vice versa. Only remove tracked
+  // files and their empty parents. Missing sources are recopied on retry.
+  if (removed.length) {
+    const parents = new Set<string>()
+    for (const rel of removed) {
+      for (let parent = path.dirname(rel); parent !== '.'; parent = path.dirname(parent)) parents.add(parent)
+      const full = path.join(workDir, rel)
+      const stat = await fs.lstat(full).catch(err => {
+        if (!['ENOENT', 'ENOTDIR'].includes(err.code)) throw err
+      })
+      if (stat?.isFile()) await fs.unlink(full)
+    }
+    for (const folder of [...parents].sort((a, b) => b.length - a.length)) {
+      await fs.rmdir(path.join(workDir, folder)).catch(err => {
+        if (!['ENOTEMPTY', 'ENOENT', 'ENOTDIR'].includes(err.code)) throw err
+      })
+    }
+  }
 
   // A failed batch can still finish sibling copies. The old manifest cannot
   // clean up newly added sources if they disappear before the next attempt.
@@ -105,10 +160,9 @@ export async function syncProject(srcDir: string, workDir: string): Promise<void
     await runLimit(changed, COPY_CONCURRENCY, async rel => {
       const dest = path.join(workDir, rel)
       await fs.mkdir(path.dirname(dest), { recursive: true })
-      await fs.copyFile(path.join(srcDir, rel), dest)
+      await publishFile(dest, tmp => fs.copyFile(path.join(srcDir, rel), tmp, constants.COPYFILE_EXCL))
       if (!Object.hasOwn(previous, rel)) added.push(dest)
     })
-    await runLimit(removed, COPY_CONCURRENCY, rel => fs.rm(path.join(workDir, rel), { force: true }))
     await fs.writeFile(tmp, JSON.stringify(next), { flag: 'wx' })
     await fs.rename(tmp, path.join(workDir, MANIFEST))
   } catch (error) {

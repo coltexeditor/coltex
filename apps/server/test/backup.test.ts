@@ -5,6 +5,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { eq } from 'drizzle-orm'
 import { decryptArchive, readArchive, writeArchive, type BackupManifest } from '../src/backup/archive.ts'
+import { SecretBox } from '../src/ai/credentials.ts'
 import { scheduleSlot } from '../src/backup/service.ts'
 import { backupRuns } from '../src/db/schema.ts'
 import { cookieFrom, createTestApp } from './helpers.ts'
@@ -114,6 +115,14 @@ describe('backups', () => {
     const s = await state()
     assert.ok(!JSON.stringify(s).includes('app-password'))
     assert.ok(s.nextRun, 'scheduled')
+  })
+
+  test('a changed secret asks for fresh credentials without exposing the cause', async ctx => {
+    ctx.mock.method(SecretBox.prototype, 'open', () => { throw new Error('private diagnosis') })
+    const res = await t.app.inject({ method: 'POST', url: '/api/admin/backup/test', headers: { cookie: admin }, payload: {} })
+    assert.equal(res.statusCode, 400)
+    assert.match(res.body, /Re-enter/)
+    assert.doesNotMatch(res.body, /private diagnosis/)
   })
 
   test('tests the connection with unsaved values', async () => {

@@ -5,7 +5,7 @@ import crypto from 'node:crypto'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 
-export async function startValidationS3(bucket = 'coltex', port = 0) {
+export async function startValidationS3(bucket = 'coltex', port = 0, bindAddress = '0.0.0.0') {
   const objects = new Map<string, Buffer>()
   const etag = (b: Buffer) => `"${crypto.createHash('md5').update(b).digest('hex')}"`
   const xml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -69,7 +69,7 @@ export async function startValidationS3(bucket = 'coltex', port = 0) {
     }
     res.writeHead(405).end()
   })
-  await new Promise<void>(r => server.listen(port, '0.0.0.0', r))
+  await new Promise<void>(r => server.listen(port, bindAddress, r))
   const actualPort = (server.address() as AddressInfo).port
   return {
     port: actualPort,

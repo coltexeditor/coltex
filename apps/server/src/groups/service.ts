@@ -111,10 +111,34 @@ export class GroupService {
 
   async delete(groupId: string, userId: string): Promise<void> {
     await this.requireOwner(groupId, userId)
-    const pairs = await this.pairsOfGroup(groupId)
-    // Cascades: memberships, shares, and the project access they gave.
-    await this.db.delete(userGroups).where(eq(userGroups.id, groupId))
-    await this.sync(pairs, userId)
+    // Reassign memberships before the group FK can erase their previous
+    // roles. A fallback grant preserves per-member archive and trash state.
+    const changed = await this.db.transaction(async tx => {
+      await tx.select({ id: userGroups.id }).from(userGroups).where(eq(userGroups.id, groupId)).for('update')
+      await tx.delete(projectGroupShares).where(eq(projectGroupShares.groupId, groupId))
+      const rows = await tx.select().from(projectMembers).where(eq(projectMembers.groupId, groupId)).for('update')
+      const changes: { projectId: string; userId: string; lost: boolean }[] = []
+      for (const row of rows) {
+        const { projectId, userId } = row
+        const grants = await tx.select({ groupId: projectGroupShares.groupId, role: projectGroupShares.role })
+          .from(projectGroupShares).innerJoin(userGroupMembers, and(
+            eq(userGroupMembers.groupId, projectGroupShares.groupId), eq(userGroupMembers.userId, userId),
+            eq(userGroupMembers.status, 'joined')))
+          .where(eq(projectGroupShares.projectId, projectId))
+        const best = grants.sort((a, b) => RANK[b.role] - RANK[a.role] || a.groupId.localeCompare(b.groupId))[0]
+        if (best) {
+          await tx.update(projectMembers).set(best).where(and(eq(projectMembers.projectId, projectId), eq(projectMembers.userId, userId)))
+        } else {
+          await tx.delete(projectTags).where(and(eq(projectTags.projectId, projectId),
+            inArray(projectTags.tagId, tx.select({ id: tags.id }).from(tags).where(eq(tags.userId, userId)))))
+        }
+        if (best?.role !== row.role) changes.push({ projectId, userId, lost: !best })
+      }
+      await tx.delete(userGroups).where(eq(userGroups.id, groupId))
+      return changes
+    })
+    for (const row of changed) this.hooks.closeUser(row.projectId, row.userId)
+    for (const row of changed) if (row.lost) await this.notifications.forgetProject(row.projectId, row.userId)
   }
 
   async invite(groupId: string, actorId: string, targetId: string): Promise<void> {
@@ -234,15 +258,6 @@ export class GroupService {
   private async pairsOfMember(groupId: string, userId: string): Promise<[string, string][]> {
     const rows = await this.db.select({ projectId: projectGroupShares.projectId }).from(projectGroupShares).where(eq(projectGroupShares.groupId, groupId))
     return rows.map(r => [r.projectId, userId])
-  }
-
-  private async pairsOfGroup(groupId: string): Promise<[string, string][]> {
-    const rows = await this.db
-      .select({ projectId: projectGroupShares.projectId, userId: userGroupMembers.userId })
-      .from(projectGroupShares)
-      .innerJoin(userGroupMembers, and(eq(userGroupMembers.groupId, projectGroupShares.groupId), eq(userGroupMembers.status, 'joined')))
-      .where(eq(projectGroupShares.groupId, groupId))
-    return rows.map(r => [r.projectId, r.userId])
   }
 
   /**

@@ -1,8 +1,10 @@
+import { isUtf8 } from 'node:buffer'
 import { createHash } from 'node:crypto'
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod'
 import { z } from 'zod'
 import { eachLimit, METADATA_BATCH_BYTES, METADATA_BATCH_FILES, METADATA_SOURCE, ProjectId, ProjectSources, ReplaceBody, ReplaceResult, SourcesQuery } from '@coltex/shared'
 import { TEXT_KEY } from '../collab/server.ts'
+import { verifyWriter } from '../auth/live.ts'
 import { requireUser } from '../auth/fastify.ts'
 import type { Deps } from '../deps.ts'
 import { BadRequestError, NotFoundError, UnauthorizedError } from '../errors.ts'
@@ -79,6 +81,13 @@ export const fileRoutes: FastifyPluginAsyncZod<Deps> = async (app, { projects, s
       const { id } = req.params
       const path = cleanPath(req.params['*'])
       await collab.mutate(id, async () => {
+        await verifyWriter(projects, id, requireUser(req).id)
+        if (isTextPath(path) && Buffer.isBuffer(body) && !isUtf8(body) && !req.query.create) {
+          // Uploading a new legacy source is safe. A replacement may have
+          // an open UTF-8 document that cannot represent the original bytes.
+          await store.writeFile(id, path, body, { createOnly: true })
+          return
+        }
         await store.writeFile(id, path, body, { createOnly: req.query.create })
         // Someone may have this file open: carry the new content into the live document.
         await collab.afterWrite(id, path, body.toString())
@@ -208,7 +217,7 @@ export const fileRoutes: FastifyPluginAsyncZod<Deps> = async (app, { projects, s
       await projects.requireAccess(req.params.id, requireUser(req).id, 'viewer')
       const path = cleanPath(req.query.path)
       if (!isTextPath(path)) throw new BadRequestError(`${path} is not a text file`)
-      await store.checkFile(req.params.id, path) // 404 if it does not exist; no full content read
+      await store.checkFile(req.params.id, path) // The collaboration loader checks encoding before any edit.
       return { docId: await collab.resolveDoc(req.params.id, path) }
     },
   )
@@ -218,6 +227,7 @@ export const fileRoutes: FastifyPluginAsyncZod<Deps> = async (app, { projects, s
     const { id } = req.params
     const path = cleanPath(req.params['*'])
     await collab.removeFile(id, path, async () => {
+      await verifyWriter(projects, id, requireUser(req).id)
       await store.deleteFile(id, path)
       await linkedFiles.forget(id, path)
       await collab.afterDelete(id, path)
@@ -233,7 +243,10 @@ export const fileRoutes: FastifyPluginAsyncZod<Deps> = async (app, { projects, s
     async (req, reply) => {
       await projects.requireAccess(req.params.id, requireUser(req).id, 'editor')
       const path = cleanPath(req.body.path)
-      await store.createFolder(req.params.id, path)
+      await collab.mutate(req.params.id, async () => {
+        await verifyWriter(projects, req.params.id, requireUser(req).id)
+        await store.createFolder(req.params.id, path)
+      })
       await projects.touch(req.params.id)
       await collab.treeChanged(req.params.id)
       return reply.code(201).send({ path })
@@ -245,6 +258,7 @@ export const fileRoutes: FastifyPluginAsyncZod<Deps> = async (app, { projects, s
     const { id } = req.params
     const path = cleanPath(req.params['*'])
     await collab.mutate(id, async () => {
+      await verifyWriter(projects, id, requireUser(req).id)
       await store.deleteFolder(id, path)
       await linkedFiles.forget(id, path)
       await collab.afterDelete(id, path)
@@ -263,6 +277,7 @@ export const fileRoutes: FastifyPluginAsyncZod<Deps> = async (app, { projects, s
       const from = cleanPath(req.body.from)
       const to = cleanPath(req.body.to)
       await collab.mutate(req.params.id, async () => {
+        await verifyWriter(projects, req.params.id, requireUser(req).id)
         await store.move(req.params.id, from, to)
         await projects.followMove(req.params.id, from, to)
         await references.followMove(req.params.id, from, to)

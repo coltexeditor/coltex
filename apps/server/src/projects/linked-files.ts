@@ -3,6 +3,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { and, eq, inArray } from 'drizzle-orm'
 import { OUTPUT, type CompileResult, type LinkedFile, type LinkedFileSource, type LinkStatus, type ProjectMeta } from '@coltex/shared'
+import { verifyWriter } from '../auth/live.ts'
 import type { CollabHooks } from '../collab/server.ts'
 import type { Db } from '../db/client.ts'
 import { linkedFiles, user } from '../db/schema.ts'
@@ -111,6 +112,8 @@ export class LinkedFileService {
       updatedAt: new Date(),
     }
     const row = await this.collab.mutate(projectId, async () => {
+      if (source.kind !== 'url') await this.projects.requireAccess(source.projectId, userId, 'viewer')
+      await verifyWriter(this.projects, projectId, userId)
       await this.store.writeFile(projectId, target, data)
       if (isTextPath(target)) await this.collab.afterWrite(projectId, target, data.toString())
       const [created] = await this.db.insert(linkedFiles).values(values)
@@ -204,7 +207,8 @@ export class LinkedFileService {
         return { ...link, sync: 'conflict', revision: token }
       }
       if (changed) {
-        await this.projects.requireAccess(projectId, userId, 'editor')
+        if (source.kind !== 'url') await this.projects.requireAccess(source.projectId, userId, 'viewer')
+        await verifyWriter(this.projects, projectId, userId)
         await this.store.writeFile(projectId, target, data)
         if (isTextPath(target)) {
           try {

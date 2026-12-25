@@ -1,3 +1,5 @@
+import { editableText } from '../storage/paths.ts'
+import { verifyWriter } from '../auth/live.ts'
 import { and, eq } from 'drizzle-orm'
 import type { DoiResult, LiteratureSearchResult, ReferenceImportResult, ReferenceLink, ZoteroCollection, ZoteroImportBody, ZoteroLibrary, ZoteroStatus } from '@coltex/shared'
 import type { SecretBox } from '../ai/credentials.ts'
@@ -5,7 +7,7 @@ import type { CollabHooks } from '../collab/server.ts'
 import { config } from '../config.ts'
 import type { Db } from '../db/client.ts'
 import { referenceLinks, user, zoteroAccounts } from '../db/schema.ts'
-import { BadRequestError, NotFoundError } from '../errors.ts'
+import { BadRequestError, ConflictError, NotFoundError } from '../errors.ts'
 import type { HistoryService } from '../history/service.ts'
 import type { ProjectService } from '../projects/service.ts'
 import { cleanPath } from '../storage/paths.ts'
@@ -153,11 +155,21 @@ export class ReferenceService {
       .where(and(eq(referenceLinks.projectId, projectId), eq(referenceLinks.path, path)))
     if (!link) throw new NotFoundError(`${path} is not linked to Zotero`)
     if (!link.userId) throw new BadRequestError('The person who linked this file no longer has an account; link it again')
+    const linker = link.userId
+    const verifyLink = async () => {
+      const [account] = await this.db.select({ banned: user.banned }).from(user).where(eq(user.id, linker))
+      if (!account || account.banned) throw new BadRequestError('The Zotero link is inactive. Link this file again.')
+      await this.projects.requireAccess(projectId, linker, 'viewer')
+      const [active] = await this.db.select().from(referenceLinks)
+        .where(and(eq(referenceLinks.projectId, projectId), eq(referenceLinks.path, path)))
+      if (active?.userId !== linker || active.updatedAt.getTime() !== link.updatedAt.getTime()) throw new ConflictError('Zotero link changed')
+    }
+    await verifyLink()
     const { apiKey } = await this.account(link.userId).catch(() => {
       throw new BadRequestError('The person who linked this file has disconnected Zotero; link it again')
     })
     const { text, items } = await this.zotero.exportItems(link.library, link.collectionKey ?? undefined, link.format, apiKey)
-    await this.writeFile(projectId, userId, path, header(link.libraryName, link.collectionName) + text)
+    await this.writeFile(projectId, userId, path, header(link.libraryName, link.collectionName) + text, verifyLink)
     await this.db
       .update(referenceLinks)
       .set({ items, updatedAt: new Date() })
@@ -215,6 +227,7 @@ export class ReferenceService {
       const entry = formatEntry(raw, key, this.literature.journal(doi))
       const gap = !text || text.endsWith('\n\n') ? '' : text.endsWith('\n') ? '\n' : '\n\n'
       const next = text + gap + entry
+      await verifyWriter(this.projects, projectId, userId)
       await this.store.writeFile(projectId, path, next)
       await this.collab.afterWrite(projectId, path, next, text)
       return { path, key, entry }
@@ -235,15 +248,17 @@ export class ReferenceService {
 
   private async read(projectId: string, path: string): Promise<string | undefined> {
     try {
-      return (await this.store.readFile(projectId, path)).toString('utf8')
+      return editableText(await this.store.readFile(projectId, path))
     } catch (err) {
       if (err instanceof NotFoundError) return undefined
       throw err
     }
   }
 
-  private async writeFile(projectId: string, userId: string, path: string, text: string): Promise<void> {
+  private async writeFile(projectId: string, userId: string, path: string, text: string, validate?: () => Promise<void>): Promise<void> {
     await this.collab.mutate(projectId, async () => {
+      await validate?.()
+      await verifyWriter(this.projects, projectId, userId)
       await this.store.writeFile(projectId, path, text)
       // Someone may have this file open: carry the new content into the live document.
       await this.collab.afterWrite(projectId, path, text)

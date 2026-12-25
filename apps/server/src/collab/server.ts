@@ -13,7 +13,8 @@ import type { ProjectRole } from '@coltex/shared'
 import type { Auth } from '../auth/auth.ts'
 import type { ProjectService } from '../projects/service.ts'
 import { ConflictError, ForbiddenError, UnauthorizedError, reviewStorageError } from '../errors.ts'
-import { isTextPath } from '../storage/paths.ts'
+import { isUtf8 } from 'node:buffer'
+import { editableText, encodingError, isTextPath } from '../storage/paths.ts'
 import type { ProjectStore } from '../storage/types.ts'
 import type { DocService } from './docs.ts'
 import { applyTextDiff } from './text-diff.ts'
@@ -36,6 +37,19 @@ export const SUGGESTION_REFUSED = 'coltex/suggestion-refused'
 
 /** Origin for changes the server makes (disk sync, uploads), as opposed to clients. */
 const SERVER_ORIGIN = Symbol('coltex-server')
+
+function observeReview(document: Y.Doc) {
+  const ytext = document.getText(TEXT_KEY)
+  pinLegacyInsertions(document)
+  changesMap(document).observe(event => pinLegacyInsertions(document, event.keysChanged))
+  // Keep the panel and the stored ranges aligned after untracked
+  // typing, offline merges and file reconciliation.
+  ytext.observe(event => {
+    if (changesMap(document).size && event.delta.some(op => op.insert !== undefined)) {
+      document.transact(() => separateUntracked(document))
+    }
+  })
+}
 
 type PersistState = {
   /** Y.Text changed since the last persisted snapshot. */
@@ -73,7 +87,8 @@ export interface CollabHooks {
    * are flushed first, and no debounced write can land on a path mid-move or
    * resurrect a deleted file.
    */
-  mutate<T>(projectId: string, fn: () => Promise<T>): Promise<T>
+  mutate<T>(projectId: string, fn: () => Promise<T>, freeze?: boolean): Promise<T>
+  removeProject<T>(projectId: string, fn: () => Promise<T>): Promise<T>
   removeFile<T>(projectId: string, path: string, fn: () => Promise<T>): Promise<T>
   withBackup<T>(ids: string[], fn: () => Promise<T>): Promise<T>
   /** A text file was written through the API: push the new content into the live doc, if any. */
@@ -236,6 +251,17 @@ export class CollabServer implements CollabHooks {
         if (target.docId !== PROJECT_DOC) {
           const row = await docs.location(target.docId)
           if (!row || row.projectId !== target.projectId) throw new Error('Unknown document')
+          this.journal.checkProject(target.projectId)
+          // An authentication refusal reaches the UI with its reason. A load
+          // failure alone would leave the provider reconnecting indefinitely.
+          if (!this.hocuspocus.documents.has(documentName)) {
+            const bytes = await store.readFile(target.projectId, row.path)
+            if (!isUtf8(bytes)) {
+              // Only this public diagnosis belongs in the provider's auth response.
+              const reason = encodingError
+              throw Object.assign(new Error(reason), { reason })
+            }
+          }
         }
         // Viewers may follow along but their updates are rejected by the server.
         // Reviewers may write, but only tracked suggestions (checked in beforeSync).
@@ -342,19 +368,13 @@ export class CollabServer implements CollabHooks {
           const redo = this.deferred.get(target.docId)
           const initial = redo ?? row.state
           if (initial) Y.applyUpdate(document, initial, SERVER_ORIGIN)
-          const disk = (await store.readFile(target.projectId, row.path)).toString('utf8')
+          this.journal.checkProject(target.projectId)
+          const bytes = await store.readFile(target.projectId, row.path)
+          const disk = editableText(bytes)
           // The file may have changed while nobody had it open (upload, import, AI):
           // reconcile as edits so reconnecting clients merge instead of duplicating.
           const ytext = document.getText(TEXT_KEY)
-          pinLegacyInsertions(document)
-          changesMap(document).observe(event => pinLegacyInsertions(document, event.keysChanged))
-          // Keep the panel and the stored ranges aligned after untracked
-          // typing, offline merges and file reconciliation.
-          ytext.observe(event => {
-            if (changesMap(document).size && event.delta.some(op => op.insert !== undefined)) {
-              document.transact(() => separateUntracked(document))
-            }
-          })
+          observeReview(document)
           const documentWasReconciled = !redo && ytext.toString() !== disk
           if (documentWasReconciled) document.transact(() => applyTextDiff(ytext, disk), SERVER_ORIGIN)
           // A read-only first open must establish the same item ids for every future session.
@@ -362,7 +382,7 @@ export class CollabServer implements CollabHooks {
             await docs.saveState(target.docId, Y.encodeStateAsUpdate(document))
           }
           if (!redo) this.saved.add(document)
-          const state: PersistState = { textDirty: !!redo, staged: !!redo, textVersion: 0, base: contentHash(disk) }
+          const state: PersistState = { textDirty: !!redo, staged: !!redo, textVersion: 0, base: contentHash(bytes) }
           this.persistState.set(document, state)
           document.on('update', (_update, origin, _doc, transaction) => {
             this.saved.delete(document)
@@ -520,7 +540,7 @@ export class CollabServer implements CollabHooks {
         write = false
       } else if (!textDirty) {
         const disk = await store.readFile(projectId, row.path)
-        write = disk.toString('utf8') !== text
+        write = editableText(disk) !== text
         if (!write && info) {
           info.diskHash = contentHash(text)
           info.diskVersion = version && version === await versionOf() ? version : undefined
@@ -568,16 +588,32 @@ export class CollabServer implements CollabHooks {
     return this.withLock(projectId, () => this.flushUnlocked(projectId))
   }
 
-  mutate<T>(projectId: string, fn: () => Promise<T>): Promise<T> {
+  mutate<T>(projectId: string, fn: () => Promise<T>, freeze = false): Promise<T> {
     return this.withLock(projectId, async () => {
-      await this.flushUnlocked(projectId)
-      return fn()
+      this.journal.checkProject(projectId)
+      const docs = freeze ? this.openDocuments(projectId).map(([, doc]) => doc) : []
+      const gate = Promise.withResolvers<void>()
+      for (const doc of docs) this.reviewWrites.set(doc, gate.promise)
+      try {
+        await this.flushUnlocked(projectId)
+        return await fn()
+      } finally {
+        for (const doc of docs) this.reviewWrites.delete(doc)
+        gate.resolve()
+      }
     })
+  }
+
+  // Explicit owner deletion may be the only way to free space. Do not
+  // require an unrelated pending save to succeed before deleting its project.
+  removeProject<T>(projectId: string, fn: () => Promise<T>): Promise<T> {
+    return this.withLock(projectId, fn)
   }
 
   // Deletion of an unrelated file must remain possible when the volume is full.
   async removeFile<T>(projectId: string, path: string, fn: () => Promise<T>): Promise<T> {
     return this.withLock(projectId, async () => {
+      this.journal.checkProject(projectId)
       const id = await this.opts.docs.findId(projectId, path)
       const doc = id && this.hocuspocus.documents.get(projectId + '/' + id)
       if (doc) await this.persist(projectId, id!, doc)
@@ -593,6 +629,7 @@ export class CollabServer implements CollabHooks {
       const id = ordered[i]
       if (!id) return fn()
       return this.withLock(id, async () => {
+        this.journal.checkProject(id)
         await this.flushUnlocked(id)
         // A closed file may have been replaced through an import or API.
         // Reconcile existing ids before pg_dump just as on first open.
@@ -604,9 +641,12 @@ export class CollabServer implements CollabHooks {
           try {
             Y.applyUpdate(doc, row.state)
             const current = doc.getText(TEXT_KEY)
-            const text = (await this.opts.store.readFile(id, entry.path)).toString()
+            const bytes = await this.opts.store.readFile(id, entry.path)
+            if (!isUtf8(bytes)) continue
+            const text = bytes.toString()
             if (current.toString() !== text) {
-              applyTextDiff(current, text)
+              observeReview(doc)
+              doc.transact(() => applyTextDiff(current, text), SERVER_ORIGIN)
               await this.opts.docs.saveState(entry.id, Y.encodeStateAsUpdate(doc))
             }
           } finally { doc.destroy() }

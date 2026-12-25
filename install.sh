@@ -1404,9 +1404,15 @@ fi
 get_code() {
   if [ -d "$DIR/.git" ]; then
     if [ "$VERSION" = main ]; then
-      net git -C "$DIR" fetch --depth 1 origin main && git -C "$DIR" checkout -q -B main FETCH_HEAD
+      net git -C "$DIR" fetch --depth 1 origin main || return 1
+      deployment_intent "$VERSION" "" FETCH_HEAD || return 1
+      git -C "$DIR" checkout -q -B main FETCH_HEAD
     else
-      net git -C "$DIR" fetch --depth 1 --force origin tag "$VERSION" && git -C "$DIR" -c advice.detachedHead=false checkout -q "$VERSION"
+      net git -C "$DIR" fetch --depth 1 --force origin tag "$VERSION" || return 1
+      if [ "$(git -C "$DIR" rev-parse HEAD)" != "$(git -C "$DIR" rev-parse "$VERSION^{commit}")" ]; then
+        deployment_intent "$VERSION" "" "$VERSION" || return 1
+      fi
+      git -C "$DIR" -c advice.detachedHead=false checkout -q "$VERSION"
     fi
   else
     net git -c advice.detachedHead=false clone -q --depth 1 --branch "$VERSION" "$REPO" "$DIR"
@@ -1415,9 +1421,6 @@ get_code() {
 if [ -d "$DIR/.git" ]; then
   if [ -f "$DIR/services/upgrade.sh" ] && [ -f "$DIR/.env" ]; then
     bash "$DIR/coltex" prepare-install
-  fi
-  if [ "$VERSION" = main ] || [ "$(git -C "$DIR" describe --tags --exact-match 2>/dev/null || true)" != "$VERSION" ]; then
-    deployment_intent "$VERSION"
   fi
 fi
 if [ -d "$DIR/.git" ]; then step "$(T updating_to version="$VERSION")" get_code
@@ -1486,6 +1489,9 @@ EOF
   # The language of `coltex` and of the setup page (until someone picks one there).
   setting COLTEX_LANG "$LANGUAGE"
   # The images of the version just checked out (ghcr.io; see docker-compose.yml).
+  if [ "$FRESH" != 1 ] && [ -f services/deployment.sh ] && [ -f "$(git rev-parse --git-path coltex-update-pending)" ]; then
+    setting COLTEX_UPDATING "$VERSION"
+  fi
   setting COLTEX_IMAGE_TAG "$VERSION"
   [ "$BUILD" = 1 ] && setting COLTEX_BUILD 1
   [ -n "$IMAGES" ] && setting COLTEX_IMAGES "$IMAGES"

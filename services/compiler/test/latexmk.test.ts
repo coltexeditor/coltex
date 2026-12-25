@@ -5,7 +5,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { renderPage } from '../src/page.ts'
-import { ownWorkDir, projectUser } from '../src/sandbox.ts'
+import { isolated, ownWorkDir, projectUser, shareBuild } from '../src/sandbox.ts'
 import { compileMessage, runLatexmk } from '../src/latexmk.ts'
 import { collectOutputs, outputTimes } from '../src/outputs.ts'
 
@@ -96,6 +96,10 @@ test('projects without a latexmkrc build as before', { skip: !hasLatexmk }, asyn
     const build = path.join(dir, 'project', 'test-build')
     await fs.mkdir(build, { recursive: true })
     await fs.copyFile(path.join(dir, 'output.pdf'), path.join(build, 'output.pdf'))
+    if (isolated) {
+      await fs.chmod(dir, 0o711)
+      await shareBuild(build, projectUser('project'))
+    }
     const preview = (page: number) => renderPage({ projectId: 'project', buildId: 'test-build', page, dpi: 72 }, { outputsDir: dir })
     const [first, pastEnd] = await Promise.all([preview(1), preview(2)])
     assert.equal(first.pages, 1)

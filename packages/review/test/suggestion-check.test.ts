@@ -324,3 +324,19 @@ test('text added within a foreign proposal must have its own attribution', () =>
   applyTrackedEdits(valid, [{ fromA: 2, toA: 2, insert: 'more' }], 'reviewer', 2)
   assert.equal(checkSuggestionUpdate(doc, diffOf(doc, valid), 'reviewer'), null)
 })
+
+test('only plain text suggestions with independent deletion ownership are allowed', () => {
+  const doc = makeDoc('hello')
+  applyTrackedEdits(doc, [{ fromA: 1, toA: 2, insert: '' }], 'first', 1)
+  for (const change of [
+    (d: Y.Doc) => d.getText(TEXT_KEY).insertEmbed(0, { value: 1 }),
+    (d: Y.Doc) => d.getText(TEXT_KEY).format(0, 1, { bold: true }),
+    (d: Y.Doc) => d.getMap('extra').set('key', true),
+    (d: Y.Doc) => changesMap(d).set('duplicate', { ...[...changesMap(d).values()][0]!, userId: 'second' }),
+  ]) {
+    const peer = clientOf(doc)
+    change(peer)
+    assert.ok(assertSame(doc, diffOf(doc, peer), 'second'))
+    assert.equal(baseText(doc), 'hello')
+  }
+})

@@ -12,6 +12,7 @@ export type ProjectContent = string | Buffer | (() => Promise<Buffer>)
 export interface ProjectStore {
   /** Create a project directory with initial files and (possibly empty) folders. */
   createProject(id: string, files: ReadonlyMap<string, ProjectContent>, folders?: Iterable<string>): Promise<void>
+  checkDeletable?(id: string): Promise<void>
   deleteProject(id: string): Promise<void>
 
   /** All files plus all folders (including empty ones). */

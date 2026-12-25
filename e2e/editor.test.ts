@@ -708,6 +708,50 @@ test('references locate duplicates and only Build files exposes the generated bi
   await page.close()
 })
 
+test('typing cancels a file switch while a save is blocked', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  const base = new URL(url).origin
+  const { id } = await (await page.request.post(base + '/api/projects', { data: { name: 'Blocked switch' } })).json()
+  const root = base + '/api/projects/' + id + '/files/'
+  for (const name of ['main.tex', 'other.tex']) {
+    assert.equal((await page.request.put(root + name, { data: 'Original\n', headers: { 'content-type': 'text/plain' } })).status(), 204)
+  }
+  await page.goto(base + '/#/project/' + id)
+  await active(page, 'main.tex').waitFor()
+  const source = page.locator('.cm-content').first()
+  await source.click()
+  const blocked = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const write = host.store.writeFile.bind(host.store)
+  t.mock.method(host.store, 'writeFile', async (...args: Parameters<typeof write>) => {
+    if (args[0] === id && args[1] === 'main.tex') {
+      blocked.resolve()
+      await release.promise
+    }
+    return write(args[0], args[1], args[2], args[3])
+  })
+  const other = page.locator('[data-tool=files]').getByRole('treeitem').filter({ hasText: 'other.tex' })
+  try {
+    await page.keyboard.press('ControlOrMeta+End')
+    await page.keyboard.type('FIRST')
+    await other.click()
+    await Promise.race([blocked.promise, page.waitForTimeout(5000).then(() => { throw new Error('No save attempt') })])
+    await source.click()
+    await page.keyboard.press('ControlOrMeta+End')
+    await page.keyboard.type('SECOND')
+  } finally { release.resolve() }
+  for (let i = 0; i < 60; i++) {
+    if ((await host.store.readFile(id, 'main.tex')).toString().includes('FIRSTSECOND')) break
+    await page.waitForTimeout(100)
+  }
+  assert.match((await host.store.readFile(id, 'main.tex')).toString(), /FIRSTSECOND/)
+  await page.waitForTimeout(300)
+  assert.equal(await active(page, 'main.tex').count(), 1)
+  await other.click()
+  await active(page, 'other.tex').waitFor()
+})
+
 test('typing, root directives, file switches and remote edits keep latest content and target', async t => {
   const page = await context.newPage()
   t.after(() => page.close())

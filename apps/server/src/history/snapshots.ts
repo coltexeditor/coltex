@@ -307,7 +307,7 @@ export class SnapshotService {
         await write(Buffer.from(`\n${parent ? `from ${parent}\n` : ''}deleteall\n`))
         for (const f of files) {
           const known = reusable[f.path]
-          if (known && f.modifiedAt !== undefined && known.size === f.size && known.modifiedAt === f.modifiedAt && known.version === f.version) {
+          if (f.version && known && f.modifiedAt !== undefined && known.size === f.size && known.modifiedAt === f.modifiedAt && known.version === f.version) {
             await write(Buffer.from(`M 100644 ${known.blob} ${quotePath(f.path)}\n`))
             continue
           }

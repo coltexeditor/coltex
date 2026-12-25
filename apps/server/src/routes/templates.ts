@@ -48,7 +48,7 @@ export const templateRoutes: FastifyPluginAsyncZod<Deps> = async (app, { project
   // A project's own entry. Publishing makes its files available to everyone
   // on the server as a starting point, so only the owner decides.
   app.get('/projects/:id/template', { schema: { params: IdParams, response: { 200: ProjectTemplateState } } }, async req => {
-    await projects.requireAccess(req.params.id, requireUser(req).id, 'viewer')
+    await projects.requireAccess(req.params.id, requireUser(req).id, 'owner')
     return templates.forProject(req.params.id)
   })
 

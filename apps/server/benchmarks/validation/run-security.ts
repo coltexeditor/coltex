@@ -360,6 +360,34 @@ async function main() {
   const removedApi = await statusOf(liveRemoved, 'GET', `/projects/${projectId}`)
   wsTokens.liveRemoval = { closeReason: removedCloseReason, removeStatus: removeResp.status, reconnectRejected, apiStatus: removedApi.status }
   matrix.websocket = wsTokens
+  for (const fallback of [false, true]) {
+    const id = await createProject(env, owner.jar, 'Group revocation ' + fallback)
+    const share = async (role: string) => {
+      const group = await json<{ id: string }>(env, owner.jar, 'POST', '/groups', { name: 'Group ' + id + role })
+      const groupRoot = '/groups/' + group.id
+      const invite = await statusOf(owner, 'POST', groupRoot + '/invites', { userId: editor.id })
+      const join = await statusOf(editor, 'POST', groupRoot + '/accept')
+      const share = await statusOf(owner, 'PUT', '/projects/' + id + groupRoot, { role })
+      if ([invite, join, share].some(r => r.status !== 204)) throw new Error('Group fixture setup failed')
+      return groupRoot
+    }
+    if (fallback) await share('viewer')
+    const group = await share('editor')
+    let closed = false
+    const peer = await connectCollab(env, editor.cookie(), id, await resolveDoc(env, owner.jar, id, 'main.tex'),
+      { onClose: reason => { if (reason === 'coltex/access-changed') closed = true } })
+    try {
+      const removed = await statusOf(owner, 'DELETE', group)
+      await waitFor(() => closed, 'group revocation closes the editor', { timeoutMs: 5000 })
+      const read = await statusOf(editor, 'GET', '/projects/' + id)
+      const write = await statusOf(editor, 'POST', '/projects/' + id + '/folders', { path: 'blocked' })
+      check('live group revocation ' + (fallback ? 'downgrade' : 'removal'),
+        closed && removed.status === 204 && read.status === (fallback ? 200 : 404) && write.status === (fallback ? 403 : 404))
+    } finally { await peer.close() }
+  }
+  const template = await statusOf(viewer, 'GET', '/projects/' + projectId + '/template')
+  check('template audience is private to the owner', template.status === 403 &&
+    (await statusOf(owner, 'GET', '/projects/' + projectId + '/template')).status === 200)
   // 12) Cross-project isolation.
   const otherProject = await createProject(env, otherOwner.jar, 'OtherSecret ' + runId, { 'main.tex': 'OTHER_PROJECT_SECRET' })
   const isolationStatuses: Record<string, number> = {}

@@ -312,3 +312,15 @@ cp .env "$scratch/fresh-env"
 install_release --version v0.0.7 --no-start
 cmp .env "$scratch/fresh-env"
 echo 'PASS fresh install and reinstall without credential rotation'
+for entry in installer cli; do
+  if [ "$entry" = installer ]; then
+    if install_release --version v9.9.9 --no-start >"$scratch/error" 2>&1; then exit 1; fi
+  else
+    if ./coltex update v9.9.9 >"$scratch/error" 2>&1; then exit 1; fi
+  fi
+  grep -q 'v9.9.9' "$scratch/error"
+  cmp .env "$scratch/fresh-env"
+  test ! -e .git/coltex-update-pending
+  test "$(git describe --exact-match --tags)" = v0.0.7
+done
+echo 'PASS failed fetch leaves no update marker or version change'

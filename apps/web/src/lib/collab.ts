@@ -176,6 +176,7 @@ export type CollabDoc = {
   ytext: Y.Text
   provider: HocuspocusProvider
   undoManager: Y.UndoManager
+  cancelFlush: () => void
   flush: () => boolean
   retrySave: () => void
 }
@@ -272,7 +273,7 @@ export function useCollabDoc(
           })
         }
         acknowledge()
-        setDoc(prev => prev ?? { ydoc, ytext, provider, flush, retrySave, undoManager: new Y.UndoManager([ytext, changesMap(ydoc)]) })
+        setDoc(prev => prev ?? { ydoc, ytext, provider, flush, cancelFlush: () => { leaving = false }, retrySave, undoManager: new Y.UndoManager([ytext, changesMap(ydoc)]) })
         if (dirty && !provider.hasUnsyncedChanges) request()
       },
       onUnsyncedChanges: ({ number }) => {

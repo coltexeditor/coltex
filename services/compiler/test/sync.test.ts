@@ -3,6 +3,8 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
+import { ProjectUsers } from '../src/sandbox.ts'
+import { writeOverlay } from '../src/overlay.ts'
 import { syncProject } from '../src/sync.ts'
 
 async function tree(dir: string): Promise<Record<string, string>> {
@@ -92,4 +94,45 @@ test('a failed copy propagates the error without writing the manifest', async ()
   } finally {
     await fs.rm(root, { recursive: true, force: true })
   }
+})
+
+test('a repeated UID candidate never aliases a second project or changes a live reservation', () => {
+  const users = new ProjectUsers()
+  const one = users.get('one', 999999999)
+  const two = users.get('two', 999999999)
+  assert.notEqual(one.uid, two.uid)
+  assert.notEqual(one.gid, two.gid)
+  assert.deepEqual(users.get('one', 3), one)
+})
+
+test('incremental sources can swap a file with a nested directory in both directions', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'coltex-swap-'))
+  t.after(() => fs.rm(root, { recursive: true, force: true }))
+  const work = path.join(root, 'work')
+  for (const [index, name] of ['item', 'item/child/part.tex', 'item'].entries()) {
+    const source = path.join(root, String(index))
+    await fs.mkdir(path.dirname(path.join(source, name)), { recursive: true })
+    await fs.writeFile(path.join(source, name), String(index))
+    await syncProject(source, work)
+    assert.equal(await fs.readFile(path.join(work, name), 'utf8'), String(index))
+  }
+})
+
+test('work trees refuse linked files and directories before sync or overlay', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'coltex-links-'))
+  t.after(() => fs.rm(root, { recursive: true, force: true }))
+  const src = path.join(root, 'src')
+  const work = path.join(root, 'work')
+  await fs.mkdir(src)
+  await fs.mkdir(work)
+  await fs.writeFile(path.join(src, 'main.tex'), 'unchanged')
+  for (const name of ['main.tex', 'sub', '.coltex-manifest.json', '.coltex-build-options']) {
+    await fs.symlink(name === 'sub' ? src : path.join(src, 'main.tex'), path.join(work, name))
+    await assert.rejects(syncProject(src, work), /Unsafe/)
+    await assert.rejects(writeOverlay(work, { 'main.tex': 'overlay' }), /Unsafe/)
+    await fs.unlink(path.join(work, name))
+  }
+  await fs.writeFile(path.join(work, '.coltex-manifest.json'), JSON.stringify({ '../src/main.tex': {} }))
+  await syncProject(src, work)
+  assert.equal(await fs.readFile(path.join(src, 'main.tex'), 'utf8'), 'unchanged')
 })

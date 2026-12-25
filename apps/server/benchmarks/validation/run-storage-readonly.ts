@@ -15,11 +15,13 @@ const checks: string[] = []
 const report = { ok: false, checks, error: '' }
 let client: Awaited<ReturnType<typeof connectCollab>> | undefined
 let pg: Awaited<ReturnType<typeof openPg>> | undefined
-async function remount(readonly: boolean) {
-  await compose(env, ['up', '-d', '--no-build', '--no-deps', '--force-recreate', 'server'], { extraFiles: readonly ? extraFiles : [] })
+async function remount(readonly: boolean, entireVolume = false) {
+  const override = path.join(dataDir, 'whole-volume.yml')
+  if (entireVolume) await fs.writeFile(override, 'services:\n  server:\n    volumes:\n      - ${VAL_DATA_DIR:?}/data:/data:ro\n')
+  await compose(env, ['up', '-d', '--no-build', '--no-deps', '--force-recreate', 'server'], { extraFiles: entireVolume ? [override] : readonly ? extraFiles : [] })
   await waitHealthy(env, 60_000)
   const mounts = JSON.parse((await docker(['inspect', '-f', '{{json .Mounts}}', containerName(env, 'server')])).stdout)
-  const projects = mounts.find((m: { Destination: string }) => m.Destination === '/data/projects')
+  const projects = mounts.find((m: { Destination: string }) => m.Destination === (entireVolume ? '/data' : '/data/projects'))
   assert.equal(projects?.RW === false, readonly)
 }
 
@@ -48,6 +50,9 @@ try {
   assert.equal((await res.json() as any).error, 'Storage is read-only')
   assert.equal((await api(env, owner.jar, 'GET', '/projects/' + project + '/files/blocked.tex')).status, 404)
   checks.push('Read-only mount rejects new files without partial writes')
+  assert.equal((await api(env, owner.jar, 'DELETE', '/projects/' + project)).status, 503)
+  assert.equal((await api(env, owner.jar, 'GET', '/projects/' + project)).status, 200)
+  checks.push('Read-only deletion preserves the project and membership')
   client = await connectCollab(env, owner.cookie(), project, docId)
   const replies: string[] = []
   client.provider.on('stateless', ({ payload }: { payload: string }) => replies.push(payload))
@@ -68,7 +73,24 @@ try {
   assert.equal(await disk(), base)
   assert.equal(await stored(), base)
   checks.push('Server restarts with a blocked journal on the read-only mount')
+  await compose(env, ['stop', 'server'])
+  const journal = path.join(dataDir, 'data/pending-saves')
+  const batch = path.join(journal, project + '-review.pending')
+  const entry = project + '-' + docId + '.pending'
+  const orphan = 'aaaa22223333-abcde12345678901.pending'
+  await fs.mkdir(batch, { mode: 0o777 })
+  await fs.chmod(batch, 0o777)
+  await fs.copyFile(path.join(journal, entry), path.join(journal, orphan))
+  await fs.rename(path.join(journal, entry), path.join(batch, entry))
+  await remount(true, true)
+  await fs.access(path.join(batch, entry))
+  await fs.access(path.join(journal, orphan))
+  assert.equal(await disk(), base)
+  assert.equal(await stored(), base)
+  assert.equal((await api(env, owner.jar, 'GET', '/projects')).status, 200)
+  checks.push('Read-only data volume defers orphan isolation, batch expansion and PID writes')
   await remount(false)
+  assert.ok((await fs.readdir(journal)).some(name => name.startsWith('orphan-')))
   await waitFor(async () => await disk() === prefix + base && await stored() === prefix + base, 'journal replay')
   client = await connectCollab(env, owner.cookie(), project, docId)
   assert.equal(client.text.toString(), prefix + base)
