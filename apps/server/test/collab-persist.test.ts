@@ -104,6 +104,20 @@ describe('collaboration persistence', () => {
     }
   })
 
+  test('orphaned redo records remain recoverable without blocking upgrades', async () => {
+    const dir = path.join(t.dataDir, 'pending-saves')
+    const journal = new SaveJournal(dir)
+    const name = 'Abcd12345678-abcdefghijklmnop.pending'
+    await journal.stage('Abcd12345678', 'abcdefghijklmnop', contentHash('old'), Buffer.from('saved'))
+    const bytes = await fs.readFile(path.join(dir, name))
+    await journal.recover(new DocService(t.db), t.store)
+    await journal.recover(new DocService(t.db), t.store)
+    const files = await fs.readdir(dir)
+    assert.ok(!files.includes(name))
+    const orphan = files.find(n => n.startsWith('orphan-'))!
+    assert.deepEqual(await fs.readFile(path.join(dir, orphan, name)), bytes)
+  })
+
   test('a committed save cannot retire a redo record over a conflicting external file', async () => {
     const { id, docId, doc, connection } = await openProject('Conflict', 'original')
     const state = Y.encodeStateAsUpdate(doc)

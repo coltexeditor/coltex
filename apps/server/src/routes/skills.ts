@@ -16,6 +16,7 @@ import {
   type ParsedSkill,
 } from '../ai/skills.ts'
 import { attachment } from './archive.ts'
+import { asDevice } from '../auth/live.ts'
 import { streamEvents } from './sse.ts'
 
 const Ok = z.object({ ok: z.literal(true) })
@@ -40,7 +41,7 @@ const UploadedFiles = z.object({
  * AI skills: each person's own, for all their projects (Settings → AI skills),
  * and the built-in ones. Only people who have the AI agent can see or change them.
  */
-export const skillRoutes: FastifyPluginAsyncZod<Deps> = async (app, { ai, skills, skillChats }) => {
+export const skillRoutes: FastifyPluginAsyncZod<Deps> = async (app, { db, ai, skills, skillChats }) => {
   async function withAi(req: FastifyRequest) {
     const user = requireUser(req)
     const status = await ai.statusFor(user)
@@ -142,12 +143,12 @@ export const skillRoutes: FastifyPluginAsyncZod<Deps> = async (app, { ai, skills
 
   app.get('/me/ai/skill-chat/events', async (req, reply) => {
     const chat = await skillChats.get((await withAi(req)).id)
-    streamEvents<AiStreamEvent>(reply, send => chat.subscribe(send))
+    streamEvents<AiStreamEvent>(db, reply, send => chat.subscribe(send))
   })
 
   app.post('/me/ai/skill-chat/messages', { schema: { body: AiMessageBody, response: { 202: Ok } } }, async (req, reply) => {
     const user = await withAi(req)
-    await (await skillChats.get(user.id)).send(req.body, user)
+    await asDevice(db, req, async () => (await skillChats.get(user.id)).send(req.body, user))
     return reply.code(202).send({ ok: true })
   })
 

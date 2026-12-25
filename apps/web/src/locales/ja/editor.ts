@@ -1,6 +1,11 @@
 // Japanese messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
   'Unconfirmed edits in {path}. Download a copy before leaving.': '{path} の変更は保存を確認できていません。移動する前にコピーをダウンロードしてください。',
+  'Server storage is full.': 'サーバーの空き容量がありません。',
+  'Server storage is read-only.': 'サーバーのストレージは読み取り専用です。',
+  'Changes have not been saved.': '変更は保存されていません。',
+  'How to protect your work': '作業内容を保護する方法',
+  'Download the current text before leaving. The copy excludes comments and revision history. Ask your administrator to check free space and write access.': '終了前に現在の本文をダウンロードしてください。コピーにコメントや変更履歴は含まれません。管理者に空き容量と書き込み権限の確認を依頼してください。',
   'Download copy': 'コピーをダウンロード',
   'In normal text, press Enter twice to start a new paragraph in the PDF.': '通常の本文では Enter を 2 回押すと、PDF で新しい段落になります。',
   'Journal missing. Check the entry before citing.': '雑誌名がありません。引用する前に項目を確認してください。',

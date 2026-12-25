@@ -1,0 +1,5 @@
+# Keep the private save journal writable while the project mount returns EROFS.
+services:
+  server:
+    volumes:
+      - ${VAL_DATA_DIR:?}/data/projects:/data/projects:ro

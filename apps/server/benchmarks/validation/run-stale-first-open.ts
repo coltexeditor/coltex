@@ -4,7 +4,7 @@ import path from 'node:path'
 import * as Y from 'yjs'
 import { HocuspocusProvider } from '@hocuspocus/provider'
 import { TEXT_KEY } from '@coltex/review'
-import { addMember, connectCollab, createProject, inviteUser, json, openPg, storedDocText, parseFlags, readSource, resolveDoc, setupAdmin, sleep, valEnv, waitFor } from './lib.ts'
+import { addMember, connectCollab, createProject, inviteUser, json, openPg, storedDocText, parseFlags, readSource, resolveDoc, setupAdmin, sleep, valEnv, waitFor, waitHealthy } from './lib.ts'
 
 const { flags } = parseFlags()
 const env = valEnv()
@@ -29,6 +29,7 @@ async function providerFor(cookie: string, projectId: string, docId: string, doc
 }
 
 async function main() {
+  await waitHealthy(env)
   const admin = await setupAdmin(env)
   const runId = Date.now()
   const owner = await inviteUser(env, admin, `dup-owner+${runId}@validation.test`, 'Correct-horse-2', { name: 'Dup Owner' })

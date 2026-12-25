@@ -1,6 +1,11 @@
 // Indonesian messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
   'Unconfirmed edits in {path}. Download a copy before leaving.': 'Perubahan di {path} belum dikonfirmasi. Unduh salinan sebelum keluar.',
+  'Server storage is full.': 'Penyimpanan server penuh.',
+  'Server storage is read-only.': 'Penyimpanan server hanya dapat dibaca.',
+  'Changes have not been saved.': 'Perubahan belum disimpan.',
+  'How to protect your work': 'Cara melindungi pekerjaan Anda',
+  'Download the current text before leaving. The copy excludes comments and revision history. Ask your administrator to check free space and write access.': 'Unduh teks saat ini sebelum keluar. Salinan tidak menyertakan komentar dan riwayat revisi. Minta administrator memeriksa ruang kosong dan izin tulis.',
   'Download copy': 'Unduh salinan',
   'In normal text, press Enter twice to start a new paragraph in the PDF.': 'Dalam teks biasa, tekan Enter dua kali untuk memulai paragraf baru di PDF.',
   'Journal missing. Check the entry before citing.': 'Nama jurnal tidak ada. Periksa entri sebelum mengutip.',

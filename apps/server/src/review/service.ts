@@ -1,3 +1,4 @@
+import { startTiming, finishTiming } from '../soak-metrics.ts'
 import { asc, eq, inArray } from 'drizzle-orm'
 import { customAlphabet } from 'nanoid'
 import type * as Y from 'yjs'
@@ -10,7 +11,8 @@ import {
   isValidRelPos,
   normalizeRelPos,
   rejectChanges,
-  resolveReview,
+  projectReview,
+  type resolveReview,
   undoDecision,
   type DecisionUndo,
 } from '@coltex/review'
@@ -28,6 +30,32 @@ const DELETED_USER = 'Deleted user'
 
 const canModerate = (role: ProjectRole) => role === 'owner' || role === 'editor'
 const hasReviewData = (doc: Y.Doc) => changesMap(doc).size > 0 || commentsMap(doc).size > 0
+
+type ResolvedDoc = {
+  text: string
+  review: ReturnType<typeof resolveReview>
+  lines: LineIndex
+  comments: Map<string, ReturnType<typeof resolveReview>['comments'][number]>
+}
+
+// Only the Yjs projection is reusable. Fetch messages, authors, paths and
+// permissions anew. A pure deletion need not advance a client clock.
+const projections = new WeakMap<Y.Doc, ResolvedDoc>()
+function resolveDocument(doc: Y.Doc): ResolvedDoc | undefined {
+  const cached = projections.get(doc)
+  if (cached && !doc._transaction) return cached
+  if (!hasReviewData(doc)) return
+  const start = startTiming()
+  const { text, review } = projectReview(doc)
+  finishTiming('resolve', start)
+  if (!review.changes.length && !review.comments.length) return
+  const result = { text, review, lines: new LineIndex(text), comments: new Map(review.comments.map(c => [c.id, c])) }
+  if (!doc._transaction) {
+    projections.set(doc, result)
+    doc.once('beforeTransaction', () => { projections.delete(doc) })
+  }
+  return result
+}
 
 type Actor = { userId: string; role: ProjectRole }
 
@@ -61,27 +89,10 @@ export class ReviewService {
     if (!project) throw new NotFoundError('Project not found')
 
     const docs = await this.collab.listDocs(projectId)
-    type ResolvedDoc = {
-      text: string
-      review: ReturnType<typeof resolveReview>
-      lines: LineIndex
-      comments: Map<string, ReturnType<typeof resolveReview>['comments'][number]>
-    }
     const found = await this.collab.readDocs(
       projectId,
       docs,
-      doc => {
-        const review = resolveReview(doc)
-        // Live documents bypass readDoc's stored-state filter.
-        if (!review.changes.length && !review.comments.length) return undefined
-        const text = doc.getText(TEXT_KEY).toString()
-        return {
-          text,
-          review,
-          lines: new LineIndex(text),
-          comments: new Map(review.comments.map(c => [c.id, c])),
-        }
-      },
+      resolveDocument,
       hasReviewData,
     )
     const resolved = new Map<string, ResolvedDoc>()

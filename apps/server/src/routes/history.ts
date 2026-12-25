@@ -119,10 +119,7 @@ export const historyRoutes: FastifyPluginAsyncZod<Deps> = async (app, { projects
   app.get('/projects/:id/history/:version/download.zip', { schema: { params: VersionParams } }, async (req, reply) => {
     const { id, version } = req.params
     const { project } = await projects.requireAccess(id, requireUser(req).id, 'viewer')
-    await history.version(id, version) // 404 for unknown versions
-    const files = await Promise.all(
-      (await history.files(id, version)).map(async f => ({ path: f.path, data: (await history.readFile(id, version, f.path))! })),
-    )
+    const files = await history.archiveFiles(id, version)
     // Named by version id: the server can't know the viewer's time zone.
     return reply
       .type('application/zip')

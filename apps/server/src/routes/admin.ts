@@ -1,3 +1,4 @@
+import { sampleSoakMetrics } from '../soak-metrics.ts'
 import os from 'node:os'
 import { and, count, eq, gte, sql } from 'drizzle-orm'
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod'
@@ -88,7 +89,7 @@ export const adminRoutes: FastifyPluginAsyncZod<Deps> = async (app, { db, store,
         ...(own ? [{ id: 'server' as const, name: os.hostname(), ...own }] : []),
         ...compiler.containers.map(c => ({ id: 'compiler' as const, ...c })),
       ],
-      process: { rss: mem.rss, heapUsed: mem.heapUsed, heapTotal: mem.heapTotal },
+      process: { rss: mem.rss, heapUsed: mem.heapUsed, heapTotal: mem.heapTotal, soak: sampleSoakMetrics() },
       live: monitor.latest,
       disk,
       server: {

@@ -1,3 +1,4 @@
+import yazl from 'yazl'
 // Shared helpers for isolated pre-release validation scripts.
 // Everything here talks to a disposable validation stack on loopback and
 // synthetic test data only. Never point it at the preview/production stack.
@@ -46,6 +47,7 @@ export function parseFlags(argv = process.argv.slice(2)) {
 }
 
 export type ValEnv = {
+  measureRequest?: (method: string, path: string, send: () => Promise<Response>) => Promise<Response>
   base: string
   project: string
   dataDir: string
@@ -187,7 +189,8 @@ export async function api(
     headers['content-type'] = 'application/json'
     body = JSON.stringify(opts.json)
   } else body = opts.body
-  const res = await fetch(env.base + '/api' + pathname, { method, headers, body, signal: opts.signal })
+  const send = () => fetch(env.base + '/api' + pathname, { method, headers, body, signal: opts.signal })
+  const res = env.measureRequest ? await env.measureRequest(method, pathname, send) : await send()
   if (jar) absorbCookie(res, jar)
   return res
 }
@@ -195,6 +198,7 @@ export async function api(
 export async function json<T = any>(env: ValEnv, jar: CookieJar | undefined, method: string, pathname: string, payload?: unknown, opts: { signal?: AbortSignal } = {}): Promise<T> {
   const res = await api(env, jar, method, pathname, { ...(payload === undefined ? {} : { json: payload }), ...opts })
   const text = await res.text()
+  if (!res.ok && env.measureRequest) throw new Error(`${method} failed with HTTP ${res.status}`)
   if (!res.ok) throw new Error(`${method} ${pathname}: ${res.status} ${text.slice(0, 500)}`)
   try {
     return JSON.parse(text) as T
@@ -450,4 +454,16 @@ export async function createCommentFromDoc(env: ValEnv, jar: CookieJar, projectI
 
 export function applyReviewTrackedEdit(doc: Y.Doc, ytext: Y.Text, index: number, insert: string, userId: string) {
   applyTrackedEdits(doc, [{ fromA: index, toA: index, insert }], userId, Date.now())
+}
+
+export function makeZip(items: Array<{ name: string; data: Buffer | string }>): Promise<Buffer> {
+  const zip = new yazl.ZipFile()
+  for (const it of items) zip.addBuffer(Buffer.isBuffer(it.data) ? it.data : Buffer.from(it.data), it.name)
+  zip.end()
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = []
+    zip.outputStream.on('data', (c: Buffer) => chunks.push(c))
+    zip.outputStream.on('end', () => resolve(Buffer.concat(chunks)))
+    zip.outputStream.on('error', reject)
+  })
 }

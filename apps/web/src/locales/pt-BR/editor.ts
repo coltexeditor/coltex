@@ -1,6 +1,11 @@
 // Portuguese (Brazil) messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
   'Unconfirmed edits in {path}. Download a copy before leaving.': 'Alterações não confirmadas em {path}. Baixe uma cópia antes de sair.',
+  'Server storage is full.': 'O armazenamento do servidor está cheio.',
+  'Server storage is read-only.': 'O armazenamento do servidor é somente leitura.',
+  'Changes have not been saved.': 'As alterações não foram salvas.',
+  'How to protect your work': 'Como proteger seu trabalho',
+  'Download the current text before leaving. The copy excludes comments and revision history. Ask your administrator to check free space and write access.': 'Baixe o texto atual antes de sair. A cópia não inclui comentários nem histórico de revisões. Peça ao administrador para verificar o espaço livre e as permissões de gravação.',
   'Download copy': 'Baixar cópia',
   'In normal text, press Enter twice to start a new paragraph in the PDF.': 'No texto normal, pressione Enter duas vezes para iniciar um novo parágrafo no PDF.',
   'Journal missing. Check the entry before citing.': 'Falta o periódico. Verifique a referência antes de citá-la.',

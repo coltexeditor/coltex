@@ -1,3 +1,4 @@
+import { Readable } from 'node:stream'
 import yauzl, { type Entry, type ZipFile } from 'yauzl'
 import yazl from 'yazl'
 import { parseTexSource, texGraph } from '@coltex/shared/tex-roots'
@@ -161,11 +162,22 @@ export function detectMainFile(files: Map<string, Buffer>): string | undefined {
 }
 
 /** Build a zip of a project's files (and empty folders). */
-export function buildProjectZip(files: { path: string; data: Buffer }[], folders: string[]): NodeJS.ReadableStream {
+export function buildProjectZip(files: ({ path: string; data: Buffer } | { path: string; read: () => Promise<Buffer> })[], folders: string[]): Readable {
   const zip = new yazl.ZipFile()
   const nonEmpty = new Set(files.flatMap(f => f.path.split('/').slice(0, -1).map((_, i, parts) => parts.slice(0, i + 1).join('/'))))
   for (const folder of folders) if (!nonEmpty.has(folder)) zip.addEmptyDirectory(folder)
-  for (const f of files) zip.addBuffer(f.data, f.path)
+  const output = zip.outputStream as Readable
+  zip.on('error', error => output.destroy(error))
+  for (const f of files) {
+    if ('data' in f) zip.addBuffer(f.data, f.path)
+    else zip.addReadStreamLazy(f.path, {}, cb => {
+      if (output.destroyed) return
+      f.read().then(
+        data => { if (!output.destroyed) cb(null, Readable.from([data])) },
+        err => output.destroy(err),
+      )
+    })
+  }
   zip.end()
-  return zip.outputStream
+  return output
 }

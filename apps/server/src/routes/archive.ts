@@ -1,3 +1,7 @@
+import fs from 'node:fs/promises'
+import path from 'node:path'
+import os from 'node:os'
+import { writeProjectEntries } from '../storage/create.ts'
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod'
 import { z } from 'zod'
 import { ProjectId, ProjectMeta } from '@coltex/shared'
@@ -63,15 +67,31 @@ export const archiveRoutes: FastifyPluginAsyncZod<Deps> = async (app, { projects
 
   app.get('/projects/:id/download.zip', { schema: { params: z.object({ id: ProjectId }) } }, async (req, reply) => {
     const { project } = await projects.requireAccess(req.params.id, requireUser(req).id, 'viewer')
-    await collab.flushProject(project.id)
-    const tree = await store.listTree(project.id)
-    const files = await Promise.all(
-      tree.files.map(async f => ({ path: f.path, data: await store.readFile(project.id, f.path) })),
-    )
-    return reply
-      .type('application/zip')
-      .header('content-disposition', attachment(`${project.name}.zip`))
-      .header('cache-control', 'no-store')
-      .send(buildProjectZip(files, tree.folders))
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'coltex-download-'))
+    const cleanup = () => fs.rm(dir, { recursive: true, force: true })
+    try {
+      const snapshot = await collab.mutate(project.id, async () => {
+        const tree = await store.listTree(project.id)
+        const files = tree.files.map((f, i) => ({ path: f.path, file: path.join(dir, String(i)) }))
+        await writeProjectEntries(files, async f => {
+          if (reply.raw.destroyed) throw new Error('Download cancelled')
+          if (store.snapshotFile) await store.snapshotFile(project.id, f.path, f.file)
+          else await fs.writeFile(f.file, await store.readFile(project.id, f.path))
+        }, store.snapshotFile ? 8 : 2)
+        return { files, folders: tree.folders }
+      })
+      if (reply.raw.destroyed) return await cleanup()
+      const output = buildProjectZip(snapshot.files.map(f => ({ path: f.path, read: () => fs.readFile(f.file) })), snapshot.folders)
+      output.once('close', () => void cleanup().catch(() => req.log.warn('Download cleanup failed')))
+      reply.raw.once('close', () => output.destroy())
+      return reply
+        .type('application/zip')
+        .header('content-disposition', attachment(`${project.name}.zip`))
+        .header('cache-control', 'no-store')
+        .send(output)
+    } catch (err) {
+      await cleanup()
+      throw err
+    }
   })
 }

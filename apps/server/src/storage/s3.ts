@@ -1,11 +1,11 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { eachLimit, ProjectId, type FileEntry, type ProjectTree } from '@coltex/shared'
+import { ProjectId, type FileEntry, type ProjectTree } from '@coltex/shared'
 import { BadRequestError, ConflictError, NotFoundError } from '../errors.ts'
 import { projectEntries, writeProjectEntries } from './create.ts'
 import { cleanPath, isTextPath } from './paths.ts'
 import type { S3Client, S3Object } from './s3-client.ts'
-import type { ProjectStore, WriteFileOptions } from './types.ts'
+import type { ProjectContent, ProjectStore, WriteFileOptions } from './types.ts'
 
 const TMP_SUFFIX = '.coltex-tmp'
 /** Marks a folder. A `path/` object would be the usual way, but S3 servers built on a filesystem (SeaweedFS, rclone…) don't list those. */
@@ -87,7 +87,7 @@ export class S3ProjectStore implements ProjectStore {
     await this.s3.put(this.markerKey(id, parentOf(p)), '')
   }
 
-  async createProject(id: string, files: Map<string, string | Buffer>, folders: Iterable<string> = []): Promise<void> {
+  async createProject(id: string, files: ReadonlyMap<string, ProjectContent>, folders: Iterable<string> = []): Promise<void> {
     const { explicit, entries } = projectEntries(files, folders)
     if (await this.isFolder(id, '')) throw new ConflictError('Project already exists')
     const attempted: string[] = []
@@ -98,7 +98,9 @@ export class S3ProjectStore implements ProjectStore {
     try {
       await put(this.markerKey(id, ''), '')
       await writeProjectEntries(explicit, f => put(this.markerKey(id, f), ''))
-      await writeProjectEntries([...entries], ([p, content]) => put(this.key(id, p), content))
+      await writeProjectEntries([...entries], async ([p, content]) =>
+        put(this.key(id, p), typeof content === 'function' ? await content() : content),
+      [...entries.values()].some(v => typeof v === 'function') ? 1 : 8)
     } catch (err) {
       await this.s3.deleteMany(attempted)
       throw err
@@ -220,8 +222,29 @@ export class S3ProjectStore implements ProjectStore {
     }
     const from_ = this.folderKey(id, src)
     const to_ = this.folderKey(id, dest)
-    await eachLimit(inside, 8, o => this.s3.copy(o.key, to_ + o.key.slice(from_.length)))
-    await this.keepParent(id, src)
+    // Drain in-flight copies before releasing the project lock. On failure
+    // retain the source and only roll back copies whose bytes still match.
+    const copied: string[] = []
+    try {
+      await writeProjectEntries(inside, async o => {
+        const target = to_ + o.key.slice(from_.length)
+        await this.s3.copy(o.key, target)
+        copied.push(target)
+      })
+      const targets = new Map((await this.s3.list(to_)).map(o => [o.key, o.size]))
+      if (targets.size !== inside.length || inside.some(o => targets.get(to_ + o.key.slice(from_.length)) !== o.size)) {
+        throw new ConflictError('Incomplete folder copy')
+      }
+      await this.keepParent(id, src)
+    } catch (err) {
+      for (const key of copied) {
+        const source = await this.s3.get(from_ + key.slice(to_.length))
+        const dest = await this.s3.get(key)
+        if (source && dest?.equals(source)) await this.s3.delete(key)
+      }
+      throw err
+    }
+    // No rollback after deletion starts. The complete destination is now authoritative.
     await this.s3.deleteMany(inside.map(o => o.key))
   }
 
@@ -238,24 +261,77 @@ export class S3ProjectStore implements ProjectStore {
     return next
   }
 
+  private async readManifest(id: string, dir: string): Promise<Manifest> {
+    const data = await fs.readFile(this.manifestPath(id), 'utf8').catch(err => {
+      if (err.code === 'ENOENT') return undefined
+      throw err
+    })
+    if (data === undefined) {
+      const old = await fs.readdir(dir).catch(err => {
+        if (err.code === 'ENOENT') return []
+        throw err
+      })
+      if (!old.length) return Object.create(null)
+    }
+    try {
+      const parsed: unknown = JSON.parse(data ?? 'null')
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) &&
+          Object.entries(parsed).every(([p, tag]) => typeof tag === 'string' && cleanPath(p) === p)) {
+        return Object.assign(Object.create(null), parsed)
+      }
+    } catch { /* Discard invalid ownership metadata, never trust its paths. */ }
+    // Without the inventory we cannot distinguish stale project files
+    // from unrelated local files. Keep the old tree outside the build.
+    await fs.mkdir(this.mirrorRoot, { recursive: true })
+    const old = await fs.mkdtemp(path.join(this.mirrorRoot, '.invalid-' + id + '-'))
+    await fs.rename(dir, path.join(old, 'files')).catch(err => {
+      if (err.code !== 'ENOENT') throw err
+    })
+    console.warn('S3: rebuilding damaged compile cache, previous files in', old)
+    return Object.create(null)
+  }
+
+  private async writeManifest(id: string, manifest: Manifest) {
+    const file = this.manifestPath(id)
+    const tmp = file + TMP_SUFFIX
+    await fs.mkdir(this.manifestDir, { recursive: true })
+    try {
+      await fs.writeFile(tmp, JSON.stringify(manifest), { flush: true, mode: 0o600 })
+      await fs.rename(tmp, file)
+      const fd = await fs.open(this.manifestDir, 'r')
+      try { await fd.sync() } finally { await fd.close() }
+    } finally { await fs.rm(tmp, { force: true }) }
+  }
+
   private async mirror(id: string): Promise<void> {
     const found = await this.objects(id)
     if (!found) throw new NotFoundError(`Project ${id} has no files`)
     const dir = path.join(this.mirrorRoot, ProjectId.parse(id))
-    const previous: Manifest = await fs.readFile(this.manifestPath(id), 'utf8').then(s => JSON.parse(s) as Manifest, () => ({}))
-    const next: Manifest = {}
+    const previous = await this.readManifest(id, dir)
+    const next: Manifest = Object.create(null)
+    // Publish ownership before changing files. An interrupted download
+    // must not leave an untracked local source or reuse a stale ETag.
+    const pending = { ...previous }
+    let changed = false
+    for (const [p, o] of found.files) {
+      if (cleanPath(p) !== p) throw new BadRequestError('Invalid S3 source path')
+      if (previous[p] !== o.etag) { pending[p] = ''; changed = true }
+    }
+    if (changed) await this.writeManifest(id, pending)
 
-    await eachLimit([...found.files], 8, async ([p, o]) => {
+    await writeProjectEntries([...found.files], async ([p, o]) => {
       const full = path.join(dir, p)
       if (previous[p] === o.etag && (await fs.stat(full).catch(() => undefined))?.isFile()) {
         next[p] = o.etag
         return
       }
       const content = await this.s3.get(o.key)
-      if (!content) return // deleted meanwhile
+      if (!content) throw new ConflictError('Project changed during source download, retry')
       await fs.mkdir(path.dirname(full), { recursive: true })
-      await fs.writeFile(full + TMP_SUFFIX, content)
-      await fs.rename(full + TMP_SUFFIX, full)
+      try {
+        await fs.writeFile(full + TMP_SUFFIX, content)
+        await fs.rename(full + TMP_SUFFIX, full)
+      } finally { await fs.rm(full + TMP_SUFFIX, { force: true }) }
       next[p] = o.etag
     })
     for (const folder of found.folders) await fs.mkdir(path.join(dir, folder), { recursive: true })
@@ -271,7 +347,6 @@ export class S3ProjectStore implements ProjectStore {
       if (!found.folders.has(folder)) await fs.rmdir(path.join(dir, folder)).catch(() => {})
     }
 
-    await fs.mkdir(this.manifestDir, { recursive: true })
-    await fs.writeFile(this.manifestPath(id), JSON.stringify(next))
+    if (changed || removed.length) await this.writeManifest(id, next)
   }
 }

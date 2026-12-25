@@ -15,9 +15,8 @@ These scripts are manual release-validation tools. They are not part of `pnpm te
 | `fake-webdav.ts` | Host-side disposable WebDAV fixture reachable from validation containers via `host.docker.internal`; supports unavailable/507/aborted-upload fault modes. |
 | `fake-s3.ts` | Host-side disposable S3-compatible fixture (path-style, no signature checks) for storage/restore/outage tests. |
 | `run-data-reliability.ts` | Autosave semantics and durability window; concurrent edits, undo/redo, 64 KiB paste, 1 MiB full replacement, rename/delete/recreate, stale offline rejoin, comments/tracked changes accept/reject/undo, history restore and git fsck. |
-| `run-fault-injection.ts` | Graceful stop/start, container SIGKILL and explicit start (client connected vs closed), PostgreSQL outage, read-only bind-mount probe, Valkey outage during compile, compiler SIGKILL mid-build. Run the separate snapshot fixture too. |
+| `run-fault-injection.ts` | Graceful stop/start, container SIGKILL and explicit start (client connected vs closed), PostgreSQL outage, best-effort chmod probe, Valkey outage during compile, compiler SIGKILL mid-build. Run the separate snapshot fixture too. |
 | `run-pg-outage.ts` | Focused PostgreSQL stop/recovery: server crash behaviour, offline browser edit and convergence after PostgreSQL returns. |
-| `run-snapshot-fault.ts` | Fast repeated SIGKILL during 80 MB history snapshots, git fsck, atomic branch and leftover staging directories. |
 | `run-stale-first-open.ts` | Minimal reproduction of the first-open / offline stale Yjs document duplication finding. |
 | `run-snapshot-fault.ts` | Container SIGKILL after detecting an active import during large history snapshots (three rounds), git fsck and staging-directory inspection. |
 | `run-backup-restore.ts` | Real WebDAV plain/encrypted backups, retention, destination failures, restore into fresh stacks, wrong password/corrupt/non-empty protections, local and S3 target storage, Git bridge, secret/session behaviour, post-restore edit/compile/snapshot, RPO/RTO measurements. |
@@ -26,6 +25,7 @@ These scripts are manual release-validation tools. They are not part of `pnpm te
 | `run-soak.ts` | Recoverable continuous soak with JSONL samples/state, 20 WS connections, 4 writers, 2 reviewers, 14 readers, bounded edits, 100 comments/100 tracked suggestions, snapshots, compiles, backups, reconnects, file/project switches and release-phase sampling. |
 | `run-browser-resilience.ts` | Real Chromium + production web build: multi-user offline 5 s/30 s/optional 5 min, 1 s flapping, same-user multi-tab, refresh/close/reopen, convergence/duplication. |
 | `run-inserttext.ts` | Isolates Playwright/CDP `keyboard.insertText` vs `ClipboardEvent` vs real clipboard Ctrl+V for 100–1800-line input in a textarea and the CodeMirror editor. |
+| `run-storage-readonly.ts` | Linux read-only project mount, rejected writes, blocked journal restart, exact replay and subsequent editing. |
 | `run-storage-full.ts` | Disposable 8 MiB tmpfs project-storage volume for ENOSPC + collaborative save failure/recovery. |
 
 ## Example commands
@@ -46,6 +46,7 @@ docker compose -f apps/server/benchmarks/validation/compose-validation.yml up -d
 node apps/server/benchmarks/validation/run-stale-first-open.ts --out /tmp/validation-first-open.json
 node apps/server/benchmarks/validation/run-pg-outage.ts --out /tmp/validation-pg.json
 node apps/server/benchmarks/validation/run-storage-full.ts --out /tmp/validation-storage.json
+node apps/server/benchmarks/validation/run-storage-readonly.ts --out /tmp/validation-readonly.json
 node apps/server/benchmarks/validation/run-snapshot-fault.ts --out /tmp/validation-snapshot.json
 node apps/server/benchmarks/validation/run-data-reliability.ts --out /tmp/validation-data.json
 node apps/server/benchmarks/validation/run-security.ts --out /tmp/validation-security.json
@@ -92,6 +93,22 @@ all clients, persisted Yjs state and files. The single-edit test distinguishes
 transport acknowledgement from the server's save receipt. A skipped chmod
 probe is not evidence of read-only storage support.
 
+Run `run-storage-readonly.ts` separately on a Docker host with ports
+3804, 5450 and 6400 available. It mounts only the server's projects as
+read-only, keeping its private journal writable. It checks EROFS, no false
+save receipt, a restart while blocked and exact recovery after remounting.
+This does not simulate failure of the entire data volume. The browser
+fixture also checks the unsaved UTF-8 download, retry and automatic recovery.
+
+For the larger encrypted drill, pass `--large` to `run-backup-restore.ts`
+on a fresh validation source. Allow several GiB of local disk space and
+memory for the source, Git history, WebDAV fixture and temporary archives.
+It adds 1,001 TeX files and 32 random 4 MiB assets. Every restored path and
+SHA-256 digest is checked against the original manifest, followed by a
+reviewer role and direct-write check and compilation with a log marker.
+Backup time includes upload to the local WebDAV fixture. Restore time and
+server startup are reported separately, excluding off-site transfer.
+
 ## Whole-machine measurements
 
 For a fresh disposable Lima Linux VM, use a private forwarded Docker socket,
@@ -131,7 +148,11 @@ administrative SSH. Use separate high-entropy test passwords in
 `POSTGRES_PASSWORD` and `VALKEY_PASSWORD`. The validation account needs
 permission to set the dedicated data directory owner to container UID 1000.
 Use `umask 077` for every run. Never reuse a production environment file.
-The WebDAV fixture binds to the private Docker gateway in this mode.
+By default WebDAV binds to the private Docker gateway. Use
+`--webdav-container` to run the same fixture inside the isolated Compose
+network without publishing a port. Include `fake-webdav.ts` next to the
+runner, readable by container UID 1000 (mode 0644 inside the private
+directory). The server image provides Node 26 for this fixture.
 The workload runs on the same machine, so its CPU and memory count against
 the host budget. Run profiles and the continuous test sequentially.
 
@@ -140,7 +161,7 @@ umask 077
 V=apps/server/benchmarks/validation
 # Select only profiles matching the actual dedicated machine.
 node "$V/run-low-config.ts" --linux-host --profiles C,D,E --mixed-seconds 1800 --out "$PWD/profiles.json"
-node "$V/run-soak.ts" --linux-host --instance cloud-01 --duration 28800 --release-seconds 1200 \
+node "$V/run-soak.ts" --linux-host --webdav-container --instance cloud-01 --duration 28800 --release-seconds 1200 \
   --checkpoint "$PWD/cloud.jsonl" --state "$PWD/cloud.private" --out "$PWD/cloud.json" --cleanup
 ```
 
@@ -151,8 +172,74 @@ alongside the reports. The script removes disposable containers and volumes
 with `--cleanup`. Remove synthetic data, private state, logs and credentials
 when decommissioning the cloud host.
 
+### Review and latency checks
+
+Use a new instance and separate output paths for each run. First run a
+110-second smoke with 15 seconds of release observation, then a 720-second
+preflight with 60 seconds of release observation. Runs of up to ten minutes
+schedule their first manual backup after 30 seconds. Longer runs keep the
+ten-minute interval. Verify that the fixture kept the last three backups
+or all successful backups if fewer than three ran.
+
+The HTTP totals cover validation API calls from load generation through
+release sampling, including review decisions, backup polling, PDF and log
+reads, snapshots, compiles and stats. Fixture setup is excluded. Each
+completed call counts once, including transport and body failures.
+`http.routes` groups counts and statuses by method and route template.
+Status zero indicates no response. `http.failures` retains up to five
+recent samples per checkpoint and 50 in the summary. Correlate request
+IDs with server logs. IDs starting with `local-` are generator-only.
+The latency chart `routes.http` still measures the reader loop.
+
+In addition to disk polling, each writer samples an edit every 30 seconds.
+The client waits for the transport ACK before sending a watch and never
+forces a save for measurement. `transportAck` and `saveReceipt` both start
+at the edit. On receipt, the driver immediately checks the sampled cell
+in the file and decoded database state, allowing other cells to advance.
+`receiptCheck` measures the cost of verification. A failed or missing
+receipt, the 15-second deadline or any mismatch fails the run. Compare
+`receiptVerified` with `receiptProbes` after draining pending checks.
+
+Reviewers use separate cells beyond the writer area. An editor accepts
+suggestions and reviewers withdraw their own. Both decisions must occur,
+reach the live document, and match the final file, peers and database.
+The seed suggestions remain active throughout. A full soak requires
+`routes.reviewA` P95 below 300 ms for the reader requests. The cumulative
+`latency.review` series includes all review reads, with separate decision
+timings under `routes.accept` and `routes.reject`.
+
+Each JSONL sample includes cumulative histograms, exact trailing 60- and
+300-second windows and request counts. Use count deltas over elapsed time
+for throughput. The summary groups observations in `halfHours` by completion
+time. Inspect the final load windows before the release phase. Compare
+`generator` with `containers.process.soak` for CPU pressure and event loop
+delay. The latter is enabled only on the validation stack and resets at
+each admin stats read. Avoid polling that endpoint from another client.
+The server reports time in position resolution, permission checks, encoding,
+project lock waits, saves, history flushes and snapshots. These intervals
+can overlap. `observerDocs` measures Yjs items on the two fixed observers.
+`postgres.stateBytes` measures the stored state at the most recent save.
+A missing sample, failed stats read or 15-second save timeout fails the
+run. A timeout alone does not establish data loss.
+
 For TLS checks, run `run-https.ts` with OpenSSL and a dedicated `TEST_DB`.
 It sets up a private short-lived certificate, a loopback TLS reverse proxy
 and a test API with the matching public URL. The test covers cookie flags,
 origin checks, login and logout. Public DNS and external ingress are outside
 this fixture.
+
+The soak runs twelve reconnecting readers in two child processes. Package
+`soak-reader.mjs` beside a bundled driver. Include both workers in generator
+resource totals. The two fixed observers and six authors stay in the parent.
+`historyList` samples the compile fixture and `editedHistoryList` measures
+first-page reads on the changing project after a commit. Compare like windows.
+Send SIGTERM or SIGINT to the parent during load to drain pending checks and
+collect convergence and release evidence. Interrupted reports are incomplete
+and return nonzero even when all twenty clients converge. Never resume a
+partial interval to satisfy the continuous eight-hour gate.
+
+For a local comparison, run `node apps/server/benchmarks/history-checkpoint.ts`
+and `node apps/server/benchmarks/review-history.ts --verify`. The first builds
+1,000 commits and measures hot reads plus invalidation after an equal-size edit.
+The second varies Yjs history with controlled visible size and validates both
+legal and untracked updates. Neither replaces the live service measurements.

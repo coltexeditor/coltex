@@ -166,7 +166,11 @@ function contract(name: string, setup: () => Promise<{ store: ProjectStore; mirr
       assert.equal(await read('main.tex'), 'v2')
       assert.equal(await read('old.tex'), null)
       assert.equal(await read('d/x.tex'), null)
-      assert.equal(await read('stray.txt'), 'keep')
+      if (store instanceof S3ProjectStore) {
+        assert.equal(await read('stray.txt'), null)
+        const old = (await fs.readdir(mirror)).find(p => p.startsWith('.invalid-' + id + '-'))!
+        assert.equal(await fs.readFile(path.join(mirror, old, 'files', 'stray.txt'), 'utf8'), 'keep')
+      } else assert.equal(await read('stray.txt'), 'keep')
       await store.deleteProject(id)
     })
   })
@@ -236,6 +240,31 @@ async function s3Store(cfg: S3Config, prefix: string) {
   return { store, mirror: path.join(root, 'projects'), root, client }
 }
 
+test('damaged S3 inventory rebuilds the mirror without retaining obsolete sources', async t => {
+  const fake = await startFakeS3()
+  t.after(() => fake.close())
+  const { store, root, mirror } = await s3Store(
+    { endpoint: fake.endpoint, region: 'us-east-1', bucket: 'test', accessKeyId: 'k', secretAccessKey: 's', pathStyle: true },
+    'coltex',
+  )
+  t.after(() => fs.rm(root, { recursive: true, force: true }))
+  const id = newId()
+  await store.createProject(id, new Map([['main.tex', 'good'], ['obsolete.tex', 'old']]))
+  await store.syncForCompile(id)
+  await store.deleteFile(id, 'obsolete.tex')
+  const inventory = path.join(root, 'manifests', id + '.json')
+  for (const broken of [undefined, '{"incomplete', 'null', '[]', '{"file":42}']) {
+    await fs.writeFile(path.join(mirror, id, 'obsolete.tex'), 'stale')
+    if (broken === undefined) await fs.unlink(inventory)
+    else await fs.writeFile(inventory, broken)
+    await store.syncForCompile(id)
+    await store.syncForCompile(id)
+    assert.deepEqual(await fs.readdir(path.join(mirror, id)), ['main.tex'])
+    assert.equal(await fs.readFile(path.join(mirror, id, 'main.tex'), 'utf8'), 'good')
+    assert.deepEqual(Object.keys(JSON.parse(await fs.readFile(inventory, 'utf8'))), ['main.tex'])
+  }
+})
+
 test('S3 creation drains pending puts and removes partial objects after a write error', async t => {
   const fake = await startFakeS3()
   t.after(() => fake.close())
@@ -272,8 +301,8 @@ contract('S3 store (fake server)', async () => {
     store,
     mirror,
     teardown: async () => {
-      assert.deepEqual([...fake.objects.keys()], [], 'every test deletes its project')
       await fake.close()
+      assert.deepEqual([...fake.objects.keys()], [], 'every test deletes its project')
       await fs.rm(root, { recursive: true, force: true })
     },
   }
@@ -296,3 +325,25 @@ if (process.env.S3_TEST_ENDPOINT) {
     return { store, mirror, teardown: () => fs.rm(root, { recursive: true, force: true }) }
   })
 }
+
+test('an interrupted S3 folder copy drains and preserves the source for retry', async t => {
+  const fake = await startFakeS3()
+  t.after(() => fake.close())
+  const { store, client, root } = await s3Store(
+    { endpoint: fake.endpoint, region: 'us-east-1', bucket: 'test', accessKeyId: 'k', secretAccessKey: 's', pathStyle: true },
+    'coltex',
+  )
+  t.after(() => fs.rm(root, { recursive: true, force: true }))
+  const id = newId()
+  await store.createProject(id, new Map([['old/a.tex', 'A'], ['old/b.tex', 'B']]))
+  const copy = client.copy.bind(client)
+  const hook = t.mock.method(client, 'copy', async (src: string, dest: string) => {
+    if (src.endsWith('b.tex')) throw new Error('interrupted')
+    await copy(src, dest)
+  })
+  await assert.rejects(store.move(id, 'old', 'new'), /interrupted/)
+  hook.mock.restore()
+  await store.move(id, 'old', 'new')
+  assert.equal((await store.readFile(id, 'new/a.tex')).toString(), 'A')
+  assert.equal((await store.readFile(id, 'new/b.tex')).toString(), 'B')
+})

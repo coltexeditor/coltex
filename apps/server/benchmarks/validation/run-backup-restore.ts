@@ -4,16 +4,17 @@
 import fs from 'node:fs/promises'
 import { readArchive } from '../../src/backup/archive.ts'
 import path from 'node:path'
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import * as Y from 'yjs'
 import { applyTrackedEdits, relPos, TEXT_KEY } from '@coltex/review'
 import {
   addMember, api, compile, compose, connectCollab, containerName, createProject, createCommentFromDoc, docker,
-  getFile, historyVersions, inviteUser, json, newJar, parseFlags, putFile, round, readSource, resolveDoc,
+  openPg, readDiskFile, storedDocText, makeZip, verifyCompile, getFile, historyVersions, inviteUser, json, newJar, parseFlags, putFile, round, readSource, resolveDoc,
   setupAdmin, signIn, sleep, valEnv, waitFor, waitHealthy,
 } from './lib.ts'
+import { watchReceipt } from './soak-probes.ts'
 import { startValidationWebDav } from './fake-webdav.ts'
 import { startValidationS3 } from './fake-s3.ts'
 
@@ -77,7 +78,8 @@ async function startTarget(env: ReturnType<typeof valEnv>, extraEnv: Record<stri
 async function main() {
   const dav = await startValidationWebDav({ username: 'alice', password: 'app-password' })
   const s3 = await startValidationS3('coltex')
-  const gitDir = `/tmp/coltex-validation-git-${Date.now()}`
+  const scratch = await fs.mkdtemp('/tmp/coltex-validation-backup-')
+  const gitDir = path.join(scratch, 'git')
   let sourceAdmin: any
   try {
     sourceAdmin = await setupAdmin(sourceEnv)
@@ -173,7 +175,7 @@ Original backup content.
       const startBody: any = await res.json().catch(() => ({}))
       if (!res.ok) return { ok: false, status: 'request-failed', httpStatus: res.status, error: JSON.stringify(startBody), elapsedMs: round(performance.now() - started) }
       let run: any = null
-      const deadline = Date.now() + 60_000
+      const deadline = Date.now() + (label === 'encrypted' && flags.large === 'true' ? 180_000 : 60_000)
       while (Date.now() < deadline) {
         const st = await json<any>(sourceEnv, sourceAdmin.jar, 'GET', '/admin/backup')
         run = st.runs.find((r: any) => r.id === startBody.id)
@@ -215,7 +217,7 @@ Original backup content.
     check('plain backup succeeds during active editing', plainRun.status === 'success' && !!plainBytes && plainBytes.length > 0, { status: plainRun.status, bytes: plainBytes?.length, elapsedMs: plainRun.elapsedMs })
     if (!plainBytes || !plainFile) throw new Error('plain backup did not produce a remote archive')
     // Store the plain backup in a stable host path and target data dir for restore.
-    const plainHostPath = `/tmp/coltex-validation-plain-${Date.now()}.zip`
+    const plainHostPath = path.join(scratch, 'plain.zip')
     await fs.writeFile(plainHostPath, plainBytes, { mode: 0o600 })
     // Inspect the archive BEFORE any restore-time reconciliation can hide a torn snapshot.
     const zip = await readArchive(plainHostPath)
@@ -374,6 +376,7 @@ Original backup content.
         secret: { sourceCookieOnTargetStatus: oldAdminCookieRes.status, secretChanged: !!sourceSecret && !!targetSecret && sourceSecret !== targetSecret, passwordLoginWorks: !!restoredAdmin.cookie() },
       }
       const v = report.sections.plainRestoreVerification
+      v.files.byteExact = restoredMain === archivedText && blobEqual && v.files.ch1Ok
       const allOk = v.roles.owner.role === 'owner' && v.roles.editor.role === 'editor' && v.roles.reviewer.role === 'reviewer' && v.roles.viewer.role === 'viewer' && v.roles.outsider.status === 404 &&
         v.settings.engine === 'xelatex' && v.settings.autoRoot === false && v.settings.rootFile === 'main.tex' &&
         v.files.mainCapturedDuringEditing && v.files.ch1Ok && v.files.blobEqual && v.files.emptyFolderPreserved && v.files.bridgeFileRestored && v.files.treeFilesMatch &&
@@ -391,14 +394,81 @@ Original backup content.
     // First produce an encrypted backup on the source.
     await sleep(1100)
     await json(sourceEnv, sourceAdmin.jar, 'PUT', '/admin/backup', { encryptionPassword: 'Validation-Backup-Password-1' })
-    const encryptedRun = await runBackup('encrypted')
+    // Include a many-file project only in the encrypted drill. The source
+    // manifest is independent of the backup and the restored database.
+    const manifest = new Map<string, string>()
+    const digest = (data: Buffer | string) => createHash('sha256').update(data).digest('hex')
+    let largeId = '', originalBytes = 0
+    if (flags.large === 'true') {
+      const entries = [
+        { name: 'main.tex', data: '\\documentclass{article}\n\\begin{document}\n\\typeout{LARGERESTORED}\n\\input{parts/f0.tex}\n\\end{document}\n' },
+        ...Array.from({ length: 1000 }, (_, i) => ({ name: 'parts/f' + i + '.tex', data: 'Section ' + i + '.\n' })),
+      ]
+      for (const { name, data } of entries) {
+        manifest.set(name, digest(data))
+        originalBytes += Buffer.byteLength(data)
+      }
+      const imported = await api(sourceEnv, owner.jar, 'POST', '/projects/import?name=Large-' + runId, {
+        body: await makeZip(entries), headers: { 'content-type': 'application/zip' },
+      })
+      if (!imported.ok) throw new Error('Large project import failed: ' + imported.status)
+      largeId = (await imported.json() as any).project.id
+      for (let i = 0; i < 32; i++) {
+        const name = 'asset-' + i + '.bin'
+        const data = randomBytes(4 * 1024 * 1024)
+        await putFile(sourceEnv, owner.jar, largeId, name, data)
+        originalBytes += data.length
+        manifest.set(name, digest(data))
+      }
+      await addMember(sourceEnv, owner, largeId, reviewer, 'reviewer')
+      await json(sourceEnv, owner.jar, 'POST', '/projects/' + largeId + '/history/commit', { message: 'Large assets' })
+    }
+    const duringBackup = async () => {
+      if (!largeId) return runBackup('encrypted')
+      const id = await createProject(sourceEnv, owner.jar, 'Concurrent saves ' + runId, { 'main.tex': 'Initial\n' })
+      const doc = await resolveDoc(sourceEnv, owner.jar, id, 'main.tex')
+      const writer = await connectCollab(sourceEnv, owner.cookie(), id, doc)
+      const pg = await openPg(sourceEnv)
+      const durations: number[] = []
+      let done = false
+      let during = 0
+      let error: unknown
+      const running = runBackup('encrypted').catch(err => {
+        error = err
+        return null
+      }).finally(() => { done = true })
+      try {
+        await sleep(200)
+        while (!done && durations.length < 90) {
+          const start = performance.now()
+          const n = durations.length + 1
+          writer.text.insert(0, '% save ' + n + '\n')
+          const receipt = await watchReceipt(writer.provider, n, start)
+          const [disk, stored] = await Promise.all([
+            readDiskFile(sourceEnv, id, 'main.tex'), storedDocText(pg, doc),
+          ])
+          if (disk.toString() !== writer.text.toString() || stored !== writer.text.toString()) throw new Error('Concurrent backup save mismatch')
+          if (!done) during++
+          durations.push(round(receipt.savedMs))
+        }
+        const run = await running
+        if (!run) throw error
+        report.sections.concurrentBackup = { during, durations, maxMs: Math.max(0, ...durations) }
+        check('saved while the large archive was still running, with matching disk and database',
+          during > 0 && durations.every(n => n <= 15_000), report.sections.concurrentBackup)
+        return run
+      } finally {
+        await Promise.allSettled([running, pg.end(), writer.close()])
+      }
+    }
+    const encryptedRun = await duringBackup()
     const encryptedFile = encryptedRun.file
     const encryptedBytes = encryptedFile ? dav.files.get(`/backups/${encryptedFile}`) : undefined
     report.sections.encryptedBackup = { ...encryptedRun, fileBytes: encryptedBytes?.length ?? 0 }
     check('encrypted backup is produced with .zip.enc', encryptedRun.status === 'success' && /\.zip\.enc$/.test(encryptedFile ?? '') && !!encryptedBytes, report.sections.encryptedBackup)
     if (encryptedBytes && encryptedFile) {
-      const encHost = `/tmp/coltex-validation-encrypted-${Date.now()}.zip.enc`
-      await fs.writeFile(encHost, encryptedBytes)
+      const encHost = path.join(scratch, 'encrypted.zip.enc')
+      await fs.writeFile(encHost, encryptedBytes, { mode: 0o600 })
       // Wrong password on a fresh target.
       await resetTarget(targetEnv)
       await fs.copyFile(encHost, path.join(targetEnv.dataDir, 'data', encryptedFile))
@@ -424,6 +494,27 @@ Original backup content.
         const connectionTest = await api(targetEnv, sourceAdmin.jar, 'POST', '/admin/backup/test', { json: {} })
         const sourceSecret = await fs.readFile(path.join(sourceEnv.dataDir, 'data', '.secret'), 'utf8').catch(() => '')
         const targetSecret = await fs.readFile(path.join(targetEnv.dataDir, 'data', '.secret'), 'utf8').catch(() => '')
+        if (largeId) {
+          const tree = await json<any>(targetEnv, targetOwner.jar, 'GET', '/projects/' + largeId)
+          const names = new Set(tree.files.map((f: any) => f.path))
+          let matching = 0
+          for (const [name, hash] of manifest) {
+            const bytes = await fs.readFile(path.join(targetEnv.dataDir, 'data', 'projects', largeId, name))
+            if (names.has(name) && digest(bytes) === hash) matching++
+          }
+          const reviewUser = await signIn(targetEnv, reviewer.email, reviewer.password)
+          const { role } = await json<any>(targetEnv, reviewUser.jar, 'GET', '/projects/' + largeId)
+          const denied = await api(targetEnv, reviewUser.jar, 'PUT', '/projects/' + largeId + '/files/main.tex', {
+            body: 'forbidden', headers: { 'content-type': 'text/plain' },
+          })
+          const compiled = await compile(targetEnv, targetOwner.jar, largeId, {})
+          const verified = await verifyCompile(targetEnv, targetOwner.jar, largeId, compiled, 'LARGERESTORED')
+          report.sections.large = { originalBytes, files: manifest.size, matching, restoredFiles: names.size,
+            archiveBytes: encryptedBytes.length, backupMs: encryptedRun.elapsedMs, restoreMs: correct.elapsedMs,
+            startMs, role, reviewerWrite: denied.status, verified }
+          check('large encrypted restore matches every hash, denies direct reviewer writes and compiles',
+            matching === manifest.size && names.size === manifest.size && role === 'reviewer' && denied.status === 403 && verified, report.sections.large)
+        }
         encryptedVerify = {
           oldAdminCookieStatus: oldAdminCookie.status, mainRestored: main === await readSource(sourceEnv, owner.jar, projectId, 'main.tex'), backupConfigEncrypted: config.config.encrypted,
           backupConfigPasswordUsableOnTarget: connectionTest.ok, secretPreserved: sourceSecret === targetSecret,
@@ -490,9 +581,9 @@ Original backup content.
     report.sections.rpoRto = {
       plainBackupElapsedMs: plainRun.elapsedMs, plainBackupBytes: plainBytes.length,
       plainRestoreCliMs: plainRestore.cli.elapsedMs, plainTargetStartMs: plainRestore.startMs,
-      backupPoint: plainRun.startedAt, restoredByteExact: true,
+      backupPoint: plainRun.startedAt, restoredByteExact: report.sections.plainRestoreVerification?.files.byteExact === true,
       rpo: 'Manual backup restores all flushed project files, Yjs/review state, database rows and snapshots as of the backup run; edits made after the backup flush are not included. Scheduled backups can leave up to the schedule interval plus current run duration since the last backup.',
-      rto: 'Restore CLI time + target server start in this drill (see measured values); backups were small synthetic data, larger real projects need additional copy time.',
+      rto: 'Restore CLI time + target server start in this drill (see measured values); excludes network transfer. See the optional large encrypted drill for a separate measurement.',
     }
   } catch (err) {
     report.errors.push(String((err as Error).stack ?? err))
@@ -500,11 +591,11 @@ Original backup content.
   } finally {
     await compose(targetEnv, ['down', '-v', '--remove-orphans'], { allowFailure: true, timeout: 90_000 }).catch(() => {})
     await fs.rm(targetEnv.dataDir, { recursive: true, force: true }).catch(() => {})
-    await fs.rm(gitDir, { recursive: true, force: true }).catch(() => {})
+    await fs.rm(scratch, { recursive: true, force: true }).catch(() => {})
     await dav.close().catch(() => {})
     await s3.close().catch(() => {})
     report.finishedAt = new Date().toISOString()
-    report.ok = report.errors.length === 0 && report.checks.every((c: any) => c.ok)
+    report.ok = report.errors.length === 0 && (flags.large !== 'true' || !!report.sections.large) && report.checks.every((c: any) => c.ok)
     await fs.writeFile(outFile, JSON.stringify(report, null, 2))
     console.log(JSON.stringify({ ok: report.ok, outFile, checks: report.checks.length, failed: report.checks.filter((c: any) => !c.ok).map((c: any) => c.name), errors: report.errors.length }))
     setTimeout(() => process.exit(report.ok ? 0 : 1), 50).unref()

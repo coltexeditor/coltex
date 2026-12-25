@@ -201,6 +201,8 @@ function parseNameStatus(fields: string[]): FileChange[] {
  * the ProjectStore, so this works for any storage driver. History is linear.
  */
 export class SnapshotService {
+  // Only immutable Git metadata. Resolve access, authors and labels on every request.
+  private readonly pages = new Map<string, { versions: Snapshot[]; more: boolean }>()
   private readonly historyDir: string
   private readonly store: ProjectStore
   private readonly locks = new Map<string, Promise<unknown>>()
@@ -245,12 +247,17 @@ export class SnapshotService {
     return res.code === 0 ? res.stdout.toString().trim() : undefined
   }
 
-  /** Write every version to a git bundle (backups). False when the project has none yet. */
-  bundle(projectId: string, file: string): Promise<boolean> {
+  /** Freeze refs and immutable objects under the lock. The caller owns the
+   * private staging directory and can pack it after releasing all write locks.
+   * Local clones hard-link objects when possible and copy across filesystems. */
+  prepareBundle(projectId: string, file: string): Promise<(() => Promise<void>) | undefined> {
     return this.withLock(projectId, async () => {
-      if (!(await this.head(projectId))) return false
-      await gitOk(['bundle', 'create', path.resolve(file), '--all'], { gitDir: this.repo(projectId) })
-      return true
+      if (!(await this.head(projectId))) return undefined
+      const staging = path.resolve(file) + '.git'
+      await gitOk(['clone', '--mirror', '--quiet', '--', path.resolve(this.repo(projectId)), staging])
+      return async () => {
+        await gitOk(['bundle', 'create', path.resolve(file), '--all'], { gitDir: staging })
+      }
     })
   }
 
@@ -285,6 +292,13 @@ export class SnapshotService {
       const parent = await this.head(projectId)
       const index = await this.readIndex(dir)
       const reusable = index && index.commit === parent ? index.files : {}
+      // The parent is pinned inside the per-project lock. Require the complete
+      // inventory, including deletions and a strong per-file version on every entry.
+      if (parent && index?.commit === parent && files.length === Object.keys(reusable).length &&
+          files.every(f => {
+            const known = reusable[f.path]
+            return f.version && known?.version === f.version && f.size === known.size && f.modifiedAt === known.modifiedAt
+          })) return { id: parent, created: false }
       const now = Math.floor(Date.now() / 1000)
       const msg = Buffer.from(formatMessage(meta))
       const { id, created } = await importSnapshot(dir, parent, async write => {
@@ -329,6 +343,9 @@ export class SnapshotService {
     if (!start) return { versions: [], more: false }
     if (!isCommitId(start)) throw new Error('Invalid version id')
     const dir = this.repo(projectId)
+    const key = projectId + ':' + start + ':' + opts.limit + ':' + Boolean(opts.before)
+    const cached = this.pages.get(key)
+    if (cached) return structuredClone(cached)
     const args = ['log', '--format=%x1e%H%x00%P%x00%ct%x00%B', `-n${opts.limit + 1}`]
     if (opts.before) args.push('--skip=1')
     const out = (await gitOk([...args, start], { gitDir: dir })).toString('utf8')
@@ -360,7 +377,12 @@ export class SnapshotService {
       }
       flush()
     }
-    return { versions: base.map(v => ({ ...v, changes: changes.get(v.id) ?? [] })), more }
+    const page = { versions: base.map(v => ({ ...v, changes: changes.get(v.id) ?? [] })), more }
+    if (page.versions.length <= 20 && JSON.stringify(page).length <= 65536) {
+      if (this.pages.size >= 32) this.pages.delete(this.pages.keys().next().value!)
+      this.pages.set(key, structuredClone(page))
+    }
+    return page
   }
 
   /** One version with its changes, or undefined if it does not exist. */
@@ -382,8 +404,7 @@ export class SnapshotService {
     }
   }
 
-  /** Files of a version with their sizes. */
-  async listFiles(projectId: string, commit: string): Promise<{ path: string; size: number }[]> {
+  private async listBlobs(projectId: string, commit: string) {
     if (!isCommitId(commit)) throw new Error('Invalid version id')
     const out = (await gitOk(['ls-tree', '-r', '-l', '-z', commit], { gitDir: this.repo(projectId) })).toString('utf8')
     return out
@@ -391,9 +412,52 @@ export class SnapshotService {
       .filter(Boolean)
       .map(entry => {
         const tab = entry.indexOf('\t')
-        const size = Number(entry.slice(0, tab).trim().split(/\s+/)[3])
-        return { path: entry.slice(tab + 1), size: Number.isFinite(size) ? size : 0 }
+        const [, type, oid, length] = entry.slice(0, tab).trim().split(/\s+/)
+        const size = Number(length)
+        if (type !== 'blob' || !oid || !Number.isSafeInteger(size) || size < 0) throw new Error('Invalid snapshot entry')
+        return { path: entry.slice(tab + 1), size, oid }
       })
+  }
+
+  async listFiles(projectId: string, commit: string) {
+    return (await this.listBlobs(projectId, commit)).map(({ path, size }) => ({ path, size }))
+  }
+
+  /** The ZIP writer requests entries sequentially. Keep only one batch of
+   * small files (or one larger file). Query by object ID so even newlines
+   * in filenames cannot change the Git batch protocol. */
+  async archiveFiles(projectId: string, commit: string) {
+    const blobs = await this.listBlobs(projectId, commit)
+    const batch = new Map<number, Buffer>()
+    const load = async (start: number) => {
+      batch.clear()
+      let bytes = 0
+      let end = start
+      while (end < blobs.length && end - start < 256) {
+        bytes += blobs[end]!.size
+        if (end > start && bytes > 4 * 1024 * 1024) break
+        end++
+      }
+      const input = blobs.slice(start, end).map(b => b.oid + '\n').join('')
+      const out = await gitOk(['cat-file', '--batch'], { gitDir: this.repo(projectId), input })
+      let offset = 0
+      for (let i = start; i < end; i++) {
+        const { oid, size } = blobs[i]!
+        const header = `${oid} blob ${size}\n`
+        if (out.toString('ascii', offset, offset + header.length) !== header) throw new Error('Missing snapshot blob')
+        offset += header.length
+        if (out[offset + size] !== 10) throw new Error('Truncated snapshot blob')
+        batch.set(i, out.subarray(offset, offset + size))
+        offset += size + 1
+      }
+    }
+    return blobs.map(({ path }, i) => ({
+      path,
+      read: async () => {
+        if (!batch.has(i)) await load(i)
+        return batch.get(i)!
+      },
+    }))
   }
 
   /** What changed between two versions (`from` undefined = the empty project). */
@@ -414,6 +478,7 @@ export class SnapshotService {
 
   /** Called on explicit project deletion only. Waits for a snapshot in progress. */
   deleteProject(projectId: string): Promise<void> {
+    for (const key of this.pages.keys()) if (key.startsWith(projectId + ':')) this.pages.delete(key)
     return this.withLock(projectId, () => fs.rm(this.repo(projectId), { recursive: true, force: true }))
   }
 }

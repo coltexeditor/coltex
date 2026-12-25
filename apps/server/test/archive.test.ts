@@ -199,6 +199,25 @@ describe('import and download routes', () => {
     assert.deepEqual((await entryNames(dl.rawPayload)).sort(), ['chapters/one.tex', 'figures/', 'thesis.tex'])
   })
 
+  test('a download survives deletion and rewrites after snapshot capture', async ctx => {
+    const res = await t.app.inject({ method: 'POST', url: '/api/projects/import?name=Frozen',
+      headers: { cookie, 'content-type': 'application/zip' },
+      payload: await makeZip([{ path: 'main.tex', data: 'original' }, { path: 'second.tex', data: 'second' }]) })
+    const { id } = res.json().project
+    const mutate = t.collab.mutate.bind(t.collab)
+    const hook = ctx.mock.method(t.collab, 'mutate', async <T>(project: string, fn: () => Promise<T>) => {
+      const captured = await mutate(project, fn)
+      await t.store.writeFile(id, 'main.tex', 'new')
+      await t.store.deleteFile(id, 'second.tex')
+      return captured
+    })
+    const dl = await t.app.inject({ url: `/api/projects/${id}/download.zip`, headers: { cookie } })
+    assert.equal(hook.mock.callCount(), 1)
+    const snapshot = await readProjectZip(dl.rawPayload)
+    assert.equal(snapshot.files.get('main.tex')?.toString(), 'original')
+    assert.equal(snapshot.files.get('second.tex')?.toString(), 'second')
+  })
+
   test('downloads require access; bad archives are a 400', async () => {
     const anon = await t.app.inject({ url: '/api/projects/AAAAAAAAAAAA/download.zip' })
     assert.equal(anon.statusCode, 401)

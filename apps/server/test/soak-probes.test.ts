@@ -1,0 +1,61 @@
+import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
+import { test } from 'node:test'
+import { SoakHttp, watchReceipt } from '../benchmarks/validation/soak-probes.ts'
+
+test('soak counts each request once, including errors outside the reader loop and broken bodies', async () => {
+  const totals = { httpRequests: 0, http5xx: 0, httpErrors: 0 }
+  const http = new SoakHttp(totals)
+  const file = '/projects/private/files/secret.tex?token=private'
+  const read = () => http.measure('GET', file, async () => new Response('abc'))
+  assert.equal(await (await read()).text(), 'abc')
+  await http.measure('POST', '/projects/private/review/threads', async () => new Response(null, { status: 200 }))
+  await http.measure('DELETE', '/projects/private/review/threads/private', async () => new Response(null, { status: 204 }))
+  await http.measure('GET', '/projects/private/builds/private/output.pdf', async () =>
+    new Response('private', { status: 503, headers: { 'x-request-id': 'req-7', 'set-cookie': 'private' } }))
+  await http.measure('GET', file, async () => new Response(null, { status: 403 }))
+  await assert.rejects(http.measure('GET', file, async () => { throw new Error('private') }))
+  await assert.rejects(http.measure('GET', file, async () =>
+    new Response(new ReadableStream({ start(c) { c.error(new Error('private')) } }))))
+  assert.deepEqual(totals, { httpRequests: 7, http5xx: 1, httpErrors: 5 })
+  assert.deepEqual(http.errors, { '4xx': 1, '5xx': 1, network: 1, body: 1, unexpected: 1 })
+  assert.equal(http.failures[1]?.requestId, 'req-7')
+  assert.equal(http.routes['GET /projects/:project/files/:file']?.total, 4)
+  assert.equal(http.routes['GET /projects/:project/files/:file']?.statuses[200], 2)
+  assert.doesNotMatch(JSON.stringify(http.snapshot()), /private|secret/)
+  for (let i = 0; i < 60; i++) await http.measure('GET', '/admin/stats', async () => new Response(null, { status: 500 }))
+  assert.equal(http.snapshot().failures.length, 50)
+  assert.equal(totals.http5xx, 61)
+})
+
+test('a sampled save requires an ACK followed by its own durable receipt and never flushes', async () => {
+  const sent: string[] = []
+  const client = Object.assign(new EventEmitter(), {
+    hasUnsyncedChanges: true, sendStateless: (s: string) => sent.push(s),
+  })
+  const start = (id: number, ms = 1000) =>
+    watchReceipt(client as unknown as Parameters<typeof watchReceipt>[0], id, performance.now(), ms)
+  const reply = (payload: string) => client.emit('stateless', { payload })
+  const result = start(1)
+  reply('coltex/saved:1')
+  assert.equal(sent.length, 0)
+  client.hasUnsyncedChanges = false
+  client.emit('unsyncedChanges')
+  client.emit('unsyncedChanges')
+  assert.deepEqual(sent, ['coltex/watch:1'])
+  reply('coltex/failed:2')
+  reply('coltex/saved:1')
+  const { ackMs, savedMs } = await result
+  assert.ok(savedMs >= ackMs)
+  const failed = start(2)
+  reply('coltex/saved:1')
+  reply('coltex/failed:2')
+  await assert.rejects(failed, /failed receipt/)
+  const closed = start(3)
+  client.emit('close')
+  await assert.rejects(closed, /closed/)
+  await assert.rejects(start(4, 5), /receipt timeout/)
+  client.hasUnsyncedChanges = true
+  await assert.rejects(start(5, 5), /ack timeout/)
+  assert.deepEqual(client.eventNames(), [])
+})

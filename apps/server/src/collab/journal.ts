@@ -59,7 +59,18 @@ export class SaveJournal {
       if (!/^[a-zA-Z0-9]{12}-[a-z0-9]{16}\.pending$/.test(file)) continue
       const id = file.slice(13, 29)
       const row = await docs.get(id)
-      if (!row || row.projectId !== file.slice(0, 12)) continue
+      if (!row) {
+        // Deletion can commit before its cleanup callback runs. Keep the
+        // original bytes for diagnosis without replaying a deleted document.
+        const quarantine = await fs.mkdtemp(path.join(this.dir, 'orphan-'))
+        await fs.rename(path.join(this.dir, file), path.join(quarantine, file))
+        const fd = await fs.open(quarantine, 'r')
+        try { await fd.sync() } finally { await fd.close() }
+        await this.syncDirectory()
+        console.warn('save recovery: quarantined orphan record', file, path.basename(quarantine))
+        continue
+      }
+      if (row.projectId !== file.slice(0, 12)) throw new Error('Save journal project mismatch: ' + file)
       const bytes = await fs.readFile(path.join(this.dir, file))
       const state = bytes.subarray(32)
       // Even a committed database row can coexist with the previous

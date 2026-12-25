@@ -56,7 +56,7 @@ import { decryptArchive, isEncrypted, MANIFEST, readArchive, type BackupManifest
 import { runSqlFile } from './backup/postgres.ts'
 import { config } from './config.ts'
 import { createDb } from './db/client.ts'
-import { account, projects, session, twoFactor, user } from './db/schema.ts'
+import { account, gitTokens, projects, session, twoFactor, user } from './db/schema.ts'
 import { Redis } from 'ioredis'
 import net from 'node:net'
 import { IpPlaces } from './auth/ip-place.ts'
@@ -93,6 +93,8 @@ async function restore(file: string | undefined): Promise<void> {
   if (!file) throw new Error('Usage: node src/cli.ts restore <backup file>')
   await fs.mkdir(config.cacheDir, { recursive: true })
   const work = await fs.mkdtemp(path.join(config.cacheDir, 'restore-'))
+  const marker = path.join(config.dataDir, '.restore-in-progress')
+  let archive: Awaited<ReturnType<typeof readArchive>> | undefined
   const db = createDb(config.databaseUrl)
   try {
     let zipPath = path.resolve(file)
@@ -103,7 +105,7 @@ async function restore(file: string | undefined): Promise<void> {
       await decryptArchive(zipPath, path.join(work, 'backup.zip'), password)
       zipPath = path.join(work, 'backup.zip')
     }
-    const zip = await readArchive(zipPath)
+    const zip = archive = await readArchive(zipPath)
     const manifest = JSON.parse((await zip.read(MANIFEST)).toString()) as BackupManifest
     if (manifest.format !== 1) throw new Error(`Unsupported backup format ${manifest.format}`)
     console.log(`Backup of ${manifest.createdAt} (ColTex ${manifest.version}), ${manifest.projects.length} projects`)
@@ -128,6 +130,20 @@ async function restore(file: string | undefined): Promise<void> {
       if (await fs.access(repo).then(() => true, () => false)) throw new Error(`${repo} already exists; restore into an empty data directory`)
     }
 
+    // Check the data volume after decryption. PG and remote storage
+    // may reside elsewhere; their capacity still needs a separate check.
+    const disk = await fs.statfs(config.dataDir)
+    const gitBytes = zip.names.filter(n => n.endsWith('.bundle')).reduce((sum, n) => sum + zip.entryBytes(n), 0)
+    const pgBudget = 2 * zip.entryBytes('database.sql')
+    const needed = zip.uncompressedBytes + gitBytes + zip.names.length * disk.bsize
+    console.log(`Estimated restore workspace: ${needed} bytes. Check PostgreSQL volume separately (allow at least ${pgBudget} bytes plus WAL).`)
+    if (disk.bavail * disk.bsize < needed) throw new Error('Not enough disk space for the expanded backup and Git working space')
+    const syncData = async () => {
+      const fd = await fs.open(config.dataDir, 'r')
+      try { await fd.sync() } finally { await fd.close() }
+    }
+    await fs.writeFile(marker, new Date().toISOString(), { flag: 'wx', flush: true, mode: 0o600 })
+    await syncData()
     console.log('Restoring the database…')
     if (tables.length) {
       // The server's first start created empty tables; the dump brings its own.
@@ -143,12 +159,12 @@ async function restore(file: string | undefined): Promise<void> {
     for (const id of manifest.projects) {
       if (!restored.has(id)) console.warn(`  ${id} is in the archive but not in the database; restoring its files anyway`)
       const prefix = `projects/${id}/`
-      const files = new Map<string, Buffer>()
+      const files = new Map<string, () => Promise<Buffer>>()
       const folders: string[] = []
       for (const name of zip.names.filter(n => n.startsWith(prefix) && n !== prefix)) {
         const rel = name.slice(prefix.length)
         if (zip.isFolder(name)) folders.push(rel.replace(/\/$/, ''))
-        else files.set(rel, await zip.read(name))
+        else files.set(rel, () => zip.read(name))
       }
       await store.createProject(id, files, folders)
       const bundle = `history/${id}.bundle`
@@ -181,9 +197,11 @@ async function restore(file: string | undefined): Promise<void> {
     } else {
       console.warn('The backup has no instance secret (it is only included in encrypted backups): everyone signs in again, and AI providers need reconnecting in Administration → AI services.')
     }
-    zip.close()
+    await fs.unlink(marker)
+    await syncData()
     console.log('Done. Start the server.')
   } finally {
+    archive?.close()
     await db.$client.end()
     await fs.rm(work, { recursive: true, force: true })
   }
@@ -460,12 +478,13 @@ async function resetPassword(email: string | undefined): Promise<void> {
       // Not expected (every account here signs in with a password), but then it can from now on.
       if (!updated.length) await tx.insert(account).values({ id: crypto.randomUUID(), accountId: target.id, providerId: 'credential', userId: target.id, password: hashed })
       await tx.delete(session).where(eq(session.userId, target.id))
+      await tx.delete(gitTokens).where(eq(gitTokens.userId, target.id))
     })
     // Traces anyone can find afterwards: a notification for the account's owner, and a line in
     // the server's log (`coltex logs`).
     await new NotificationService(db).passwordReset(target.id)
     await serverLog(`Password reset from the command line for ${email.trim().toLowerCase()}; all their sessions were signed out`)
-    console.log(`New password set for ${target.name}; signed out everywhere.`)
+    console.log(`New password set for ${target.name}; signed out everywhere and revoked Git/MCP tokens.`)
   } finally {
     await db.$client.end()
   }

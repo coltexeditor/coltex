@@ -152,6 +152,14 @@ function readLinkTarget(projectId: string): LinkTarget {
 
 const joinPath = (dir: string, name: string) => (dir ? `${dir}/${name}` : name)
 
+function downloadDraft(path: string, text: string) {
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }))
+  link.download = 'unsaved-' + path.split('/').pop()
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+}
+
 export function EditorPage({ projectId, user }: { projectId: string; user: SessionUser }) {
   const [project, setProject] = useState<ProjectMeta>()
   const [initialRole, setRole] = useState<ProjectRole>('viewer')
@@ -1416,7 +1424,7 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
               </TooltipContent>
             </Tooltip>
           )}
-          {!failed && <SyncStatus connected={connected} unsynced={unsynced} saveError={saveError} hasDoc={!!shared && canType} />}
+          {!failed && <SyncStatus connected={connected} unsynced={unsynced} saveError={!!saveError} hasDoc={!!shared && canType} />}
         </div>
 
         <div className="flex items-center gap-1.5 justify-self-end">
@@ -1438,17 +1446,30 @@ export function EditorPage({ projectId, user }: { projectId: string; user: Sessi
         </div>
       </header>
 
+      {saveError && shared && doc && canType && !failed && (
+        <div className="flex flex-wrap items-center gap-2 border-b bg-amber-500/10 px-3 py-2 text-sm">
+          <CircleAlert className="size-4 shrink-0" />
+          <div className="min-w-36 flex-1 break-words">
+            <span role="status">{saveError === 'full' ? t('Server storage is full.') : saveError === 'readonly'
+              ? t('Server storage is read-only.') : t('Changes have not been saved.')}</span>
+            <details className="text-xs">
+              <summary className="cursor-pointer underline underline-offset-2">{t('How to protect your work')}</summary>
+              <p className="mt-1 max-w-prose">{t('Download the current text before leaving. The copy excludes comments and revision history. Ask your administrator to check free space and write access.')}</p>
+            </details>
+          </div>
+          <Button variant="outline" size="sm" onClick={() => downloadDraft(doc.path, shared.ytext.toString())}>
+            <Download />{t('Download copy')}
+          </Button>
+          <Button variant="outline" size="sm" disabled={!connected} onClick={shared.retrySave}>{t('Try again')}</Button>
+        </div>
+      )}
       {tabs.copy && (
         <div role="alert" className="flex flex-wrap items-center gap-2 border-b bg-amber-500/10 px-3 py-2 text-sm">
           <CircleAlert className="size-4 shrink-0" />
           <span className="min-w-36 flex-1 break-words">{t('Unconfirmed edits in {path}. Download a copy before leaving.', { path: tabs.copy.path })}</span>
           <Button variant="outline" size="sm" onClick={() => {
             if (!tabs.copy) return
-            const link = document.createElement('a')
-            link.href = URL.createObjectURL(new Blob([tabs.copy.text], { type: 'text/plain;charset=utf-8' }))
-            link.download = 'unsaved-' + tabs.copy.path.split('/').pop()
-            link.click()
-            setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+            downloadDraft(tabs.copy.path, tabs.copy.text)
           }}><Download />{t('Download copy')}</Button>
           <Button variant="ghost" size="icon-xs" onClick={async () => {
             if (await confirmDiscard()) tabs.dismissCopy()

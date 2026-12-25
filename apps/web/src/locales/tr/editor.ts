@@ -1,6 +1,11 @@
 // Turkish messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
   'Unconfirmed edits in {path}. Download a copy before leaving.': '{path} dosyasındaki değişikliklerin kaydedildiği doğrulanmadı. Ayrılmadan önce bir kopya indirin.',
+  'Server storage is full.': 'Sunucu depolama alanı dolu.',
+  'Server storage is read-only.': 'Sunucu depolama alanı salt okunur.',
+  'Changes have not been saved.': 'Değişiklikler kaydedilmedi.',
+  'How to protect your work': 'Çalışmanızı nasıl korursunuz?',
+  'Download the current text before leaving. The copy excludes comments and revision history. Ask your administrator to check free space and write access.': 'Ayrılmadan önce mevcut metni indirin. Kopya, yorumları ve değişiklik geçmişini içermez. Yöneticinizden boş alanı ve yazma izinlerini kontrol etmesini isteyin.',
   'Download copy': 'Kopyayı indir',
   'In normal text, press Enter twice to start a new paragraph in the PDF.': 'Normal metinde PDF’de yeni bir paragraf başlatmak için Enter tuşuna iki kez basın.',
   'Journal missing. Check the entry before citing.': 'Dergi eksik. Atıf yapmadan önce kaydı kontrol edin.',

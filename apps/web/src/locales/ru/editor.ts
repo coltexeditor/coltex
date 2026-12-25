@@ -1,6 +1,11 @@
 // Russian messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
   'Unconfirmed edits in {path}. Download a copy before leaving.': 'Сохранение изменений в {path} не подтверждено. Скачайте копию перед выходом.',
+  'Server storage is full.': 'Хранилище сервера заполнено.',
+  'Server storage is read-only.': 'Хранилище сервера доступно только для чтения.',
+  'Changes have not been saved.': 'Изменения не сохранены.',
+  'How to protect your work': 'Как сохранить свою работу',
+  'Download the current text before leaving. The copy excludes comments and revision history. Ask your administrator to check free space and write access.': 'Перед выходом скачайте текущий текст. Копия не содержит комментариев и истории правок. Попросите администратора проверить свободное место и права на запись.',
   'Download copy': 'Скачать копию',
   'In normal text, press Enter twice to start a new paragraph in the PDF.': 'В обычном тексте дважды нажмите Enter, чтобы начать новый абзац в PDF.',
   'Journal missing. Check the entry before citing.': 'Журнал не указан. Проверьте запись перед цитированием.',

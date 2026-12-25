@@ -255,6 +255,57 @@ describe('real-time collaboration', () => {
     a.provider.destroy()
   })
 
+  test('out of process session deletion closes idle connections and streams', async () => {
+    const cookie = cookieFrom(await t.app.inject({
+      method: 'POST', url: '/api/auth/sign-in/email', headers: { origin: 'http://localhost:3000' },
+      payload: { email: 'viewer@lab.test', password: 'Correct-horse-2' },
+    }))
+    const id = (await t.app.inject({ url: '/api/auth/get-session', headers: { cookie } })).json().session.id
+    const client = connect(cookie, projectId + '/~project')
+    const port = (t.app.server.address() as { port: number }).port
+    const stream = await fetch('http://127.0.0.1:' + port + '/api/me/notifications/events', { headers: { cookie }, signal: AbortSignal.timeout(9000) })
+    const reader = stream.body!.getReader()
+    try {
+      assert.equal(stream.status, 200)
+      assert.equal((await reader.read()).done, false)
+      await waitFor(() => client.provider.isSynced, 'connected')
+      await t.db.$client.query('delete from session where id=$1', [id])
+      assert.equal((await reader.read()).done, true)
+      await waitFor(() => !client.provider.isSynced || !!client.authFailed(), 'revoked')
+    } finally { await reader.cancel(); client.provider.destroy() }
+  })
+
+  test('revocation closes the selected device and suspension closes all remaining documents', async () => {
+    const endpoint = '/api/auth/get-session'
+    const identity = (await t.app.inject({ url: endpoint, headers: { cookie: viewerCookie } })).json()
+    const otherCookie = cookieFrom(await t.app.inject({
+      method: 'POST', url: '/api/auth/sign-in/email', headers: { origin: 'http://localhost:3000' },
+      payload: { email: 'viewer@lab.test', password: 'Correct-horse-2' },
+    }))
+    const a = connect(viewerCookie, projectId + '/' + docId)
+    const b = connect(otherCookie, projectId + '/' + docId)
+    const project = connect(otherCookie, projectId + '/~project')
+    try {
+      await waitFor(() => [a, b, project].every(c => c.provider.isSynced), 'both sessions')
+      const url = '/api/admin/users/' + identity.user.id
+      const headers = { cookie: ownerCookie }
+      const revoked = await t.app.inject({ method: 'DELETE', url: url + '/sessions/' + identity.session.id, headers })
+      assert.equal(revoked.statusCode, 204, revoked.body)
+      await waitFor(() => !a.provider.isSynced || !!a.authFailed(), 'device disconnected')
+      assert.ok(b.provider.isSynced && project.provider.isSynced)
+      const token = (await t.app.inject({ method: 'POST', url: '/api/me/git-tokens',
+        headers: { cookie: otherCookie }, payload: { name: 'devices', uses: ['git', 'mcp'] } })).json().token
+      for (const use of ['git', 'mcp'] as const) assert.ok(await t.gitBridge.authenticate('Bearer ' + token, use))
+      const suspended = await t.app.inject({ method: 'PUT', url: url + '/suspended', headers, payload: { suspended: true } })
+      assert.equal(suspended.statusCode, 204, suspended.body)
+      for (const use of ['git', 'mcp'] as const) assert.equal(await t.gitBridge.authenticate('Bearer ' + token, use), undefined)
+      assert.deepEqual(await t.gitBridge.listTokens(identity.user.id), [])
+      await waitFor(() => [b, project].every(c => !c.provider.isSynced || !!c.authFailed()), 'account disconnected')
+    } finally {
+      for (const c of [a, b, project]) c.provider.destroy()
+    }
+  })
+
   test('connections without a session are refused', async () => {
     const anon = connect('', `${projectId}/${docId}`)
     await waitFor(() => anon.authFailed() !== '', 'authentication failure')

@@ -85,6 +85,36 @@ describe('review: comments and tracked changes', () => {
     }
   })
 
+  test('review reuses one live projection and invalidates on pure text and map deletions', async ctx => {
+    const conn = await t.collab.hocuspocus.openDirectConnection(`${projectId}/${docId}`)
+    const doc = conn.document!
+    const text = doc.getText(TEXT_KEY)
+    const originals = text.toString()
+    // Count anchor enumeration even when the text and positions share one traversal.
+    const read = ctx.mock.method(changesMap(doc), 'forEach')
+    try {
+      text.insert(0, '\n')
+      changesMap(doc).set('probe', { type: 'insert', userId: 'owner-id', ts: 5,
+        start: relPos(text, 1, 0), end: relPos(text, 4, -1) })
+      const first = await state()
+      assert.equal(first.changes[0]?.line, 2)
+      const reads = read.mock.callCount()
+      assert.ok(reads > 0)
+      assert.deepEqual(await state(viewer), first)
+      assert.equal(read.mock.callCount(), reads)
+      const vector = Y.encodeStateVector(doc)
+      text.delete(0, 1)
+      assert.deepEqual(Y.encodeStateVector(doc), vector)
+      assert.equal((await state()).changes[0]?.line, 1)
+      changesMap(doc).delete('probe')
+      assert.deepEqual((await state()).changes, [])
+      assert.equal(text.toString(), originals)
+    } finally {
+      read.mock.restore()
+      await conn.disconnect()
+    }
+  })
+
   test('tracked edits made by a client show up in the review state', async () => {
     const c = connect(owner, `${projectId}/${docId}`)
     await waitFor(c.synced, 'sync')
@@ -217,6 +247,76 @@ describe('review: comments and tracked changes', () => {
     assert.equal(tb.quote, 'line')
     assert.deepEqual(tb.messages.map(m => m.content), ['Second thread'])
     await api(owner, 'DELETE', '/files/multi.tex')
+  })
+
+  test('long history review reads agree across live edits, persistence and offline state', async ctx => {
+    const headers = { cookie: owner }
+    const project = (await t.app.inject({ method: 'POST', url: '/api/projects', headers, payload: { name: 'Long history' } })).json().id
+    const ownerId = (await t.app.inject({ method: 'GET', url: '/api/auth/get-session', headers })).json().user.id
+    const seed = new Y.Doc()
+    const text = seed.getText(TEXT_KEY)
+    text.insert(0, 'x'.repeat(102400))
+    const count = process.env.REVIEW_LONG === '1' ? 45000 : 1500
+    for (let i = 0; i < count; i++) {
+      const at = 800 + (i % 4 * 96 + Math.floor(i / 4) % 96) * 90
+      seed.transact(() => {
+        text.delete(at, 90)
+        text.insert(at, String(i).padEnd(90, 'z'))
+      })
+    }
+    for (let i = 0; i < 101; i++) {
+      const at = 50000 + i * 120
+      changesMap(seed).set(String(i), { type: 'insert', userId: ownerId, ts: i,
+        start: relPos(text, at, 0), end: relPos(text, at + 8, -1) })
+    }
+    const threads = Array.from({ length: 250 }, (_, i) => {
+      const id = 'probe-' + i
+      commentsMap(seed).set(id, { start: relPos(text, 0, 0), end: relPos(text, 10, -1) })
+      return { id, docId: 'review-history', projectId: project, createdBy: ownerId }
+    })
+    await t.db.insert(projectDocs).values({ id: 'review-history', projectId: project, path: 'test.tex', state: Y.encodeStateAsUpdate(seed) })
+    await t.store.writeFile(project, 'test.tex', text.toString())
+    await t.db.insert(commentThreads).values(threads)
+    const read = async () => {
+      const res = await t.app.inject({ method: 'GET', url: `/api/projects/${project}/review`, headers })
+      assert.equal(res.statusCode, 200)
+      return res.json() as ReviewState
+    }
+    const original = await read()
+    assert.equal(original.changes.length, 101)
+    assert.equal(original.threads.length, 250)
+    const connection = await t.collab.hocuspocus.openDirectConnection(`${project}/review-history`)
+    try {
+      const live = connection.document!.getText(TEXT_KEY)
+      assert.deepEqual(await read(), original)
+      const times: number[] = []
+      for (let i = 0; i < 20; i++) {
+        if (i % 2) live.delete(0, 1)
+        else live.insert(0, '\n')
+        const start = performance.now()
+        const result = await read()
+        times.push(performance.now() - start)
+        assert.equal(result.changes.length, 101)
+        assert.equal(result.threads.length, 250)
+        assert.ok(result.changes.every(c => c.line === (i % 2 ? 1 : 2)))
+        assert.ok(result.threads.every(th => th.quote === 'xxxxxxxxxx'))
+      }
+      ctx.diagnostic(`${count} replacements, uncached review API p95 ${times.sort((a, b) => a - b)[18]!.toFixed(2)} ms`)
+      await t.collab.flushProject(project)
+      assert.equal((await t.store.readFile(project, 'test.tex')).toString(), text.toString())
+      const saved = await new DocService(t.db).get('review-history')
+      const reload = new Y.Doc()
+      Y.applyUpdate(reload, saved!.state!)
+      assert.equal(reload.getText(TEXT_KEY).toString(), text.toString())
+      // Yjs decodes nested ID instances as plain { client, clock } records.
+      assert.deepEqual(changesMap(reload).toJSON(), structuredClone(changesMap(seed).toJSON()))
+      assert.deepEqual(commentsMap(reload).toJSON(), structuredClone(commentsMap(seed).toJSON()))
+      reload.destroy()
+    } finally {
+      await connection.disconnect()
+      seed.destroy()
+      await t.app.inject({ method: 'DELETE', url: `/api/projects/${project}`, headers })
+    }
   })
 
   test('state batches persisted offline documents and keeps only the ones with review data', async () => {

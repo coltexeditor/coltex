@@ -67,6 +67,60 @@ export function resolvePos(ytext: Y.Text, rel: RelPos): number | null {
   }
 }
 
+/**
+ * A single read of a single Y.Text. Index only requested items, never the
+ * whole history. Do not reuse across text mutations (even in a transaction).
+ * Keep the Yjs-specific traversal here. Redone, foreign, GC'd and unusual
+ * anchors retain the library's exact lookup and error semantics.
+ */
+function positions(text: Y.Text, anchors: RelPos[], readText = false) {
+  const values = new Map<RelPos, number | null>()
+  const pending = new Map<Y.Item, { key: RelPos; offset: number }[]>()
+  const store = text.doc!.store
+  let plain = true
+  let needDeleted = false
+  for (const key of anchors) {
+    try {
+      const { item: id, assoc } = Y.createRelativePositionFromJSON(key)
+      if (id && Number.isSafeInteger(id.clock) && id.clock >= 0 && Number.isSafeInteger(id.client) &&
+          Number.isSafeInteger(assoc) && id.clock < Y.getState(store, id.client)) {
+        const item = Y.getItem(store, id)
+        if (item instanceof Y.Item && item.parent === text && item.redone === null && item.parentSub === null) {
+          const offset = item.deleted || !item.countable ? 0 : id.clock - item.id.clock + (assoc < 0 ? 1 : 0)
+          if (item.deleted || !item.countable) plain = false
+          if (item.deleted) needDeleted = true
+          const entries = pending.get(item)
+          if (entries) entries.push({ key, offset })
+          else pending.set(item, [{ key, offset }])
+          continue
+        }
+      }
+    } catch { /* resolvePos handles invalid records */ }
+    plain = false
+    values.set(key, resolvePos(text, key))
+  }
+  let index = 0
+  let content = ''
+  for (let item = text._start; item && (readText || pending.size); item = item.right) {
+    // Same string projection as Y.Text.toString, including embed/format handling.
+    if (readText && !item.deleted && item.countable && item.content.constructor === Y.ContentString) {
+      content += (item.content as Y.ContentString).str
+    }
+    if (item.deleted && !needDeleted) continue
+    const entries = pending.get(item)
+    if (entries) {
+      for (const { key, offset } of entries) values.set(key, Math.min(text.length, index + offset))
+      pending.delete(item)
+    }
+    if (!item.deleted && item.countable) index += item.length
+  }
+  for (const entries of pending.values()) {
+    plain = false
+    for (const { key } of entries) values.set(key, resolvePos(text, key))
+  }
+  return { plain, content, at: (key: RelPos) => values.get(key) ?? null }
+}
+
 /** Re-encode client-supplied JSON so only the fields Yjs knows are stored. */
 export function normalizeRelPos(rel: RelPos): RelPos {
   return Y.relativePositionToJSON(Y.createRelativePositionFromJSON(rel)) as RelPos
@@ -85,34 +139,47 @@ export function isValidRelPos(ytext: Y.Text, rel: unknown): rel is RelPos {
 export const EMPTY_REVIEW: ResolvedReview = { changes: [], comments: [] }
 
 /** Every change and comment with absolute positions, in document order. Empty insertions are skipped. */
-export function resolveReview(doc: Y.Doc): ResolvedReview {
+export function resolveReview(doc: Y.Doc, content?: string): ResolvedReview {
+  return projectReview(doc, content).review
+}
+
+/** Resolve text and anchors with one traversal on fragmented documents. */
+export function projectReview(doc: Y.Doc, content?: string): { text: string; review: ResolvedReview } {
   const allChanges = changesMap(doc)
   const allComments = commentsMap(doc)
-  if (allChanges.size === 0 && allComments.size === 0) return EMPTY_REVIEW
+  if (allChanges.size === 0 && allComments.size === 0) return { text: content ?? '', review: EMPTY_REVIEW }
   const ytext = doc.getText(TEXT_KEY)
-  const text = ytext.toString()
+  const anchors: RelPos[] = []
+  allChanges.forEach(r => {
+    if (r.type === 'insert') anchors.push(r.start, r.end)
+    else anchors.push(r.at)
+  })
+  allComments.forEach(r => anchors.push(r.start, r.end))
+  const batch = positions(ytext, anchors, content === undefined)
+  const position = batch.at
+  const text = content ?? batch.content
   const changes: ResolvedChange[] = []
   allChanges.forEach((rec, id) => {
     if (rec.type === 'insert') {
-      const from = resolvePos(ytext, rec.start)
-      const to = resolvePos(ytext, rec.end)
+      const from = position(rec.start)
+      const to = position(rec.end)
       if (from === null || to === null || to <= from) return
       changes.push({ id, type: 'insert', from, to, text: text.slice(from, to), userId: rec.userId, ts: rec.ts })
     } else {
-      const at = resolvePos(ytext, rec.at)
+      const at = position(rec.at)
       if (at === null) return
       changes.push({ id, type: 'delete', from: at, to: at, text: rec.text, userId: rec.userId, ts: rec.ts })
     }
   })
   const comments: ResolvedComment[] = []
   allComments.forEach((rec, id) => {
-    const from = resolvePos(ytext, rec.start)
-    const to = resolvePos(ytext, rec.end)
+    const from = position(rec.start)
+    const to = position(rec.end)
     if (from === null || to === null) return
     comments.push({ id, from, to: Math.max(from, to) })
   })
   const order = (a: { from: number; to: number }, b: { from: number; to: number }) => a.from - b.from || a.to - b.to
-  return { changes: changes.sort(order), comments: comments.sort(order) }
+  return { text, review: { changes: changes.sort(order), comments: comments.sort(order) } }
 }
 
 /** 1-based line number of an offset. */
@@ -151,15 +218,16 @@ export class LineIndex {
  * - `reinsert`: a rejected insertion: its text back, tracked again;
  * - `redelete`: a rejected deletion: the restored text (starting at `start`) removed again, tracked again.
  */
+type SplitInsertion = { id: string; rightId: string; original: InsertRecord; left: InsertRecord; right: InsertRecord }
 export type DecisionUndo =
   | { kind: 'record'; id: string; rec: ChangeRecord }
   | { kind: 'reinsert'; id: string; rec: InsertRecord; text: string }
-  | { kind: 'redelete'; id: string; rec: DeleteRecord; start: RelPos }
+  | { kind: 'redelete'; id: string; rec: DeleteRecord; start: RelPos; splits: SplitInsertion[] }
 
 /** Keep the change: drop its record. Returns the ids that existed; `undo` collects how to take it back. */
 export function acceptChanges(doc: Y.Doc, ids: readonly string[] | 'all', origin?: unknown, undo?: DecisionUndo[]): string[] {
   const map = changesMap(doc)
-  const targets = ids === 'all' ? [...map.keys()] : ids.filter(id => map.has(id))
+  const targets = ids === 'all' ? [...map.keys()] : [...new Set(ids)].filter(id => map.has(id))
   doc.transact(() => {
     for (const id of targets) {
       const rec = map.get(id)
@@ -226,29 +294,63 @@ function restoreDeletionPrefix(transaction: Y.Transaction, ytext: Y.Text, id: st
   const first = tombstoneAt(transaction, ytext, rec.at)
   // The editor put the text at `index`; the restored text must land exactly there.
   if (!first || resolvePos(ytext, rec.at) !== index) return false
-  // The rest's anchor: the tombstone n deleted characters on (found before inserting).
-  let item: Y.Item | null = first
-  let skip = n
-  while (item && !(item.deleted && skip < item.length)) {
-    if (item.deleted) skip -= item.length
-    item = item.right instanceof Y.Item ? item.right : null
-  }
+  // Keep the remaining suffix immediately before the same tombstone. Counting
+  // deleted clocks also counts unrelated historical inserts and other authors.
   restoreAt(transaction, ytext, rec.at, rec.text.slice(0, n))
+  separateRestored(ytext, index, n)
   const rest = rec.text.slice(n)
   if (!rest) map.delete(id)
-  else if (item) map.set(id, { ...rec, text: rest, at: { item: { client: item.id.client, clock: item.id.clock + skip }, assoc: 0 } })
   else map.set(id, { ...rec, text: rest })
   return true
+}
+
+// A merged insertion can straddle a deleted character. Never let a
+// subsequent rejection consume text restored by an earlier decision.
+function separateRestored(text: Y.Text, start: number, length: number, except?: string): SplitInsertion[] {
+  const end = start + length
+  const map = changesMap(text.doc!)
+  const splits: SplitInsertion[] = []
+  for (const [id, original] of map) {
+    if (original.type !== 'insert' || original.userId === except) continue
+    const a = resolvePos(text, original.start)
+    const b = resolvePos(text, original.end)
+    if (a === null || b === null || a >= end || b <= start) continue
+    if (a >= start || b <= end) {
+      // A deleted endpoint can expand when an earlier character comes back.
+      if (b > end) map.set(id, { ...original, start: relPos(text, end, 0) })
+      else if (a < start) map.set(id, { ...original, end: relPos(text, start, -1) })
+      else map.delete(id)
+      continue
+    }
+    const left = { ...original, end: relPos(text, start, -1) }
+    const right = { ...original, start: relPos(text, end, 0) }
+    const rightId = newReviewId()
+    splits.push({ id, rightId, original, left, right })
+    map.set(id, left)
+    map.set(rightId, right)
+  }
+  return splits
+}
+
+// Decoded Y.Map order depends on client IDs. Remove proposed spans before
+// restoring any tombstones, with a stable tie-breaker across replicas.
+function rejectionOrder(map: Y.Map<ChangeRecord>, ids: string[]) {
+  return [...new Set(ids)].sort((a, b) => {
+    const x = map.get(a)!
+    const y = map.get(b)!
+    if (x.type !== y.type) return x.type === 'insert' ? -1 : 1
+    return x.ts - y.ts || (a < b ? -1 : a > b ? 1 : 0)
+  })
 }
 
 /** Undo the change in the text (remove an insertion, restore a deletion) and drop its record. `undo` collects how to take it back. */
 export function rejectChanges(doc: Y.Doc, ids: readonly string[] | 'all', origin?: unknown, undo?: DecisionUndo[]): string[] {
   const map = changesMap(doc)
   const ytext = doc.getText(TEXT_KEY)
-  const targets = ids === 'all' ? [...map.keys()] : ids.filter(id => map.has(id))
+  const targets = ids === 'all' ? [...map.keys()] : [...new Set(ids)].filter(id => map.has(id))
   doc.transact(transaction => {
-    // Resolve one at a time: each rejection shifts the positions of the rest.
-    for (const id of targets) {
+    const partial = targets.length < map.size
+    for (const id of rejectionOrder(map, targets)) {
       const rec = map.get(id)
       if (!rec) continue
       if (rec.type === 'insert') {
@@ -260,7 +362,10 @@ export function rejectChanges(doc: Y.Doc, ids: readonly string[] | 'all', origin
         }
       } else {
         const start = restoreDeletion(transaction, ytext, rec)
-        if (start !== null) undo?.push({ kind: 'redelete', id, rec, start: relPos(ytext, start, 0) })
+        if (start !== null) {
+          const splits = partial ? separateRestored(ytext, start, rec.text.length) : []
+          undo?.push({ kind: 'redelete', id, rec, start: relPos(ytext, start, 0), splits })
+        }
       }
       map.delete(id)
     }
@@ -293,6 +398,12 @@ export function undoDecision(doc: Y.Doc, undo: readonly DecisionUndo[], origin?:
         const at = relPos(ytext, from, 0)
         ytext.delete(from, u.rec.text.length)
         map.set(u.id, { ...u.rec, at })
+        for (const split of u.splits) {
+          if (JSON.stringify(map.get(split.id)) !== JSON.stringify(split.left) ||
+              JSON.stringify(map.get(split.rightId)) !== JSON.stringify(split.right)) continue
+          map.set(split.id, split.original)
+          map.delete(split.rightId)
+        }
       }
       count++
     }
@@ -301,15 +412,55 @@ export function undoDecision(doc: Y.Doc, undo: readonly DecisionUndo[], origin?:
 }
 
 /**
+ * On a decoded copy, removing disjoint plain insertions leaves exactly the
+ * intervening substrings. Refuse this shortcut if deleting a range could
+ * change another anchor, split a surrogate, or require restoring content.
+ * Keep the sequential Yjs path as the authority for all other documents.
+ */
+function insertionBase(copy: Y.Doc): string | undefined {
+  const map = changesMap(copy)
+  const text = copy.getText(TEXT_KEY)
+  if (!map.size) return text.toString()
+  const records: InsertRecord[] = []
+  const anchors: RelPos[] = []
+  for (const rec of map.values()) {
+    if (rec.type !== 'insert') return
+    records.push(rec)
+    anchors.push(rec.start, rec.end)
+  }
+  const batch = positions(text, anchors)
+  if (!batch.plain) return
+  const value = text.toString()
+  if (value.length !== text.length) return // embedded content
+  const split = (offset: number) => {
+    const c = value.charCodeAt(offset - 1)
+    return c >= 0xd800 && c <= 0xdbff
+  }
+  const ranges = records.map(r => ({ from: batch.at(r.start)!, to: batch.at(r.end)! }))
+  ranges.sort((a, b) => a.from - b.from)
+  const parts: string[] = []
+  let cursor = 0
+  for (const { from, to } of ranges) {
+    if (from < cursor || to <= from || split(from) || split(to)) return
+    parts.push(value.slice(cursor, from))
+    cursor = to
+  }
+  parts.push(value.slice(cursor))
+  return parts.join('')
+}
+
+/**
  * Reject every tracked change on a throwaway copy solely to read its base
  * text: same text operations and order as rejectChanges, without recording an
  * undo, deleting records one by one, or resolving the start of restored text.
  */
 function baseTextOfCopy(copy: Y.Doc): string {
+  const simple = insertionBase(copy)
+  if (simple !== undefined) return simple
   const map = changesMap(copy)
   const ytext = copy.getText(TEXT_KEY)
   copy.transact(transaction => {
-    for (const id of [...map.keys()]) {
+    for (const id of rejectionOrder(map, [...map.keys()])) {
       const rec = map.get(id)
       if (!rec) continue
       if (rec.type === 'insert') {
@@ -348,10 +499,15 @@ const baseTextCache = new WeakMap<Y.Doc, { snapshot: Y.Snapshot; text: string }>
 export function pruneEmptyInsertions(doc: Y.Doc): void {
   const map = changesMap(doc)
   const ytext = doc.getText(TEXT_KEY)
+  const anchors: RelPos[] = []
+  map.forEach(r => { if (r.type === 'insert') anchors.push(r.start, r.end) })
+  if (!anchors.length) return
+  // Removing map entries does not move any text positions.
+  const batch = positions(ytext, anchors)
   map.forEach((rec, id) => {
     if (rec.type !== 'insert') return
-    const from = resolvePos(ytext, rec.start)
-    const to = resolvePos(ytext, rec.end)
+    const from = batch.at(rec.start)
+    const to = batch.at(rec.end)
     if (from === null || to === null || to <= from) map.delete(id)
   })
 }
@@ -375,53 +531,66 @@ export function applyTrackedEdits(doc: Y.Doc, edits: readonly TextEdit[], userId
   const ytext = doc.getText(TEXT_KEY)
   doc.transact(transaction => {
     // Review state before the edit, in the same (old) positions as `edits`.
-    const before = resolveReview(doc).changes
+    const projection = projectReview(doc)
+    const before = projection.review.changes
+    const text = projection.review === EMPTY_REVIEW ? ytext.toString() : projection.text
     const inserts = before.filter(c => c.type === 'insert')
     const ownDeletes = before.filter(c => c.type === 'delete' && c.userId === userId)
     const consumed = new Set<string>()
-    const text = ytext.toString()
     let adj = 0
 
     for (const e of edits) {
       const at = e.fromA + adj
       if (e.toA > e.fromA) {
-        // Cut points: edit bounds, tracked-insertion bounds inside it, and own deletion anchors in it.
-        const anchors = ownDeletes.filter(d => !consumed.has(d.id) && d.from >= e.fromA && d.from <= e.toA)
+        // A visible offset can hide several authors' deletions. Only coalesce
+        // adjacent runs in physical document order, never across a foreign one.
+        const anchors = before.filter(d => d.type === 'delete' && !consumed.has(d.id) && d.from >= e.fromA && d.from <= e.toA)
         const overlapping = inserts.filter(i => i.to > e.fromA && i.from < e.toA)
         const points = new Set([e.fromA, e.toA])
         for (const i of overlapping) {
-          if (i.from > e.fromA) points.add(i.from)
-          if (i.to < e.toA) points.add(i.to)
+          points.add(Math.max(i.from, e.fromA))
+          points.add(Math.min(i.to, e.toA))
         }
         for (const a of anchors) points.add(a.from)
         const sorted = [...points].sort((a, b) => a - b)
-        let merged = ''
-        let anchor: RelPos | undefined
-        const takeAnchored = (p: number) => {
-          for (const a of anchors.filter(x => x.from === p).sort((x, y) => x.ts - y.ts)) {
-            const rec = map.get(a.id)
-            if (rec?.type !== 'delete') continue
-            anchor ??= rec.at
-            merged += rec.text
-          }
+        const runs: { at: RelPos; text: string }[] = []
+        let run: typeof runs[number] | undefined
+        const append = (pos: RelPos, part: string) => {
+          if (!run) runs.push(run = { at: pos, text: '' })
+          run.text += part
         }
-        for (let k = 0; k < sorted.length - 1; k++) {
-          const a = sorted[k]!
-          const b = sorted[k + 1]!
-          takeAnchored(a)
-          if (!overlapping.some(i => i.from <= a && b <= i.to)) {
-            // Tie the deletion to this character before it becomes a tombstone.
-            anchor ??= relPos(ytext, a + adj, 0)
-            merged += text.slice(a, b)
-          }
-        }
-        takeAnchored(e.toA)
+        const groups = new Map<number, { id: string; rec: DeleteRecord }[]>()
         for (const a of anchors) {
-          consumed.add(a.id)
-          map.delete(a.id)
+          const rec = map.get(a.id)
+          if (rec?.type !== 'delete') continue
+          const group = groups.get(a.from) ?? []
+          group.push({ id: a.id, rec })
+          groups.set(a.from, group)
+        }
+        for (const group of groups.values()) {
+          if (group.length < 2) continue
+          const ranked = new Map<Y.Item, number>()
+          for (const { rec } of group) tombstoneAt(transaction, ytext, rec.at)
+          for (let item = ytext._start; item; item = item.right) {
+            if (item.deleted) ranked.set(item, ranked.size)
+          }
+          const rank = (r: DeleteRecord) => ranked.get(tombstoneAt(transaction, ytext, r.at)!) ?? Infinity
+          group.sort((x, y) => rank(x.rec) - rank(y.rec) || x.rec.ts - y.rec.ts || x.id.localeCompare(y.id))
+        }
+        for (const [k, a] of sorted.entries()) {
+          for (const { id, rec } of groups.get(a) ?? []) {
+            if (rec.userId !== userId) { run = undefined; continue }
+            append(rec.at, rec.text)
+            consumed.add(id)
+            map.delete(id)
+          }
+          const b = sorted[k + 1]
+          if (b !== undefined && !overlapping.some(i => i.from <= a && b <= i.to)) {
+            append(relPos(ytext, a + adj, 0), text.slice(a, b))
+          }
         }
         ytext.delete(at, e.toA - e.fromA)
-        if (merged && anchor) map.set(newReviewId(), { type: 'delete', at: anchor, text: merged, userId, ts: now })
+        for (const part of runs) map.set(newReviewId(), { type: 'delete', ...part, userId, ts: now })
       }
 
       // Typing back what you deleted, where it was, restores it instead of adding an insertion.
@@ -439,6 +608,8 @@ export function applyTrackedEdits(doc: Y.Doc, edits: readonly TextEdit[], userId
 
       if (e.insert) {
         ytext.insert(at, e.insert)
+        // A nested proposal must survive a decision on its enclosing author.
+        separateRestored(ytext, at, e.insert.length, userId)
         // Own insertions touching the edit grow to cover the new text.
         const touching = inserts.filter(i => i.userId === userId && !consumed.has(i.id) && i.from <= e.toA && e.fromA <= i.to)
         let from = at
@@ -485,24 +656,85 @@ export function checkSuggestionUpdate(doc: Y.Doc, update: Uint8Array, userId: st
   try {
     Y.applyUpdate(after, docState)
     const commentsBefore = JSON.stringify(commentsMap(after).toJSON())
+    const originals = new Map(changesMap(after))
     const recordsBefore = new Map<string, string>()
     changesMap(after).forEach((rec, id) => {
       if (rec.userId !== userId) recordsBefore.set(id, JSON.stringify(rec))
     })
+    // Compute the pre-update base on this same decoded state when safe.
+    // Never infer permission from the proposed ranges alone.
+    const cached = baseTextCache.get(doc)
+    let docBase = cached && Y.equalSnapshots(cached.snapshot, Y.snapshot(doc))
+      ? cached.text : insertionBase(after)
+    const added: { from: number; to: number }[] = []
+    const text = after.getText(TEXT_KEY)
+    const capture = (e: Y.YTextEvent) => {
+      let offset = 0
+      for (const op of e.delta) {
+        if (op.insert !== undefined) {
+          const size = typeof op.insert === 'string' ? op.insert.length : 1
+          added.push({ from: offset, to: offset + size })
+          offset += size
+        } else offset += op.retain ?? 0
+      }
+    }
+    text.observe(capture)
     Y.applyUpdate(after, update)
+    text.unobserve(capture)
     if (JSON.stringify(commentsMap(after).toJSON()) !== commentsBefore) return 'Reviewers cannot change comment anchors'
-    for (const [id, rec] of changesMap(after).entries()) {
-      if (rec.userId !== userId && recordsBefore.get(id) !== JSON.stringify(rec)) return 'Reviewers can only suggest changes in their own name'
+    // Foreign proposals may only split around newly inserted text. Compare
+    // each surviving fragment against the old anchors on the updated text.
+    const foreign = new Map([...changesMap(after)].filter(([, r]) => r.userId !== userId))
+    const denied = 'Reviewers can only suggest changes in their own name'
+    for (const [id, raw] of recordsBefore) {
+      const rec = originals.get(id)!
+      if (JSON.stringify(foreign.get(id)) === raw) { foreign.delete(id); continue }
+      if (rec.type !== 'insert') return denied
+      const a = resolvePos(text, rec.start)
+      const b = resolvePos(text, rec.end)
+      if (a === null || b === null) return denied
+      if (a >= b && !changesMap(after).has(id)) continue
+      const gaps = added.filter(g => g.from < b && g.to > a)
+      if (!gaps.length) return denied
+      let cursor = a
+      let first = true
+      for (const gap of [...gaps, { from: b, to: b }]) {
+        if (gap.from <= cursor) { cursor = gap.to; continue }
+        const part = [...foreign].find(([key, r]) => (!first || key === id) &&
+          r.type === 'insert' && r.userId === rec.userId && r.ts === rec.ts &&
+          resolvePos(text, r.start) === cursor && resolvePos(text, r.end) === gap.from)
+        if (!part) return denied
+        foreign.delete(part[0])
+        first = false
+        cursor = gap.to
+      }
+    }
+    if (foreign.size) return denied
+    // Rejecting all suggestions alone cannot detect unattributed text
+    // nested inside another author's insertion. Legitimate nested typing
+    // has its own range. Restoring original text outside proposals is fine.
+    if (added.length && recordsBefore.size) {
+      const inserts = resolveReview(after).changes.filter(c => c.type === 'insert')
+      const own = inserts.filter(c => c.userId === userId)
+      for (const range of inserts) {
+        if (range.userId === userId) continue
+        for (const edit of added) {
+          let cursor = Math.max(range.from, edit.from)
+          const end = Math.min(range.to, edit.to)
+          if (cursor >= end) continue
+          for (const r of own) {
+            if (r.from > cursor) break
+            cursor = Math.max(cursor, r.to)
+          }
+          if (cursor < end) return 'Reviewers can only suggest changes; this edit was not tracked'
+        }
+      }
     }
     // The checks above are done with `after` as applied. Rejecting its changes
     // in place yields the same base text as cloning it once more for baseText().
     const snapshot = Y.snapshot(after)
     const afterBase = baseTextOfCopy(after)
-    const cached = baseTextCache.get(doc)
-    let docBase: string
-    if (cached && Y.equalSnapshots(cached.snapshot, Y.snapshot(doc))) {
-      docBase = cached.text
-    } else {
+    if (docBase === undefined) {
       const before = copyFromState(docState)
       try {
         docBase = baseTextOfCopy(before)

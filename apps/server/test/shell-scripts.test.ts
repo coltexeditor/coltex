@@ -195,3 +195,39 @@ esac
     }
   })
 })
+
+test('opening recovery only resumes with one complete, valid target record', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'coltex-opening-'))
+  const image = 'sha256:' + 'a'.repeat(64)
+  const record = [image, image, image].join(' ')
+  try {
+    fs.writeFileSync(path.join(dir, 'state'), `opening 1234567890abcdef 10 20 30 ${record}\n`)
+    fs.writeFileSync(path.join(dir, 'target.next'), record + '\n')
+    for (const value of [undefined, '', record.slice(0, -5) + '\n', record, record + '\nextra\n', 'bad ' + record + '\n', record + '\n']) {
+      if (value !== undefined) fs.writeFileSync(path.join(dir, 'target'), value)
+      const result = spawnSync('bash', ['-euc', `
+        DIR=$PWD
+        source services/upgrade.sh
+        upgrade_dir="$1"
+        T() { :; }
+        upgrade_connect() { :; }
+        database_id() { echo 30; }
+        database_guard() { echo 1234567890abcdef; }
+        upgrade_identity() { echo '${image}'; }
+        wait_for_deployment() { echo checked; }
+        upgrade_sql() { echo released; }
+        upgrade_finish() { echo finished; }
+        protected_upgrade recover
+      `, 'test', dir], { cwd: root, encoding: 'utf8' })
+      if (value === record + '\n') {
+        assert.equal(result.status, 0, result.stderr)
+        assert.equal(result.stdout, 'checked\nreleased\nfinished\n')
+      } else {
+        assert.notEqual(result.status, 0, String(value))
+        assert.equal(result.stdout, '')
+      }
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})

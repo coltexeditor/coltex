@@ -1,3 +1,4 @@
+import { watchTurn, verifyDevice } from '../auth/live.ts'
 import crypto from 'node:crypto'
 import type { Agent, AgentEvent, AgentMessage, BeforeToolCallResult } from '@earendil-works/pi-agent-core'
 import type { AssistantMessage, SimpleStreamOptions, Usage } from '@earendil-works/pi-ai'
@@ -187,7 +188,9 @@ export abstract class AgentChat {
     this.lastActive = Date.now()
     this.running = true
     this.emit({ type: 'running', running: true })
+    const unwatch = watchTurn(() => this.abort())
     const finish = () => {
+      unwatch?.()
       this.turn = undefined
       this.phase = 'working'
       this.running = false
@@ -197,6 +200,7 @@ export abstract class AgentChat {
       idle.resolve()
     }
     try {
+      await verifyDevice()
       const run = await prepare(controller.signal)
       controller.signal.throwIfAborted()
       void run().catch((err: unknown) => {

@@ -4,7 +4,7 @@
 #   From source:  docker compose up -d --build
 #   With HTTPS:   COLTEX_DOMAIN=tex.example.org docker compose --profile proxy up -d
 # ColTex's images come from ghcr.io (.github/workflows/images.yml): COLTEX_IMAGE_TAG is the
-# release (v0.0.2, latest) or main; install.sh and `coltex update` set it to the version
+# release (vX.Y.Z, latest) or main; install.sh and `coltex update` set it to the version
 # they check out. Without a published image for it, compose builds from these sources.
 #   Development:  pnpm infra:up   (postgres, valkey and the compiler; server and web run on the
 #                 host, reaching postgres and valkey through the ports docker-compose.dev.yml adds)

@@ -1,4 +1,5 @@
 import { and, eq, inArray } from 'drizzle-orm'
+import { startTiming, finishTiming } from '../soak-metrics.ts'
 import type { HistoryLabel, HistoryPage, HistoryVersion } from '@coltex/shared'
 import type { CollabHooks } from '../collab/server.ts'
 import type { Db } from '../db/client.ts'
@@ -203,6 +204,11 @@ export class HistoryService {
     return this.snapshots.listFiles(projectId, versionId)
   }
 
+  async archiveFiles(projectId: string, versionId: string) {
+    await this.mustExist(projectId, versionId)
+    return this.snapshots.archiveFiles(projectId, versionId)
+  }
+
   async readFile(projectId: string, versionId: string, rawPath: string): Promise<Buffer | undefined> {
     await this.mustExist(projectId, versionId)
     return this.snapshots.readFile(projectId, versionId, cleanPath(rawPath))
@@ -221,10 +227,14 @@ export class HistoryService {
     const p = this.pending.get(projectId)
     if (p?.timer) clearTimeout(p.timer)
     this.pending.delete(projectId)
+    const flush = startTiming()
     await this.collab?.flushProject(projectId)
+    finishTiming('historyFlush', flush)
     // Authors are who made the changes; the committer only when nobody else is known.
     const authors = p?.authors.size ? [...p.authors] : [userId]
+    const snapshot = startTiming()
     const { id, created } = await this.track(this.snapshots.snapshot(projectId, { kind: 'commit', authors, message }))
+    finishTiming('snapshot', snapshot)
     if (!created) await this.addLabel(projectId, userId, message, id)
     return { versionId: id, created }
   }

@@ -16,6 +16,18 @@ Database benchmarks create and drop their own randomly named database alongside 
 | `linked-sync.ts` | Concurrent linked-file automatic sync and source-access/version check counts. |
 | `compile-samples.mjs` | Standalone latexmk sample runner (article, math, BibTeX, Chinese XeLaTeX, TikZ, 100/500/1000 files). Run inside an isolated compiler container for `--cpus/--memory` profiles; this is a latexmk microbenchmark, not a ColTex queue/worker benchmark. |
 
+## Review anchors after extended editing
+
+From the repository root, run `node apps/server/benchmarks/review-history.ts --verify`.
+This in-memory benchmark keeps the text at 100 KiB and replaces four sets
+of fixed cells. It compares the batch result with per-anchor Yjs lookup,
+checks a save/reload round trip and exercises allowed and refused edits
+at 1k, 15k, 45k, 100k, 200k and 400k replacements. The 45k case requires
+a tenfold median speedup. The two largest scalar timings use one sample.
+Set `REVIEW_MAX_EDITS=45000` for the shorter run. To exercise the live API
+with 45k replacements instead of the small regression fixture, set
+`REVIEW_LONG=1` when running the server tests with an isolated test DB.
+
 ## Installation and release upgrades
 
 Run `bash apps/server/benchmarks/validation/run-install-upgrade.sh` from the

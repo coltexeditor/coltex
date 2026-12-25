@@ -1,11 +1,12 @@
 import { eachLimit } from '@coltex/shared'
 import { ConflictError } from '../errors.ts'
+import type { ProjectContent } from './types.ts'
 import { cleanPath } from './paths.ts'
 
 /** Validate the whole tree before writing. Parents precede their children. */
-export function projectEntries(files: Map<string, string | Buffer>, folders: Iterable<string>) {
+export function projectEntries(files: ReadonlyMap<string, ProjectContent>, folders: Iterable<string>) {
   const directories = new Set<string>()
-  const entries = new Map<string, string | Buffer>()
+  const entries = new Map<string, ProjectContent>()
   const addDirectory = (dir: string) => {
     const missing: string[] = []
     while (dir && !directories.has(dir)) {
@@ -29,9 +30,9 @@ export function projectEntries(files: Map<string, string | Buffer>, folders: Ite
 }
 
 /** Stop starting writes after the first error. Drain the in-flight writes before rollback. */
-export async function writeProjectEntries<T>(items: T[], write: (item: T) => Promise<void>) {
+export async function writeProjectEntries<T>(items: T[], write: (item: T) => Promise<void>, concurrency = 8) {
   const errors: unknown[] = []
-  await eachLimit(items, 8, async item => {
+  await eachLimit(items, concurrency, async item => {
     if (errors.length) return
     try {
       await write(item)

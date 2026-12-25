@@ -2,13 +2,13 @@ import { execFile } from 'node:child_process'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { OUTPUT, type PageJob } from '@coltex/shared'
-import { childEnv, projectUser, runAs, type User } from './sandbox.ts'
+import { childEnv, outputReader, runAs, type User } from './sandbox.ts'
 
 const TIMEOUT_MS = 20_000
 /** A page image larger than this isn't sent (a model takes a few megabytes at most). */
 const MAX_PNG = 6 * 1024 * 1024
 
-/** As the project's user, like the build that wrote the PDF. Failures yield nothing. */
+/** Read published files with the project group and a separate process UID. Failures yield nothing. */
 function run(cmd: string, args: string[], cwd: string, user: User): Promise<Buffer | undefined> {
   return new Promise(resolve => {
     execFile(cmd, args, { cwd, timeout: TIMEOUT_MS, encoding: 'buffer', maxBuffer: MAX_PNG, env: childEnv({ HOME: cwd }), ...runAs(user) }, (err, stdout) =>
@@ -45,7 +45,7 @@ async function pageCount(pdf: string, dir: string, user: User): Promise<number> 
 export async function renderPage(job: PageJob, dirs: { outputsDir: string }): Promise<{ pages: number; png: Buffer | null }> {
   const dir = path.join(dirs.outputsDir, job.projectId, job.buildId)
   const pdf = path.join(dir, OUTPUT.pdf)
-  const user = projectUser(job.projectId)
+  const user = outputReader(job.projectId)
   const pages = await pageCount(pdf, dir, user)
   if (!pages || job.page > pages) return { pages, png: null }
   const page = String(job.page)

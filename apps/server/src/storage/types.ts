@@ -2,6 +2,8 @@ import type { ProjectTree } from '@coltex/shared'
 
 export type WriteFileOptions = { createOnly?: boolean; updateOnly?: boolean }
 
+export type ProjectContent = string | Buffer | (() => Promise<Buffer>)
+
 /**
  * Where project source files live. Project metadata and permissions are in
  * the database; this interface only deals with files. Drivers: local disk
@@ -9,7 +11,7 @@ export type WriteFileOptions = { createOnly?: boolean; updateOnly?: boolean }
  */
 export interface ProjectStore {
   /** Create a project directory with initial files and (possibly empty) folders. */
-  createProject(id: string, files: Map<string, string | Buffer>, folders?: Iterable<string>): Promise<void>
+  createProject(id: string, files: ReadonlyMap<string, ProjectContent>, folders?: Iterable<string>): Promise<void>
   deleteProject(id: string): Promise<void>
 
   /** All files plus all folders (including empty ones). */
@@ -18,6 +20,8 @@ export interface ProjectStore {
   fileVersion?(id: string, filePath: string): Promise<string | null>
   /** Verify a file exists and is readable without loading its contents; throws like `readFile` for missing files, folders and other errors. */
   checkFile(id: string, filePath: string): Promise<void>
+  /** Freeze a source file for archival while holding the project lock. */
+  snapshotFile?(id: string, filePath: string, destination: string): Promise<void>
   readFile(id: string, filePath: string): Promise<Buffer>
   /** Check for conflicts on creation or a missing source on update before writing. */
   writeFile(id: string, filePath: string, content: Buffer | string, opts?: WriteFileOptions): Promise<void>

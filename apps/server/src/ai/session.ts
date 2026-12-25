@@ -1,3 +1,4 @@
+import { verifyDevice } from '../auth/live.ts'
 import { Agent } from '@earendil-works/pi-agent-core'
 import type { Guard } from './runtime/process.ts'
 import type { SimpleStreamOptions } from '@earendil-works/pi-ai'
@@ -539,6 +540,8 @@ export class AiSession extends AgentChat {
   /** Write files through the collaboration layer so open editors merge the change. */
   private async writeFiles(writes: { path: string; content: string | null }[]): Promise<void> {
     const { store, collab, projects } = this.deps
+    await projects.requireAccess(this.projectId, this.userId, 'editor')
+    await verifyDevice()
     for (const w of writes) {
       if (w.content === null) {
         await store.deleteFile(this.projectId, w.path)
@@ -815,7 +818,15 @@ export class AiSessionManager {
     await Promise.allSettled(sessions.map(s => s.historyChanged(paths)))
   }
 
-  /** Project deleted or user removed from it. */
+  dropUser(userId: string, projectId?: string): void {
+    for (const [key, s] of this.sessions) {
+      if (s.userId !== userId || (projectId && s.projectId !== projectId)) continue
+      s.abort()
+      this.sessions.delete(key)
+    }
+  }
+
+  /** Project deleted. */
   dropProject(projectId: string): void {
     for (const [key, s] of this.sessions) {
       if (s.projectId === projectId) {

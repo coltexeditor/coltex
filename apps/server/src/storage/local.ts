@@ -5,7 +5,7 @@ import { eachLimit, ProjectId, type FileEntry, type ProjectTree } from '@coltex/
 import { BadRequestError, ConflictError, NotFoundError } from '../errors.ts'
 import { projectEntries, writeProjectEntries } from './create.ts'
 import { cleanPath, isTextPath } from './paths.ts'
-import type { ProjectStore, WriteFileOptions } from './types.ts'
+import type { ProjectContent, ProjectStore, WriteFileOptions } from './types.ts'
 
 const TMP_SUFFIX = '.coltex-tmp'
 const STAT_CONCURRENCY = 16
@@ -42,7 +42,7 @@ export class LocalProjectStore implements ProjectStore {
     return path.join(this.projectDir(id), cleanPath(p))
   }
 
-  async createProject(id: string, files: Map<string, string | Buffer>, folders: Iterable<string> = []): Promise<void> {
+  async createProject(id: string, files: ReadonlyMap<string, ProjectContent>, folders: Iterable<string> = []): Promise<void> {
     const base = this.projectDir(id)
     const { directories, entries } = projectEntries(files, folders)
     await fs.mkdir(this.root, { recursive: true })
@@ -57,8 +57,8 @@ export class LocalProjectStore implements ProjectStore {
       // Let the filesystem decide which names alias (case, Unicode, etc.).
       for (const dir of directories) await fs.mkdir(path.join(base, dir))
       await writeProjectEntries([...entries], async ([p, content]) => {
-        await fs.writeFile(path.join(base, p), content, { flag: 'wx' })
-      })
+        await fs.writeFile(path.join(base, p), typeof content === 'function' ? await content() : content, { flag: 'wx' })
+      }, [...entries.values()].some(v => typeof v === 'function') ? 1 : 8)
     } catch (err) {
       await fs.rm(base, { recursive: true, force: true })
       if (errCode(err) === 'EEXIST' || errCode(err) === 'EISDIR' || errCode(err) === 'ENOTDIR') {
@@ -128,6 +128,10 @@ export class LocalProjectStore implements ProjectStore {
       if (errCode(err) === 'EISDIR') throw new BadRequestError(`${p} is a folder`)
       throw err
     }
+  }
+
+  async snapshotFile(id: string, p: string, destination: string): Promise<void> {
+    await fs.copyFile(this.resolve(id, p), destination, fs.constants.COPYFILE_FICLONE | fs.constants.COPYFILE_EXCL)
   }
 
   async readFile(id: string, p: string): Promise<Buffer> {

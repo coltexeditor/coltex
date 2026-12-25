@@ -37,6 +37,7 @@ export type AuthOptions = {
   trustedOrigins: string[]
   /** Addresses that change at runtime (the public address set in the app, the tailnet's). */
   extraOrigins?: () => Promise<string[]>
+  sessionDeleted: (userId: string, sessionId: string) => void
   userDeletion: UserDeletionHooks
   /** Where better-auth's rate limits count (Valkey in the server: kept across restarts); in memory without. */
   rateLimitStorage?: { consume(key: string, rule: { window: number; max: number }): Promise<{ allowed: boolean; retryAfter: number | null }> }
@@ -49,7 +50,7 @@ export type AuthOptions = {
  */
 export const signingIn = new AsyncLocalStorage<true>()
 
-export function createAuth({ db, secret, baseURL, trustedOrigins, extraOrigins, userDeletion, rateLimitStorage }: AuthOptions) {
+export function createAuth({ db, secret, baseURL, trustedOrigins, extraOrigins, userDeletion, sessionDeleted, rateLimitStorage }: AuthOptions) {
   // Projects owned by a user being deleted, captured before the cascade removes their rows.
   const pendingDeletion = new Map<string, string[]>()
   return betterAuth({
@@ -97,6 +98,7 @@ export function createAuth({ db, secret, baseURL, trustedOrigins, extraOrigins, 
       }),
     },
     databaseHooks: {
+      session: { delete: { after: async row => sessionDeleted(row.userId, row.id) } },
       user: {
         delete: {
           before: async u => {

@@ -1,9 +1,12 @@
+import { liveAccess } from '../auth/live.ts'
+import type { Db } from '../db/client.ts'
 import { contentHash, SaveJournal } from './journal.ts'
 import type { IncomingMessage } from 'node:http'
 import type { Duplex } from 'node:stream'
 import { Hocuspocus, type Document, type WebSocketLike } from '@hocuspocus/server'
 import crossws from 'crossws/adapters/node'
 import * as Y from 'yjs'
+import { startTiming, finishTiming } from '../soak-metrics.ts'
 import { checkSuggestionUpdate } from '@coltex/review'
 import type { ProjectRole } from '@coltex/shared'
 import type { Auth } from '../auth/auth.ts'
@@ -21,7 +24,7 @@ export const TEXT_KEY = 'content'
 /** Per-project document for presence and change notifications; never persisted. */
 export const PROJECT_DOC = '~project'
 
-type Context = { userId: string; name: string; role: ProjectRole; projectId: string; docId: string }
+type Context = { sessionId: string; expires: number; unwatch?: () => void; revoked?: boolean; userId: string; name: string; role: ProjectRole; projectId: string; docId: string }
 
 /**
  * Prefix of the close reason when a reviewer's update is refused (Hocuspocus
@@ -76,6 +79,7 @@ export interface CollabHooks {
   closeProject(projectId: string): void
   /** Disconnect one person from a project (their role changed or was removed); they reconnect with the new role. */
   closeUser(projectId: string, userId: string): void
+  closeSessions(userId: string, sessionId?: string): void
   /** Review data (comments, tracked changes) changed: tell connected clients to refresh. */
   reviewChanged(projectId: string): Promise<void>
   /** The project's chat changed: tell connected clients to refresh. */
@@ -102,11 +106,13 @@ export interface CollabHooks {
 }
 
 export type CollabOptions = {
+  db: Db
   auth: Auth
   projects: ProjectService
   store: ProjectStore
   docs: DocService
   journalDir: string
+  onAccessChanged?: (userId: string, projectId?: string) => void
   /** A user edited a document (for version history attribution). */
   onEdit?: (projectId: string, userId: string) => void
   /** Debounce for writing edits to disk and DB. */
@@ -124,6 +130,7 @@ export class CollabServer implements CollabHooks {
   private readonly retries = new Map<Y.Doc, NodeJS.Timeout>()
   private readonly sockets = new Set<Duplex>()
   private closing = false
+  private readonly expiry: NodeJS.Timeout
   /** Cleared synchronously by any Yjs update, including review-only edits. */
   private readonly saved = new WeakSet<Y.Doc>()
   private readonly persistState = new WeakMap<Y.Doc, PersistState>()
@@ -133,7 +140,11 @@ export class CollabServer implements CollabHooks {
   /** Serialise persistence and tree mutations per project. */
   private withLock<T>(projectId: string, fn: () => Promise<T>): Promise<T> {
     const prev = this.locks.get(projectId) ?? Promise.resolve()
-    const next = prev.catch(() => {}).then(fn)
+    const queued = startTiming()
+    const next = prev.catch(() => {}).then(() => {
+      finishTiming('lockWait', queued)
+      return fn()
+    })
     this.locks.set(projectId, next)
     void next.finally(() => {
       if (this.locks.get(projectId) === next) this.locks.delete(projectId)
@@ -143,6 +154,14 @@ export class CollabServer implements CollabHooks {
 
   constructor(opts: CollabOptions) {
     this.opts = opts
+    const access = liveAccess(opts.db)
+    // Long-lived sockets reconnect with their refreshed cookie on expiry.
+    this.expiry = setInterval(() => {
+      const now = Date.now()
+      this.disconnectWhere(c => c.expires <= now)
+      void access.reconcile().catch(() => {})
+    }, 2000)
+    this.expiry.unref()
     this.journal = new SaveJournal(opts.journalDir)
     const { auth, projects, store, docs } = opts
 
@@ -169,13 +188,23 @@ export class CollabServer implements CollabHooks {
         // Viewers may follow along but their updates are rejected by the server.
         // Reviewers may write, but only tracked suggestions (checked in beforeSync).
         connectionConfig.readOnly = role === 'viewer' && target.docId !== PROJECT_DOC
-        return { userId: session.user.id, name: session.user.name, role, ...target } satisfies Context
+        return { sessionId: session.session.id, expires: session.session.expiresAt.getTime(), userId: session.user.id, name: session.user.name, role, ...target } satisfies Context
       },
 
       // Send the effective role only to this authenticated session, never via shared Yjs state.
       connected: async ({ connection, context }) => {
+        // An invalidation may race the two asynchronous handshake checks.
+        const revoke = () => {
+          context.revoked = true
+          connection.close({ code: 1000, reason: 'coltex/access-changed' })
+        }
+        context.unwatch = access.watch(context, revoke)
+        const role = await projects.requireAccess(context.projectId, context.userId, 'viewer').catch(() => null)
+        if (context.revoked || role?.role !== context.role || !await access.active(context).catch(() => false)) return revoke()
         if (context.docId === PROJECT_DOC) connection.sendStateless('coltex/role:' + context.role)
       },
+
+      onDisconnect: async ({ context }) => { context?.unwatch?.() },
 
       // The client requests a receipt only after the transport has acknowledged its updates.
       // Serialize the clean check with persistence, including a write already in flight.
@@ -198,9 +227,13 @@ export class CollabServer implements CollabHooks {
 
       beforeSync: async ({ context, document, documentName, type, payload }) => {
         // 1 = sync step 2 (a client's pending changes), 2 = update.
+        if (context?.revoked || context?.expires <= Date.now() ||
+            (context?.sessionId && (type === 1 || type === 2) && !await access.active(context))) throw new Error('Session expired')
         if (context?.role !== 'reviewer' || (type !== 1 && type !== 2)) return
         if (parseName(documentName)?.docId === PROJECT_DOC) return
+        const start = startTiming()
         const reason = checkSuggestionUpdate(document, payload, context.userId)
+        finishTiming('permission', start)
         if (reason) throw Object.assign(new Error(reason), { reason: `${SUGGESTION_REFUSED}: ${reason}` })
       },
 
@@ -315,7 +348,9 @@ export class CollabServer implements CollabHooks {
     if (this.saved.has(document)) return
     const pending = document.getConnections().map(c => [c, this.receipts.get(c)] as const)
     try {
+      const start = startTiming()
       const stored = await this.commit(projectId, docId, document)
+      finishTiming('commit', start)
       clearTimeout(this.retries.get(document))
       this.retries.delete(document)
       if (!stored) return
@@ -326,8 +361,13 @@ export class CollabServer implements CollabHooks {
         }
       }
     } catch (err) {
+      const code = (err as NodeJS.ErrnoException | null)?.code
+      const storage = code === 'ENOSPC' || code === 'EDQUOT' ? 'full' : code === 'EROFS' ? 'readonly' : undefined
       for (const [client, id] of pending) {
-        if (id && this.receipts.get(client) === id) client.sendStateless('coltex/failed:' + id)
+        if (!id || this.receipts.get(client) !== id) continue
+        // Keep the generic receipt for older clients. Never forward storage paths or raw errors.
+        client.sendStateless('coltex/failed:' + id)
+        if (storage) client.sendStateless('coltex/storage-' + storage + ':' + id)
       }
       if (!this.closing && !this.retries.has(document)) {
         this.retries.set(document, setTimeout(() => {
@@ -352,7 +392,9 @@ export class CollabServer implements CollabHooks {
     // Capture both parts of the same revision before awaiting storage, even
     // on metadata saves. An edit during I/O belongs to the next flush.
     const text = document.getText(TEXT_KEY).toString()
+    const encoding = startTiming()
     const stateBytes = Y.encodeStateAsUpdate(document)
+    finishTiming('encode', encoding)
     this.saved.add(document)
     const versionOf = async (): Promise<string | undefined> => {
       if (!store.fileVersion) return undefined
@@ -712,7 +754,24 @@ export class CollabServer implements CollabHooks {
     for (const [name] of this.openDocuments(projectId)) this.hocuspocus.closeConnections(name)
   }
 
+  private disconnectWhere(matches: (context: Context) => boolean) {
+    for (const document of this.hocuspocus.documents.values()) {
+      for (const connection of document.getConnections()) {
+        const c = connection.context as Context | undefined
+        if (c && matches(c)) connection.close({ code: 1000, reason: 'coltex/access-changed' })
+      }
+    }
+  }
+
+  closeSessions(userId: string, sessionId?: string): void {
+    liveAccess(this.opts.db).close(userId, sessionId)
+    this.disconnectWhere(c => c.userId === userId && (sessionId === undefined || c.sessionId === sessionId))
+    if (sessionId === undefined) this.opts.onAccessChanged?.(userId)
+  }
+
   closeUser(projectId: string, userId: string): void {
+    liveAccess(this.opts.db).close(userId, undefined, projectId)
+    this.opts.onAccessChanged?.(userId, projectId)
     for (const [, document] of this.openDocuments(projectId)) {
       for (const connection of document.getConnections()) {
         if ((connection.context as Context | undefined)?.userId === userId) {
@@ -732,6 +791,7 @@ export class CollabServer implements CollabHooks {
 
   async close(): Promise<void> {
     this.closing = true
+    clearInterval(this.expiry)
     for (const timer of this.retries.values()) clearTimeout(timer)
     this.retries.clear()
     const ids = new Set([...this.hocuspocus.documents.keys()].map(name => parseName(name)!.projectId))

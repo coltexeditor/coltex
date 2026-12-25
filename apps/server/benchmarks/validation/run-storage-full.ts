@@ -79,7 +79,7 @@ async function main() {
     }
     check('isolated ENOSPC reported without leaking temporary files', firstFailure >= 0 && uploads[firstFailure]!.status === 507 &&
       healthAfterFull.ok && dfDuring.includes('100%') && !dfDuring.includes('.coltex-tmp'), { firstFailure, dfDuring })
-    check('failed save retries after unrelated delete without restarting or retyping', diskDuringFull === before && !falseSuccess &&
+    check('failed save retries after unrelated delete without restarting or retyping', diskDuringFull === before && !falseSuccess && replies.includes('coltex/storage-full:41') &&
       delRes.status === 204 && exact && healthAfterRecovery.ok, report.sections.recovery)
   } catch (err) { report.errors.push(String((err as Error).stack ?? err)); console.error('ERROR', err) }
   finally {

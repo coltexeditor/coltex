@@ -15,32 +15,14 @@ import {
   type DecisionUndo,
 } from '../src/index.ts'
 
-/** The original, deliberately simple implementation kept as the semantic oracle. */
-function oldBaseText(doc: Y.Doc): string {
+/** Differential check of the optimized path only. Independent expectations live in invariants.test.ts. */
+function sequentialBase(doc: Y.Doc): string {
   const copy = new Y.Doc({ gc: false })
   Y.applyUpdate(copy, Y.encodeStateAsUpdate(doc))
   rejectChanges(copy, 'all')
   const text = copy.getText(TEXT_KEY).toString()
   copy.destroy()
   return text
-}
-
-function oldCheckSuggestionUpdate(doc: Y.Doc, update: Uint8Array, userId: string): string | null {
-  const after = new Y.Doc({ gc: false })
-  try {
-    Y.applyUpdate(after, Y.encodeStateAsUpdate(doc))
-    const commentsBefore = JSON.stringify(commentsMap(after).toJSON())
-    const recordsBefore = new Map([...changesMap(after).entries()].map(([id, rec]) => [id, JSON.stringify(rec)]))
-    Y.applyUpdate(after, update)
-    if (JSON.stringify(commentsMap(after).toJSON()) !== commentsBefore) return 'Reviewers cannot change comment anchors'
-    for (const [id, rec] of changesMap(after).entries()) {
-      if (rec.userId !== userId && recordsBefore.get(id) !== JSON.stringify(rec)) return 'Reviewers can only suggest changes in their own name'
-    }
-    if (oldBaseText(after) !== oldBaseText(doc)) return 'Reviewers can only suggest changes; this edit was not tracked'
-    return null
-  } finally {
-    after.destroy()
-  }
 }
 
 function clientOf(doc: Y.Doc): Y.Doc {
@@ -69,14 +51,12 @@ function snapshot(doc: Y.Doc) {
 
 function assertSame(doc: Y.Doc, update: Uint8Array, userId: string) {
   const before = snapshot(doc)
-  const reference = oldCheckSuggestionUpdate(doc, update, userId)
   const actual = checkSuggestionUpdate(doc, update, userId)
-  assert.equal(actual, reference)
   assert.deepEqual(snapshot(doc), before, 'checking must never modify the server document')
   return actual
 }
 
-test('valid, untracked, comment and other-user tampering match the previous implementation', () => {
+test('valid, untracked, comment and other-user tampering use explicit policy expectations', () => {
   const text = 'The quick brown fox jumps over the lazy dog.\n中文测试 — café\n'
   const doc = makeDoc(text)
   applyTrackedEdits(doc, [{ fromA: 4, toA: 9, insert: 'slow' }], 'editor', 1)
@@ -180,7 +160,7 @@ test('cache hits after applied suggestions and invalidates on server edits, revi
   const onCopy = clientOf(copy)
   applyTrackedEdits(onCopy, [{ fromA: 1, toA: 1, insert: '+' }], 'reviewer', 204)
   assert.equal(assertSame(copy, diffOf(copy, onCopy), 'reviewer'), null)
-  assert.equal(checkSuggestionUpdate(doc, diffOf(doc, onCopy), 'reviewer'), oldCheckSuggestionUpdate(doc, diffOf(doc, onCopy), 'reviewer'))
+  assert.equal(checkSuggestionUpdate(doc, diffOf(doc, onCopy), 'reviewer'), null)
   onCopy.destroy()
   copy.destroy()
   doc.destroy()
@@ -211,7 +191,7 @@ test('deletions and accepting suggestions invalidate the base even when the stat
   }
 })
 
-test('deterministic mixed reviewer/editor sequences agree with the old implementation', () => {
+test('deterministic mixed reviewer/editor sequences leave the server untouched until admitted', () => {
   let seed = 0x5eed1234
   const rand = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 0x100000000)
   const pick = <T,>(items: T[]) => items[Math.floor(rand() * items.length)]!
@@ -248,6 +228,8 @@ test('deterministic mixed reviewer/editor sequences agree with the old implement
     }
     const update = diffOf(doc, server)
     const actual = assertSame(doc, update, userId)
+    if (op === 'tracked' || op === 'multi' || op === 'replace') assert.equal(actual, null)
+    if (op === 'untracked') assert.ok(actual)
     server.destroy()
     // Sometimes accept a valid update into the server document, as the relay would.
     if (actual === null && rand() < 0.55) Y.applyUpdate(doc, update)
@@ -262,7 +244,83 @@ test('deterministic mixed reviewer/editor sequences agree with the old implement
       }
     }
     // Failed update must never leak into the server state.
-    if (step % 10 === 0) assert.equal(baseText(doc), oldBaseText(doc))
+    if (step % 10 === 0) assert.equal(baseText(doc), sequentialBase(doc))
   }
   doc.destroy()
+})
+
+test('insert-only checks match sequential rejection for split Unicode, overlap, embeds and long histories', () => {
+  for (const kind of ['ordinary', 'overlap', 'split', 'embed', 'deleted']) {
+    const doc = makeDoc('x'.repeat(5000) + '🌍' + 'y'.repeat(2000))
+    const text = doc.getText(TEXT_KEY)
+    for (let i = 0; i < 3000; i++) {
+      text.delete(i % 2000, 2)
+      text.insert(i % 2000, 'ab')
+    }
+    function track(from: number, to: number, id: string) {
+      changesMap(doc).set(id, { type: 'insert', start: relPos(text, from, 0), end: relPos(text, to, -1), userId: 'other', ts: 1 })
+    }
+    for (let i = 0; i < 60; i++) track(3000 + i * 20, 3010 + i * 20, String(i))
+    if (kind === 'overlap') track(3002, 3034, 'overlap')
+    if (kind === 'split') track(5001, 5004, 'split')
+    if (kind === 'embed') text.insertEmbed(200, { math: 1 })
+    if (kind === 'deleted') text.delete(2999, 30)
+    assert.equal(baseText(doc), sequentialBase(doc), kind)
+    const client = clientOf(doc)
+    const end = client.getText(TEXT_KEY).length
+    applyTrackedEdits(client, [{ fromA: end, toA: end, insert: 'legitimate' }], 'reviewer', 2)
+    assertSame(doc, diffOf(doc, client), 'reviewer')
+    client.getText(TEXT_KEY).insert(0, 'untracked')
+    assert.ok(assertSame(doc, diffOf(doc, client), 'reviewer'))
+    doc.destroy()
+    client.destroy()
+  }
+})
+
+test('adjacent replacements survive reload, partial rejection, undo and bulk decisions', () => {
+  for (const order of [[20, 30], [30, 20]]) {
+    const doc = makeDoc('abc')
+    for (const [i, clientID] of order.entries()) {
+      const client = clientOf(doc)
+      client.clientID = clientID
+      applyTrackedEdits(client, [{ fromA: i, toA: i + 1, insert: i ? 'Y' : 'X' }], 'reviewer', i)
+      const update = diffOf(doc, client)
+      assert.equal(checkSuggestionUpdate(doc, update, 'reviewer'), null)
+      Y.applyUpdate(doc, update)
+      client.destroy()
+    }
+    for (const source of [doc, clientOf(doc)]) {
+      const text = source.getText(TEXT_KEY)
+      assert.equal(text.toString(), 'XYc')
+      assert.equal(baseText(source), 'abc')
+      const del = [...changesMap(source)].find(([, r]) => r.type === 'delete' && r.text === 'b')![0]
+      const batch: DecisionUndo[] = []
+      rejectChanges(source, [del], undefined, batch)
+      assert.equal(baseText(source), 'abc')
+      const partial = clientOf(source)
+      rejectChanges(partial, 'all')
+      assert.equal(partial.getText(TEXT_KEY).toString(), 'abc')
+      assert.equal(undoDecision(source, batch), 1)
+      assert.equal(text.toString(), 'XYc')
+      const undo: DecisionUndo[] = []
+      rejectChanges(source, 'all', undefined, undo)
+      assert.equal(text.toString(), 'abc')
+      undoDecision(source, undo)
+      assert.equal(text.toString(), 'XYc')
+      assert.equal(baseText(source), 'abc')
+      partial.destroy()
+      source.destroy()
+    }
+  }
+})
+
+test('text added within a foreign proposal must have its own attribution', () => {
+  const doc = makeDoc('abc')
+  applyTrackedEdits(doc, [{ fromA: 1, toA: 1, insert: 'XY' }], 'editor', 1)
+  const untracked = clientOf(doc)
+  untracked.getText(TEXT_KEY).insert(2, 'more')
+  assert.match(checkSuggestionUpdate(doc, diffOf(doc, untracked), 'reviewer')!, /not tracked/)
+  const valid = clientOf(doc)
+  applyTrackedEdits(valid, [{ fromA: 2, toA: 2, insert: 'more' }], 'reviewer', 2)
+  assert.equal(checkSuggestionUpdate(doc, diffOf(doc, valid), 'reviewer'), null)
 })

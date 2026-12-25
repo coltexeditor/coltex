@@ -10,7 +10,7 @@ import type { z } from 'zod'
 import type { CreatedGitToken, CreateGitTokenBody, GitToken, TokenUse } from '@coltex/shared'
 import type { CollabHooks } from '../collab/server.ts'
 import type { Db } from '../db/client.ts'
-import { gitTokens, projects as projectsTable } from '../db/schema.ts'
+import { gitTokens, user, projects as projectsTable } from '../db/schema.ts'
 import { NotFoundError } from '../errors.ts'
 import type { HistoryService } from '../history/service.ts'
 import { git, gitOk, mergeText, SnapshotService } from '../history/snapshots.ts'
@@ -148,7 +148,9 @@ export class GitBridgeService {
       token = decoded.slice(decoded.indexOf(':') + 1)
     } else return undefined
     if (!token.startsWith('coltex_')) return undefined
-    const [row] = await this.db.select().from(gitTokens).where(eq(gitTokens.tokenHash, hashToken(token)))
+    const [match] = await this.db.select({ token: gitTokens, banned: user.banned }).from(gitTokens)
+      .innerJoin(user, eq(user.id, gitTokens.userId)).where(eq(gitTokens.tokenHash, hashToken(token)))
+    const row = !match?.banned && match?.token
     if (!row || !row.uses.includes(use) || (row.expiresAt && row.expiresAt.getTime() <= Date.now())) return undefined
     // Note the use, at most once a minute.
     if (!row.lastUsedAt || Date.now() - row.lastUsedAt.getTime() > 60_000) {
@@ -348,8 +350,8 @@ export class GitBridgeService {
   }
 
   /** Back up / restore the bridge repositories (their commit ids are what clones know). */
-  bundle(projectId: string, file: string): Promise<boolean> {
-    return this.snapshots.bundle(projectId, file)
+  prepareBundle(projectId: string, file: string) {
+    return this.snapshots.prepareBundle(projectId, file)
   }
 
   restoreBundle(projectId: string, file: string): Promise<void> {

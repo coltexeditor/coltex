@@ -35,7 +35,7 @@ upgrade_clear() {
   upgrade_boot_unit remove
   rm -f "$upgrade_dir/state"
   sync
-  rm -f "$upgrade_dir"/{previous.env,restore.yml,from,to,source,postgres,target,previous.yml,previous-override.yml,proxy}
+  rm -f "$upgrade_dir"/{previous.env,restore.yml,from,to,source,postgres,target,target.next,previous.yml,previous-override.yml,proxy}
 }
 
 # Only arm a boot job for a local root-owned systemd installation. Never
@@ -240,6 +240,15 @@ upgrade_finish() {
   upgrade_clear
 }
 
+upgrade_target() {
+  local item
+  for item in "$@"; do [[ "$item" =~ ^sha256:[a-f0-9]{64}$ ]]; done
+  printf '%s %s %s\n' "$1" "$2" "$3" >"$upgrade_dir/target.next"
+  mv "$upgrade_dir/target.next" "$upgrade_dir/target"
+  # Image identities must be durable before publishing the opening decision.
+  sync
+}
+
 upgrade_images() {
   local server_image="$1" compiler_image="$2" valkey_image="$3" digest
   for digest in "$@"; do [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]; done
@@ -287,13 +296,14 @@ upgrade_recover() {
     if [ "$candidate" != 0 ]; then [ "$current" = "$candidate" ]; fi
     # The decision was committed with a verified set of images. Only
     # restart those exact builds, even if a tag moved during the outage.
-    if [ -f "$upgrade_dir/target" ]; then
-      local forward_server forward_compiler forward_valkey
-      read -r forward_server forward_compiler forward_valkey <"$upgrade_dir/target"
-      upgrade_images "$forward_server" "$forward_compiler" "$forward_valkey"
-    else
-      docker compose start valkey compiler server
+    local forward_server forward_compiler forward_valkey
+    if [ ! -f "$upgrade_dir/target" ] ||
+       ! read -r forward_server forward_compiler forward_valkey <"$upgrade_dir/target" ||
+       ! printf '%s %s %s\n' "$forward_server" "$forward_compiler" "$forward_valkey" | cmp -s - "$upgrade_dir/target"; then
+      printf '%s\n' "Invalid upgrade image record: $upgrade_dir/target" >&2
+      return 1
     fi
+    upgrade_images "$forward_server" "$forward_compiler" "$forward_valkey"
     if [ -n "$guard" ]; then
       wait_for_deployment 120 guarded
       upgrade_sql 'ALTER DATABASE coltex RESET coltex.upgrade_guard'
@@ -434,7 +444,7 @@ upgrade_apply() {
   new_server=$(upgrade_identity server)
   new_compiler=$(upgrade_identity compiler)
   new_valkey=$(upgrade_identity valkey)
-  printf '%s %s %s\n' "$new_server" "$new_compiler" "$new_valkey" >"$upgrade_dir/target"
+  upgrade_target "$new_server" "$new_compiler" "$new_valkey"
   upgrade_record opening
   upgrade_sql 'ALTER DATABASE coltex RESET coltex.upgrade_guard'
   upgrade_finish

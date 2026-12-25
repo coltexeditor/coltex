@@ -30,6 +30,10 @@ async function check() {
   if (target.datname !== name || target.oid !== oid || target.cluster !== cluster) {
     throw new Error('Database identity changed')
   }
+  await fs.access(path.join(config.dataDir, '.restore-in-progress')).then(
+    () => { throw new Error('Incomplete restore') },
+    err => { if (err.code !== 'ENOENT') throw err },
+  )
   const pending = await pendingMigrations(db)
   if (action === 'plan') {
     console.log(pending)

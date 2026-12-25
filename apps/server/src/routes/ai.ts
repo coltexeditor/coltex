@@ -37,12 +37,13 @@ import type { FastifyRequest } from 'fastify'
 import { requireAdmin, requireUser } from '../auth/fastify.ts'
 import type { Deps } from '../deps.ts'
 import { ForbiddenError } from '../errors.ts'
+import { asDevice } from '../auth/live.ts'
 import { streamEvents } from './sse.ts'
 
 const IdParams = z.object({ id: ProjectId })
 const Ok = z.object({ ok: z.literal(true) })
 
-export const aiRoutes: FastifyPluginAsyncZod<Deps> = async (app, { ai, pi, aiSessions, projects }) => {
+export const aiRoutes: FastifyPluginAsyncZod<Deps> = async (app, { db, ai, pi, aiSessions, projects }) => {
   /**
    * The caller is a member and AI is set up. Every member can ask questions;
    * editors also get the drafting tools, and only they can apply.
@@ -96,7 +97,7 @@ export const aiRoutes: FastifyPluginAsyncZod<Deps> = async (app, { ai, pi, aiSes
   // Server-sent events: a snapshot first, then live updates.
   app.get('/projects/:id/ai/session/events', { schema: { params: IdParams } }, async (req, reply) => {
     const { session } = await sessionFor(req)
-    streamEvents<AiStreamEvent>(reply, send => session.subscribe(send))
+    streamEvents<AiStreamEvent>(db, reply, send => session.subscribe(send))
   })
 
   app.post(
@@ -104,7 +105,7 @@ export const aiRoutes: FastifyPluginAsyncZod<Deps> = async (app, { ai, pi, aiSes
     { schema: { params: IdParams, body: AiMessageBody, response: { 202: Ok } } },
     async (req, reply) => {
       const { session, project, user } = await sessionFor(req)
-      await session.send(req.body, project, user)
+      await asDevice(db, req, () => session.send(req.body, project, user), project.id)
       return reply.code(202).send({ ok: true })
     },
   )
@@ -182,7 +183,7 @@ export const aiRoutes: FastifyPluginAsyncZod<Deps> = async (app, { ai, pi, aiSes
     { schema: { params: IdParams, body: AiApplyBody, response: { 200: AiApplyResult } } },
     async req => {
       const { session, project, user } = await editingSessionFor(req)
-      return session.apply(req.body, project, user)
+      return asDevice(db, req, () => session.apply(req.body, project, user), project.id)
     },
   )
 
@@ -191,7 +192,7 @@ export const aiRoutes: FastifyPluginAsyncZod<Deps> = async (app, { ai, pi, aiSes
     { schema: { params: IdParams, response: { 200: z.object({ message: z.string(), compile: CompileResult }) } } },
     async req => {
       const { session, project } = await editingSessionFor(req)
-      return session.undo(project)
+      return asDevice(db, req, () => session.undo(project), project.id)
     },
   )
 

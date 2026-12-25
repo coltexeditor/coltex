@@ -40,6 +40,11 @@ import { ProjectService } from './projects/service.ts'
 import { ReviewService } from './review/service.ts'
 import { createStore, storageLocation } from './storage/index.ts'
 
+const restoring = await fs.stat(path.join(config.dataDir, '.restore-in-progress')).catch(err => {
+  if (err.code === 'ENOENT') return undefined
+  throw err
+})
+if (restoring) throw new Error('Incomplete restore. Keep this instance offline and restore into a fresh instance.')
 const db = createDb(config.databaseUrl)
 for (let attempt = 0; ; attempt++) {
   try {
@@ -91,6 +96,7 @@ const auth = createAuth({
   baseURL: config.publicUrl,
   trustedOrigins: config.trustedOrigins,
   extraOrigins: () => network.extraOrigins(),
+  sessionDeleted: (userId, sessionId) => collab.closeSessions(userId, sessionId),
   userDeletion: projects,
   rateLimitStorage: signIns.rateLimitStorage(),
 })
@@ -98,11 +104,13 @@ const queue = new CompileQueue(config.redisUrl)
 queue.beforeCompile = id => store.syncForCompile(id)
 const history = new HistoryService({ db, snapshots, store, projects })
 const collab = new CollabServer({
+  db,
   journalDir: path.join(config.dataDir, 'pending-saves'),
   auth,
   projects,
   store,
   docs: new DocService(db),
+  onAccessChanged: (userId, projectId) => aiSessions.dropUser(userId, projectId),
   onEdit: (projectId, userId) => history.noteChange(projectId, userId),
 })
 if (maintenance === undefined) await collab.recover()
@@ -116,7 +124,7 @@ const pi = new PiRuntimeManager({
 const monitor = new MonitorHistory(db, () => queue.containers())
 queue.onBuild = (ms, status) => void monitor.recordBuild(ms, status)
 const backup = new BackupService(
-  { db, store, collab, snapshots, gitBridge: { bundle: (id, file) => gitBridge.bundle(id, file) }, box },
+  { db, store, collab, snapshots, gitBridge: { prepareBundle: (id, file) => gitBridge.prepareBundle(id, file) }, box },
   {
     tmpDir: path.join(config.cacheDir, 'backup'),
     instanceSecret: config.secret,
@@ -157,10 +165,11 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     stopping = true
     // Record pending edits as a version before going down.
     clearInterval(idleSweep)
+    backup.stop()
+    await backup.idle()
     await history.flushAll()
     await network.dispose()
     await monitor.stop()
-    backup.stop()
     pi.close()
     await collab.close()
     await app.close()

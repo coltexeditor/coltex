@@ -32,7 +32,10 @@ export class WebDav {
   private readonly base: URL
   private readonly auth: string | undefined
 
-  constructor(opts: { url: string; username: string; password: string }) {
+  private readonly signal?: AbortSignal
+
+  constructor(opts: { url: string; username: string; password: string; signal?: AbortSignal }) {
+    this.signal = opts.signal
     this.base = new URL(opts.url.endsWith('/') ? opts.url : `${opts.url}/`)
     this.auth = opts.username || opts.password ? `Basic ${Buffer.from(`${opts.username}:${opts.password}`).toString('base64')}` : undefined
   }
@@ -46,7 +49,7 @@ export class WebDav {
     if (this.auth) headers.set('authorization', this.auth)
     let res: Response
     try {
-      res = await fetch(url, { ...init, method, headers, redirect: 'follow' })
+      res = await fetch(url, { ...init, signal: this.signal, method, headers, redirect: 'follow' })
     } catch (err) {
       const cause = (err as { cause?: { code?: string; message?: string } }).cause
       throw new WebDavError(`WebDAV ${method} ${url.pathname}: cannot connect (${cause?.code ?? cause?.message ?? (err as Error).message})`, 0)

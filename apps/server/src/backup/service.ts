@@ -8,7 +8,9 @@ import type { Db } from '../db/client.ts'
 import { appSettings, backupRuns, projects } from '../db/schema.ts'
 import { BadRequestError, ConflictError } from '../errors.ts'
 import type { SnapshotService } from '../history/snapshots.ts'
+import { writeProjectEntries } from '../storage/create.ts'
 import type { ProjectStore } from '../storage/types.ts'
+import { startTiming, finishTiming } from '../soak-metrics.ts'
 import { ARCHIVE_FORMAT, MANIFEST, writeArchive, type ArchiveEntry, type BackupManifest } from './archive.ts'
 import { WebDav } from './webdav.ts'
 
@@ -115,22 +117,23 @@ export class BackupService {
   private readonly db: Db
   private readonly store: ProjectStore
   private readonly collab: Pick<CollabHooks, 'withBackup'>
-  private readonly snapshots: Pick<SnapshotService, 'bundle'>
+  private readonly snapshots: Pick<SnapshotService, 'prepareBundle'>
   /** The Git bridge's repositories: people's clones know their commits. */
-  private readonly gitBridge?: Pick<SnapshotService, 'bundle'>
+  private readonly gitBridge?: Pick<SnapshotService, 'prepareBundle'>
   private readonly box: SecretBox
   private readonly opts: BackupOptions
   private timer: NodeJS.Timeout | undefined
   /** The backup this process is running, if any. */
   private current: Promise<void> | undefined
+  private readonly shutdown = new AbortController()
 
   constructor(
     deps: {
       db: Db
       store: ProjectStore
       collab: Pick<CollabHooks, 'withBackup'>
-      snapshots: Pick<SnapshotService, 'bundle'>
-      gitBridge?: Pick<SnapshotService, 'bundle'>
+      snapshots: Pick<SnapshotService, 'prepareBundle'>
+      gitBridge?: Pick<SnapshotService, 'prepareBundle'>
       box: SecretBox
     },
     opts: BackupOptions,
@@ -154,6 +157,7 @@ export class BackupService {
   }
 
   stop(): void {
+    this.shutdown.abort()
     clearInterval(this.timer)
   }
 
@@ -169,6 +173,17 @@ export class BackupService {
         .update(backupRuns)
         .set({ status: 'failed', finishedAt: new Date(), error: 'Interrupted: the server stopped during the backup' })
         .where(eq(backupRuns.status, 'running'))
+      // Only this service's private workspaces, while holding the same
+      // advisory lock as a live backup. Never follow a symlink.
+      const dirs = await fs.readdir(this.opts.tmpDir, { withFileTypes: true }).catch(err => {
+        if (err.code === 'ENOENT') return []
+        throw err
+      })
+      for (const dir of dirs) {
+        if (dir.isDirectory() && /^backup-[a-zA-Z0-9]{6}$/.test(dir.name)) {
+          await fs.rm(path.join(this.opts.tmpDir, dir.name), { recursive: true, force: true })
+        }
+      }
     })
   }
 
@@ -227,7 +242,7 @@ export class BackupService {
 
   private client(s: Stored): WebDav {
     if (!s.url) throw new BadRequestError('Set the WebDAV folder first')
-    return new WebDav({ url: s.url, username: s.username, password: s.password ? this.box.open(s.password) : '' })
+    return new WebDav({ signal: this.shutdown.signal, url: s.url, username: s.username, password: s.password ? this.box.open(s.password) : '' })
   }
 
   /** Check that the folder exists (or can be made) and is writable, with unsaved changes applied. */
@@ -260,6 +275,7 @@ export class BackupService {
   async run(trigger: BackupRun['trigger']): Promise<BackupRun> {
     const s = await this.stored()
     if (!s.url) throw new BadRequestError('Set the WebDAV folder first')
+    if (this.shutdown.signal.aborted) throw new ConflictError('Server is stopping')
     if (this.current) throw new ConflictError('A backup is already running')
     const client = await this.db.$client.connect()
     let locked = false
@@ -270,16 +286,21 @@ export class BackupService {
     let run: Row
     try {
       locked = (await client.query<{ ok: boolean }>('select pg_try_advisory_lock($1) as ok', [LOCK_KEY])).rows[0]!.ok
+      if (this.shutdown.signal.aborted) throw new ConflictError('Server is stopping')
       if (!locked) throw new ConflictError('A backup is already running')
       ;[run] = (await this.db.insert(backupRuns).values({ trigger, status: 'running' }).returning()) as [Row]
     } catch (err) {
       await release()
       throw err
     }
-    this.current = this.perform(run, s).finally(async () => {
-      await release()
-      this.current = undefined
-    })
+    // The HTTP response does not await this task. Even a failed status
+    // update or connection release must be observed here.
+    this.current = this.perform(run, s)
+      .catch(err => console.error('backup: could not record failure', err))
+      .finally(async () => {
+        try { await release() } finally { this.current = undefined }
+      })
+      .catch(err => console.error('backup: could not release lock', err))
     await this.db.delete(backupRuns).where(lt(backupRuns.id, run.id - RUNS_KEPT))
     return toRun(run)
   }
@@ -303,9 +324,12 @@ export class BackupService {
   }
 
   private async perform(run: Row, s: Stored): Promise<void> {
-    await fs.mkdir(this.opts.tmpDir, { recursive: true })
-    const work = await fs.mkdtemp(path.join(this.opts.tmpDir, 'backup-'))
+    let cleanup: string | undefined
     try {
+      if (this.shutdown.signal.aborted) throw new Error('Server is stopping')
+      await fs.mkdir(this.opts.tmpDir, { recursive: true })
+      const work = await fs.mkdtemp(path.join(this.opts.tmpDir, 'backup-'))
+      cleanup = work
       const password = s.encryption ? this.box.open(s.encryption) : undefined
       const name = fileName(run.startedAt, !!password)
       const dav = this.client(s)
@@ -316,28 +340,43 @@ export class BackupService {
       const archive = path.join(work, name)
       // Freeze persistence and tree mutations while capturing one generation. Editing
       // can continue in memory. Release the locks before any remote upload.
-      const bytes = await this.collab.withBackup(ids, async () => {
+      const pack: Array<() => Promise<void>> = []
+      const waiting = startTiming()
+      const entries = await this.collab.withBackup(ids, async () => {
+        finishTiming('backupAcquire', waiting)
+        const captured = startTiming()
         const dump = path.join(work, 'database.sql')
         await this.opts.dumpDatabase(dump)
+        finishTiming('backupDump', captured)
         const current = (await this.db.select({ id: projects.id }).from(projects)).map(r => r.id)
         if (current.sort().join() !== ids.sort().join()) throw new Error('Projects changed during backup, retry')
         const entries: ArchiveEntry[] = []
         for (const id of ids) {
+          this.shutdown.signal.throwIfAborted()
           const tree = await this.store.listTree(id)
           if (tree) {
             entries.push({ name: `projects/${id}/`, folder: true })
             for (const folder of tree.folders) entries.push({ name: `projects/${id}/${folder}/`, folder: true })
-            for (const f of tree.files) {
-              entries.push({
-                name: `projects/${id}/${f.path}`,
-                read: () => this.store.readFile(id, f.path),
-              })
-            }
+            const sources = tree.files.map((f, i) => ({ source: f.path, file: path.join(work, `source-${id}-${i}`) }))
+            await writeProjectEntries(sources, async ({ source, file }) => {
+              this.shutdown.signal.throwIfAborted()
+              if (this.store.snapshotFile) await this.store.snapshotFile(id, source, file)
+              else await fs.writeFile(file, await this.store.readFile(id, source))
+            }, this.store.snapshotFile ? 8 : 2)
+            for (const { source, file } of sources) entries.push({ name: `projects/${id}/${source}`, file })
           }
           const bundle = path.join(work, `${id}.bundle`)
-          if (await this.snapshots.bundle(id, bundle)) entries.push({ name: `history/${id}.bundle`, file: bundle })
+          const history = await this.snapshots.prepareBundle(id, bundle)
+          if (history) {
+            pack.push(history)
+            entries.push({ name: `history/${id}.bundle`, file: bundle })
+          }
           const bridge = path.join(work, `${id}.git-bridge.bundle`)
-          if (this.gitBridge && (await this.gitBridge.bundle(id, bridge))) entries.push({ name: `git-bridge/${id}.bundle`, file: bridge })
+          const gitBridge = await this.gitBridge?.prepareBundle(id, bridge)
+          if (gitBridge) {
+            pack.push(gitBridge)
+            entries.push({ name: `git-bridge/${id}.bundle`, file: bridge })
+          }
         }
 
         const secret: BackupManifest['secret'] = this.opts.secretFromEnv ? 'environment' : password ? 'included' : 'omitted'
@@ -352,8 +391,15 @@ export class BackupService {
         entries.unshift({ name: MANIFEST, buffer: Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`) }, { name: 'database.sql', file: dump })
         if (secret === 'included') entries.push({ name: 'secret', buffer: Buffer.from(this.opts.instanceSecret) })
 
-        return writeArchive(archive, entries, { password })
+        finishTiming('backupCapture', captured)
+        return entries
       })
+      // Compression, encryption and network activity do not block saves.
+      for (const build of pack) {
+        this.shutdown.signal.throwIfAborted()
+        await build()
+      }
+      const bytes = await writeArchive(archive, entries, { password, signal: this.shutdown.signal })
       await dav.upload(name, archive)
 
       const listed = await dav.list()
@@ -374,10 +420,11 @@ export class BackupService {
       console.error('backup failed', err)
       await this.db
         .update(backupRuns)
-        .set({ status: 'failed', finishedAt: new Date(), error: (err as Error).message.slice(0, 2000) })
+        .set({ status: 'failed', finishedAt: new Date(), error: (err instanceof Error ? err.message : String(err)).slice(0, 2000) })
         .where(eq(backupRuns.id, run.id))
     } finally {
-      await fs.rm(work, { recursive: true, force: true })
+      if (cleanup) await fs.rm(cleanup, { recursive: true, force: true })
+        .catch(err => console.warn('backup: temporary files retained', err))
     }
   }
 }

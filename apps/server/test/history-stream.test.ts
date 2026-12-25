@@ -68,6 +68,10 @@ test('streamed snapshots preserve paths, binary bytes, reuse blobs and match the
   assert.equal((await snapshots.readFile(projectId, first.id, '中文/笔记.tex'))?.toString(), '特殊路径内容\n')
   assert.equal((await snapshots.readFile(projectId, first.id, 'newline\nname.tex'))?.toString(), 'newline path\n')
 
+  const archive = await snapshots.archiveFiles(projectId, first.id)
+  assert.equal(archive.length, files.size)
+  for (const entry of archive) assert.deepEqual(await entry.read(), Buffer.from(files.get(entry.path)!))
+
   // The streamed commit has exactly the same tree hash as the old buffered input on the same files.
   const referenceDir = path.join(root, 'reference.git')
   const reference = await referenceTree(store, projectId, referenceDir, [...files.keys()].sort())

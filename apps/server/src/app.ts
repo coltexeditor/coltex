@@ -47,6 +47,9 @@ export async function buildApp(
   opts: { maintenance?: () => boolean; logger?: boolean; handleUpgrade?: (req: IncomingMessage, socket: Duplex, head: Buffer) => boolean } = {},
 ) {
   const app = Fastify({ logger: opts.logger ?? true, bodyLimit: config.maxUploadBytes, trustProxy: config.fastifyTrustProxy }).withTypeProvider<ZodTypeProvider>()
+  if (process.env.COLTEX_SOAK_METRICS === '1') {
+    app.addHook('onRequest', async (req, reply) => { reply.header('x-request-id', req.id) })
+  }
   app.addHook('onRequest', async (req, reply) => {
     if (!opts.maintenance?.()) return
     if (req.method === 'GET' && req.url === '/api/health') return reply.send({ ok: true, maintenance: true })
@@ -64,6 +67,7 @@ export async function buildApp(
   securityHeaders(app)
 
   app.setErrorHandler((err: FastifyError, _req, reply) => {
+    if (err.code === 'EROFS') return reply.code(503).send({ error: 'Storage is read-only' })
     if (err.code === 'ENOSPC' || err.code === 'EDQUOT') return reply.code(507).send({ error: 'Storage full' })
     if (['57P01', '57P02', '57P03', 'ECONNREFUSED', 'ENOTFOUND', 'ECONNRESET'].includes(err.code)) {
       return reply.code(503).send({ error: 'Service temporarily unavailable' })

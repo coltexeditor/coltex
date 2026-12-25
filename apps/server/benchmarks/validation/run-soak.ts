@@ -2,20 +2,21 @@
 // cgroup. A resumed fixture begins a new continuous measurement interval.
 import fs from 'node:fs/promises'
 import os from 'node:os'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import path from 'node:path'
-import { execFile } from 'node:child_process'
+import { execFile, fork } from 'node:child_process'
 import { promisify } from 'node:util'
 import { Queue } from 'bullmq'
 import { Redis } from 'ioredis'
 import * as Y from 'yjs'
-import yazl from 'yazl'
-import { applyTrackedEdits, relPos, TEXT_KEY } from '@coltex/review'
+import { applyTrackedEdits, changesMap, commentsMap, relPos, TEXT_KEY } from '@coltex/review'
 import {
-  addMember, api, compile, verifyCompile, compose, connectCollab, containerName, inspectBudget, createCommentFromDoc, createProject, docker,
-  getFile, inviteUser, jarCookie, json, newJar, parseFlags, putFile, readSource, resolveDoc, round, setupAdmin, sleep,
-  stats, openPg, storedDocText, readDiskFile, valEnv, waitFor, waitHealthy, type CookieJar, type User,
+  makeZip, addMember, api, compile, verifyCompile, compose, connectCollab, containerName, inspectBudget, createProject, docker,
+  inviteUser, jarCookie, json, parseFlags, putFile, readSource, resolveDoc, setupAdmin, sleep,
+  openPg, storedDocText, readDiskFile, valEnv, waitFor, waitHealthy, type CookieJar, type User,
 } from './lib.ts'
+import { SoakHttp, watchReceipt } from './soak-probes.ts'
+import { SoakSeries, generatorMonitor } from './soak-windows.ts'
 import { startValidationWebDav } from './fake-webdav.ts'
 
 const execFileAsync = promisify(execFile)
@@ -48,16 +49,7 @@ const privateState = async (state: unknown) => {
 }
 const sliceTool = path.resolve('apps/server/benchmarks/validation/cgroup-slice.sh')
 const composeEnv = {
-  VAL_CGROUP_PARENT: linuxHost ? '' : slice, VAL_COMPILER_CPUS: '2', VAL_COMPILER_MEMORY: '4g', VAL_COMPILE_CONCURRENCY: '1', VAL_COMPILE_TIMEOUT: '60',
-}
-const agg = () => ({ n: 0, sum: 0, max: 0, values: [] as number[] })
-const addAgg = (a: { n: number; sum: number; max: number; values: number[] }, ms: number) => {
-  a.n++; a.sum += ms; a.max = Math.max(a.max, ms)
-  a.values.push(ms)
-}
-const summarizeAgg = (a: { n: number; sum: number; max: number; values: number[] }) => {
-  const s = stats(a.values)
-  return { n: a.n, p50: s.p50, p95: s.p95, p99: s.p99, max: a.n ? round(Math.max(a.max, s.max ?? 0)) : null, mean: a.n ? round(a.sum / a.n) : null }
+  VAL_SOAK_METRICS: '1', VAL_CGROUP_PARENT: linuxHost ? '' : slice, VAL_COMPILER_CPUS: '2', VAL_COMPILER_MEMORY: '4g', VAL_COMPILE_CONCURRENCY: '1', VAL_COMPILE_TIMEOUT: '60',
 }
 const restoreUser = (u: any): User => {
   const jar: CookieJar = new Map(u.jar)
@@ -67,17 +59,6 @@ const dumpUser = (u: User) => ({ id: u.id, email: u.email, name: u.name, passwor
 
 async function sh(file: string, args: string[]) {
   return execFileAsync('bash', [file, ...args], { timeout: 30_000, maxBuffer: 4 * 1024 * 1024 })
-}
-function makeZip(items: Array<{ name: string; data: Buffer | string }>): Promise<Buffer> {
-  const zip = new yazl.ZipFile()
-  for (const it of items) zip.addBuffer(Buffer.isBuffer(it.data) ? it.data : Buffer.from(it.data), it.name)
-  zip.end()
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = []
-    zip.outputStream.on('data', (c: Buffer) => chunks.push(c))
-    zip.outputStream.on('end', () => resolve(Buffer.concat(chunks)))
-    zip.outputStream.on('error', reject)
-  })
 }
 function article(marker: string, sections = 3): string {
   let body = ''
@@ -215,14 +196,86 @@ async function seed(): Promise<State> {
   }
 }
 
+// Run the same fixture inside the isolated network without publishing a
+// port. Use the returned container ID for cleanup, never a pre-existing name.
+let davId: string | undefined
+async function containerDav(password: string) {
+  const name = instance + '-webdav'
+  const module = path.resolve('apps/server/benchmarks/validation/fake-webdav.ts')
+  const script = `
+    import { startValidationWebDav } from '/dav.ts'
+    import { writeFileSync, renameSync } from 'node:fs'
+    const dav = await startValidationWebDav({ username: 'soak', password: process.env.DAV_PASSWORD, port: 8080 })
+    let count = -1
+    setInterval(() => {
+      if (count === dav.files.size) return
+      count = dav.files.size
+      writeFileSync('/tmp/next', String(count))
+      renameSync('/tmp/next', '/tmp/kept')
+    }, 100)
+  `
+  const { stdout } = await execFileAsync('docker', [
+    'run', '--rm', '-d', '--pull', 'never', '--network', instance + '_default', '--name', name,
+    '--user', '1000:1000', '--read-only', '--tmpfs', '/tmp', '--cap-drop', 'ALL',
+    '--mount', `type=bind,src=${module},dst=/dav.ts,readonly`, '-e', 'DAV_PASSWORD',
+    '--entrypoint', 'node', process.env.VAL_SERVER_IMAGE ?? 'coltex-validation:server', '--input-type=module', '-e', script,
+  ], { env: { ...process.env, DAV_PASSWORD: password }, timeout: 30_000 })
+  const id = davId = stdout.trim()
+  const files = { size: 0 }
+  async function refresh() {
+    const r = await docker(['exec', id, 'cat', '/tmp/kept'], { allowFailure: true, timeout: 5000 })
+    if (r.code || !/^\d+$/.test(r.stdout.trim())) return false
+    files.size = Number(r.stdout.trim())
+    return true
+  }
+  await waitFor(refresh, 'WebDAV readiness')
+  return { files, containerUrl: `http://${name}:8080`, refresh, close: async () => {
+    if (!await refresh()) throw new Error('Missing WebDAV count')
+    await docker(['rm', '-f', id])
+    davId = undefined
+  } }
+}
+
+const readers = new Set<ReturnType<typeof fork>>()
+function readerGroup() {
+  const ext = import.meta.url.endsWith('.ts') ? 'ts' : 'mjs'
+  const child = fork(new URL('./soak-reader.' + ext, import.meta.url), [], { env: { PATH: process.env.PATH } })
+  const pending = new Map<number, (value: unknown, failed: boolean) => void>()
+  let seq = 0
+  const fail = () => { for (const finish of pending.values()) finish(null, true) }
+  readers.add(child)
+  child.once('exit', () => readers.delete(child))
+  child.on('exit', fail).on('error', fail)
+  child.on('message', (m: any) => pending.get(m.seq)?.(m.value, !!m.error))
+  return {
+    call(op: string, fields = {}) {
+      return new Promise<any>((resolve, reject) => {
+        if (!child.connected) return reject(new Error('Reader exited'))
+        const id = ++seq
+        const timer = setTimeout(() => pending.get(id)?.(null, true), 35_000)
+        pending.set(id, (value, failed) => {
+          clearTimeout(timer)
+          pending.delete(id)
+          if (failed) reject(new Error('Reader failure: ' + op))
+          else resolve(value)
+        })
+        child.send({ seq: id, op, ...fields })
+      })
+    },
+    disconnect() { if (child.connected) child.disconnect() },
+  }
+}
+
 async function main() {
   let bindAddress: string | undefined
   const initialHost = linuxHost ? await readHost() : undefined
   if (linuxHost) {
     const engine = (await docker(['info', '-f', '{{.Name}}'])).stdout.trim()
     if (engine !== os.hostname() || !Number.isFinite(initialHost?.oomKills)) throw new Error('Unexpected host or counters')
-    bindAddress = (await docker(['network', 'inspect', 'bridge', '-f', '{{(index .IPAM.Config 0).Gateway}}'])).stdout.trim()
-    if (!/^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)/.test(bindAddress)) throw new Error('Private Docker gateway required')
+    if (flags['webdav-container'] !== 'true') {
+      bindAddress = (await docker(['network', 'inspect', 'bridge', '-f', '{{(index .IPAM.Config 0).Gateway}}'])).stdout.trim()
+      if (!/^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)/.test(bindAddress)) throw new Error('Private Docker gateway required')
+    }
   }
   let state: State
   if (resume) {
@@ -241,7 +294,7 @@ async function main() {
   const { a: projectA, b: projectB, compileA, compileB, many } = state.projects
   const { a: docA, b: docB } = state.docs
   const davPassword = randomBytes(24).toString('hex')
-  const dav = await startValidationWebDav({ username: 'soak', password: davPassword, bindAddress })
+  const dav = flags['webdav-container'] === 'true' ? await containerDav(davPassword) : await startValidationWebDav({ username: 'soak', password: davPassword, bindAddress })
   // Leave the scheduler an uncontested slot during longer runs.
   const slot = Math.ceil((Date.now() + 10 * 60_000) / 3600_000) * 3600_000
   const expectSchedule = durationSec >= 5400
@@ -249,10 +302,38 @@ async function main() {
   await json(env, admin.jar, 'PUT', '/admin/backup', { url: backupUrl, username: 'soak', password: davPassword, schedule: 'daily', hour: new Date(slot).getUTCHours(), timeZone: 'UTC', keep: 3 })
 
   let stopAt = 0
-  const wsAgg = agg(), saveAgg = agg(), apiAgg = agg(), historyAgg = agg(), compileAgg = agg(), backupAgg = agg(), reviewAgg = agg()
-  const counters = { savesInterrupted: 0, edits: 0, wsTokens: 0, wsUnresolved: 0, savesExpected: 0, savesOver5s: 0, savesTimedOut: 0, savesReadErrors: 0, httpRequests: 0, httpErrors: 0, http5xx: 0, reviewsCreated: 0, reviewsRejected: 0, suggestionsAdded: 0, compiles: 0, compilesVerified: 0, compileFailures: 0, snapshots: 0, snapshotErrors: 0, backups: 0, backupErrors: 0, readerReconnects: 0, writerSwitches: 0, wsDelivered: 0 }
+  const monitor = generatorMonitor()
+  const series = new Map<string, SoakSeries>()
+  const agg = (name: string) => {
+    const a = new SoakSeries()
+    series.set(name, a)
+    return a
+  }
+  const addAgg = (a: SoakSeries, ms: number) => a.add(ms, performance.now() - started)
+  const summarizeAgg = (a: SoakSeries) => a.read(performance.now() - started)
+  const wsAgg = agg('ws'), saveAgg = agg('autosave'), apiAgg = agg('http'), historyAgg = agg('history')
+  const compileAgg = agg('compile'), backupAgg = agg('backup'), reviewAgg = agg('review'), diskAgg = agg('diskRead')
+  const ackAgg = agg('transportAck'), receiptAgg = agg('saveReceipt'), verificationAgg = agg('receiptCheck')
+  const decisions = { accept: agg('accept'), reject: agg('reject') }
+  const routes = ['project', 'fileA', 'reviewA', 'fileB', 'tree', 'historyList', 'source'].map(agg)
+  async function getReview(project: string) {
+    const start = performance.now()
+    try { return await json<any>(env, owner.jar, 'GET', `/projects/${project}/review`) }
+    finally { addAgg(reviewAgg, performance.now() - start) }
+  }
+  const counters = { savesInterrupted: 0, receiptProbes: 0, receiptVerified: 0, receiptFailures: 0, receiptMismatches: 0, edits: 0, wsTokens: 0, wsUnresolved: 0, savesExpected: 0, savesOver5s: 0, savesTimedOut: 0, savesReadErrors: 0, httpRequests: 0, httpErrors: 0, http5xx: 0, reviewsCreated: 0, reviewsRejected: 0, reviewsAccepted: 0, suggestionsAdded: 0, compiles: 0, compilesVerified: 0, compileFailures: 0, snapshots: 0, snapshotErrors: 0, backups: 0, backupErrors: 0, readerReconnects: 0, writerSwitches: 0, wsDelivered: 0 }
   const clientErrors: string[] = []
+  const recordError = (reason: string) => {
+    if (clientErrors.length >= 50) clientErrors.shift()
+    clientErrors.push(reason.slice(0, 500))
+  }
   let running = true
+  let interrupted: string | undefined
+  const stop = (signal: string) => { interrupted ??= signal; running = false }
+  process.on('SIGINT', stop)
+  process.on('SIGTERM', stop)
+  const timeouts: { at: number; writer: number; document: string; slot: number; elapsedMs: number; lastReadMs: number }[] = []
+  const liveHistory = agg('editedHistoryList')
   const saveTokens = new Map<string, { startedAt: number; timeout: boolean }>()
   const pendingWs = new Map<string, { sentAt: number; resolved: boolean }>()
   const active = new Set<Awaited<ReturnType<typeof connectCollab>>>()
@@ -295,30 +376,66 @@ async function main() {
     active.add(client)
     reviewersClients.push({ client, docKey: r === 0 ? 'a' : 'b' })
   }
-  const readers: Array<{ client: any; fixed: boolean; index: number; current: 'a' | 'b' }> = [
-    { client: observerA, fixed: true, index: 0, current: 'a' },
-    { client: observerB, fixed: true, index: 1, current: 'b' },
-  ]
-  for (let i = 0; i < 12; i++) {
-    const docKey: 'a' | 'b' = i % 2 === 0 ? 'a' : 'b'
-    const viewer = viewers[(i + 2) % viewers.length]!
-    const c = await connectCollab(env, viewer.cookie(), docKey === 'a' ? projectA : projectB, docKey === 'a' ? docA : docB)
-    await waitFor(() => (c.provider as any).unsyncedChanges === 0, `reader ${i} sync`, { timeoutMs: 15_000, intervalMs: 10 })
-    active.add(c)
-    readers.push({ client: c, fixed: false, index: i + 2, current: docKey })
-  }
+  const groups = [readerGroup(), readerGroup()]
+  const readers = Array.from({ length: 12 }, (_, i) => ({ index: i + 2, current: (i % 2 ? 'b' : 'a') as 'a' | 'b' }))
+  const connectReader = (r: typeof readers[number]) => groups[r.index % groups.length]!.call('connect', {
+    index: r.index, base: env.base, cookie: viewers[r.index % viewers.length]!.cookie(),
+    project: state.projects[r.current], doc: state.docs[r.current],
+  })
+  for (const reader of readers) await connectReader(reader)
+  let workerStats: any[] = []
   // Helpers for slot replacement and sampled edits.
   const SLOT = 90
   // Reserve distinct cells for 96 edits per writer, more than a full deadline.
   const turns = [0, 0, 0, 0]
   const expected = { a: new Map<number, string>(), b: new Map<number, string>() }
   const pendingSaves = new Set<Promise<void>>()
+  const http = new SoakHttp(counters)
+  env.measureRequest = http.measure
+  const watching = new Set<number>()
+  // Stagger writers to bound Yjs rehydration cost on the load generator.
+  const nextReceipt = writers.map((_, index) => index * 2000)
+  const verifyReceipt = async (index: number, key: 'a' | 'b', token: string, slot: number, start: number) => {
+    watching.add(index)
+    const id = ++counters.receiptProbes
+    try {
+      const result = await watchReceipt(writers[index]!.client.provider, id, start)
+      addAgg(ackAgg, result.ackMs)
+      addAgg(receiptAgg, result.savedMs)
+      // Later edits may already be present. The sampled cell cannot be
+      // reused within the deadline. Verify it in both independent stores.
+      const checking = performance.now()
+      const db = await openPg(env)
+      try {
+        const [disk, stored] = await Promise.all([
+          readDiskFile(env, state.projects[key], 'main.tex'), storedDocText(db, state.docs[key]),
+        ])
+        if (disk.toString().slice(slot, slot + SLOT) !== token || stored?.slice(slot, slot + SLOT) !== token) {
+          counters.receiptMismatches++
+          throw new Error('saved cell mismatch')
+        }
+        counters.receiptVerified++
+        addAgg(verificationAgg, performance.now() - checking)
+      } finally { await db.end() }
+    } catch (err) {
+      counters.receiptFailures++
+      recordError(`receipt ${id} document ${key}: ${String(err)}`)
+    } finally { watching.delete(index) }
+  }
   const started = performance.now()
   state.startAt = Date.now()
   state.endAt = state.startAt + durationSec * 1000
   state.segments.push({ startedAt: state.startAt, pid: process.pid })
   await privateState(state)
   stopAt = started + durationSec * 1000
+  // Never shorten a job's interval to the remaining run time. A timer
+  // rounded down by a fraction of a millisecond can fire just before stopAt.
+  async function nextJob(interval: number) {
+    if (performance.now() + interval >= stopAt) return false
+    const until = performance.now() + interval
+    while (running && performance.now() < until) await sleep(Math.min(1000, until - performance.now()))
+    return running && performance.now() < stopAt
+  }
   let seq = 0
   const writerJobs = writers.map(async (w, index) => {
     while (running && performance.now() < stopAt) {
@@ -335,19 +452,30 @@ async function main() {
       w.busy = true
       try {
         const client = w.client
+        const editing = performance.now()
         client.doc.transact(() => {
           if (client.text.length >= slot + SLOT) client.text.delete(slot, SLOT)
           client.text.insert(slot, content)
         })
         counters.edits++
         expected[key].set(slot, content)
+        if (!watching.has(index) && editing - started >= nextReceipt[index]!) {
+          nextReceipt[index] = editing - started + 30_000
+          const probe = verifyReceipt(index, key, content, slot, editing)
+          pendingSaves.add(probe)
+          void probe.finally(() => pendingSaves.delete(probe))
+        }
         if (sampleSave) {
           const start = saveTokens.get(tok)!.startedAt
           const task = (async () => {
             try {
+              let lastReadMs = 0
               while (performance.now() - start < 15_000) {
+                const reading = performance.now()
                 const disk = await readDiskFile(env, key === 'a' ? projectA : projectB, 'main.tex')
                   .catch(() => { counters.savesReadErrors++; return null })
+                lastReadMs = performance.now() - reading
+                addAgg(diskAgg, lastReadMs)
                 const elapsed = performance.now() - start
                 if (elapsed <= 15_000 && disk?.includes(tok)) {
                   addAgg(saveAgg, elapsed)
@@ -357,13 +485,15 @@ async function main() {
                 await sleep(100)
               }
               counters.savesTimedOut++
+              if (timeouts.length < 64) timeouts.push({ at: Date.now(), writer: index, document: key, slot,
+                elapsedMs: performance.now() - start, lastReadMs })
             } finally { saveTokens.delete(tok) }
           })()
           pendingSaves.add(task)
           void task.finally(() => pendingSaves.delete(task))
         }
       } catch (err) {
-        clientErrors.push(`writer ${index}: ${String(err)}`)
+        recordError(`writer ${index}: ${String(err)}`)
       } finally {
         w.busy = false
       }
@@ -372,7 +502,6 @@ async function main() {
   })
   // Readers: HTTP file/tree/review/history/PDF reads + periodic WS reconnect/project switch.
   const readerJobs = readers.map(async (r) => {
-    if (r.fixed) return
     let local = r.index
     while (running && performance.now() < stopAt) {
       const action = local++ % 7
@@ -386,26 +515,22 @@ async function main() {
         else if (action === 4) res = await api(env, owner.jar, 'GET', `/projects/${many}`)
         else if (action === 5) res = await api(env, owner.jar, 'GET', `/projects/${compileA}/history?limit=5`)
         else res = await api(env, owner.jar, 'GET', `/projects/${compileA}/files/main.tex`)
-        counters.httpRequests++
-        if (res.status >= 500) counters.http5xx++
-        if (!res.ok) counters.httpErrors++
-        await res.arrayBuffer().catch(() => {})
+        await res.body?.cancel()
       } catch (err) {
-        counters.httpRequests++; counters.httpErrors++; clientErrors.push(`reader http: ${String(err)}`)
+        recordError(`reader http: ${String(err)}`)
       } finally {
-        addAgg(apiAgg, performance.now() - t)
+        const elapsed = performance.now() - t
+        addAgg(apiAgg, elapsed)
+        addAgg(routes[action]!, elapsed)
+        if (action === 2) addAgg(reviewAgg, elapsed)
       }
       // Reconnect WS every few actions and switch docs to exercise project/file switching.
       if (local % 13 === 0 && running && performance.now() < stopAt) {
         try {
-          const old = r.client
-          await old.close()
-          active.delete(old)
           r.current = r.current === 'a' ? 'b' : 'a'
-          const c = await connectCollab(env, viewers[r.index % viewers.length]!.cookie(), r.current === 'a' ? projectA : projectB, r.current === 'a' ? docA : docB)
-          await waitFor(() => (c.provider as any).unsyncedChanges === 0, 'reader reconnect sync', { timeoutMs: 15_000, intervalMs: 10 })
-          r.client = c; active.add(c); counters.readerReconnects++
-        } catch (err) { clientErrors.push(`reader reconnect: ${String(err)}`) }
+          await connectReader(r)
+          counters.readerReconnects++
+        } catch (err) { recordError(`reader reconnect: ${String(err)}`) }
       }
       await sleep(900 + ((r.index * 71 + local * 29) % 1400))
     }
@@ -413,46 +538,58 @@ async function main() {
   // Writer switching: writers 2,3 alternate large/small docs every switchSec.
   const switchJob = (async () => {
     while (running && performance.now() < stopAt) {
-      await sleep(Math.min(switchSec * 1000, Math.max(1000, stopAt - performance.now())))
-      if (!running || performance.now() >= stopAt) break
+      if (!await nextJob(switchSec * 1000)) break
       for (const idx of [2, 3]) {
         const w = writers[idx]!
+        // Leave writers running until the sampled receipt arrives.
+        while (running && (w.busy || watching.has(idx))) await sleep(50)
+        if (!running || performance.now() >= stopAt) break
+        w.busy = true
         try {
-          // Do not tear down a connection during a sampled save; wait briefly for a safe point.
-          const waitUntil = Date.now() + 5000
-          while (w.busy && Date.now() < waitUntil) await sleep(50)
-          if (w.busy) continue
-          w.busy = true
           const nextKey: 'a' | 'b' = w.onA ? 'b' : 'a'
           await w.client.close(); active.delete(w.client)
           const c = await connectCollab(env, (editors[idx] ?? owner).cookie(), nextKey === 'a' ? projectA : projectB, nextKey === 'a' ? docA : docB)
           await waitFor(() => (c.provider as any).unsyncedChanges === 0, 'writer switch sync', { timeoutMs: 15_000, intervalMs: 10 })
           w.client = c; w.docKey = nextKey; w.onA = nextKey === 'a'; active.add(c); counters.writerSwitches++
-        } catch (err) { clientErrors.push(`writer switch: ${String(err)}`) } finally { w.busy = false }
+        } catch (err) { recordError(`writer switch: ${String(err)}`) } finally { w.busy = false }
       }
     }
   })()
-  // Reviewers add bounded tracked suggestions and withdraw old ones.
+  // Keep the seed ranges intact. Separate cells beyond both the writer
+  // region and seed suggestions prevent adjacent insertions coalescing.
+  const reviewed: Record<'a' | 'b', { marker: string; accepted: boolean }[]> = { a: [], b: [] }
   const reviewerJobs = reviewersClients.map(async (r, idx) => {
     const user = reviewers[idx]!
+    const project = r.docKey === 'a' ? projectA : projectB
+    let turn = 0
     while (running && performance.now() < stopAt) {
       try {
-        applyTrackedEdits(r.client.doc, [{ fromA: r.client.text.length, toA: r.client.text.length, insert: ` SOAKRV${idx}_${seq++}_ ` }], user.id, Date.now())
+        const marker = ` SOAKRV${idx}_${state.startAt}_${turn}_ `
+        // Accepted suggestions grow the document. Locate a stable line so
+        // wrapping around the cell ring can never split a previous marker.
+        const at = r.client.text.toString().indexOf(`Soak line ${1300 + turn % 64} with text`)
+        if (at < 65000) throw new Error('Review cell missing or overlapping writer region')
+        const accepted = (turn++ + idx) % 2 === 1
+        applyTrackedEdits(r.client.doc, [{ fromA: at, toA: at, insert: marker }], user.id, Date.now())
         counters.suggestionsAdded++
-        await waitFor(() => (r.client.provider as any).unsyncedChanges === 0, 'reviewer ack', { timeoutMs: 15_000, intervalMs: 5 })
-        const st = await json<any>(env, owner.jar, 'GET', `/projects/${r.docKey === 'a' ? projectA : projectB}/review`)
-        const own = st.changes.filter((c: any) => c.userId === user.id)
-        if (own.length > 150) {
-          const ids = own.slice(0, own.length - 140).map((c: any) => c.id)
-          const t = performance.now()
-          const rej = await api(env, user.jar, 'POST', `/projects/${r.docKey === 'a' ? projectA : projectB}/review/changes/reject`, { json: { ids } })
-          const body: any = await rej.json().catch(() => ({}))
-          if (!rej.ok || body.count !== ids.length) throw new Error('Incomplete review withdrawal')
-          counters.reviewsRejected += body?.count ?? 0
-          addAgg(reviewAgg, performance.now() - t)
-        }
-      } catch (err) { clientErrors.push(`reviewer ${idx}: ${String(err)}`) }
-      await sleep(Math.min(20_000 + idx * 5000, Math.max(1, stopAt - performance.now())))
+        await waitFor(() => r.client.provider.unsyncedChanges === 0, 'reviewer ack', { timeoutMs: 15_000, intervalMs: 5 })
+        const st = await getReview(project)
+        const own = st.changes.filter((c: any) => c.userId === user.id && c.text === marker)
+        if (own.length !== 1) throw new Error('Expected a distinct suggestion')
+        const id = own[0].id
+        const decision = accepted ? 'accept' : 'reject'
+        const t = performance.now()
+        const result = await json<any>(env, accepted ? owner.jar : user.jar, 'POST',
+          `/projects/${project}/review/changes/${decision}`, { ids: [id] })
+        addAgg(decisions[decision], performance.now() - t)
+        if (result.count !== 1) throw new Error('Incomplete review decision')
+        await waitFor(() => !changesMap(r.client.doc).has(id) && r.client.text.toString().includes(marker) === accepted,
+          'review decision propagation', { timeoutMs: 15_000, intervalMs: 50 })
+        reviewed[r.docKey].push({ marker, accepted })
+        if (accepted) counters.reviewsAccepted++
+        else counters.reviewsRejected++
+      } catch (err) { recordError(`reviewer ${idx}: ${String(err)}`) }
+      if (!await nextJob(20_000 + idx * 5000)) break
     }
   })
   const commentJob = (async () => {
@@ -467,14 +604,13 @@ async function main() {
         })
         await res.text()
         if (res.status === 201) counters.reviewsCreated++
-        else counters.httpErrors++
-        const st = await json<any>(env, owner.jar, 'GET', `/projects/${myDoc}/review`)
+        const st = await getReview(myDoc)
         if (st.threads.length > 250) {
           const old = st.threads.filter((t: any) => !t.messages?.[0]?.content?.startsWith('seed comment')).slice(0, st.threads.length - 220)
-          for (const t of old.slice(0, 10)) await api(env, owner.jar, 'DELETE', `/projects/${myDoc}/review/threads/${t.id}`).then(r => { if (!r.ok) counters.httpErrors++; return r.body?.cancel?.() })
+          for (const t of old.slice(0, 10)) await api(env, owner.jar, 'DELETE', `/projects/${myDoc}/review/threads/${t.id}`).then(r => r.body?.cancel())
         }
-      } catch (err) { clientErrors.push(`comment job: ${String(err)}`) }
-      await sleep(Math.min(20_000, Math.max(1, stopAt - performance.now())))
+      } catch (err) { recordError(`comment job: ${String(err)}`) }
+      if (!await nextJob(20_000)) break
     }
   })()
   // History snapshots and compiles.
@@ -489,8 +625,11 @@ async function main() {
         counters.snapshots++
         if (!res.ok) counters.snapshotErrors++
         addAgg(historyAgg, performance.now() - t)
+        const reading = performance.now()
+        await json(env, owner.jar, 'GET', `/projects/${pid}/history?limit=5`)
+        addAgg(liveHistory, performance.now() - reading)
       } catch { counters.snapshotErrors++ }
-      await sleep(Math.max(1000, Math.min(45_000, stopAt - performance.now())))
+      if (!await nextJob(45_000)) break
     }
   })()
   const compileJob = (async () => {
@@ -507,25 +646,27 @@ async function main() {
         counters.compiles++
         if (c.ok && c.body?.status === 'success' && c.body?.buildId) {
           const verified = await verifyCompile(env, owner.jar, pid, c, marker, useB ? 3 : 0)
-          if (!verified && useB) clientErrors.push(`Biber artifact check failed for ${marker}`)
+          if (!verified && useB) recordError(`Biber artifact check failed for ${marker}`)
           if (verified) counters.compilesVerified++; else counters.compileFailures++
           const pdf = await api(env, owner.jar, 'GET', `/projects/${pid}/builds/${c.body.buildId}/output.pdf`)
-          if (!pdf.ok) counters.httpErrors++
-          await pdf.arrayBuffer().catch(() => {})
+          await pdf.body?.cancel()
         } else {
           counters.compileFailures++
-          if (useB) clientErrors.push(`Biber: ${String(c.body?.message ?? c.error ?? c.status).slice(0, 500)}`)
+          if (useB) recordError(`Biber: ${String(c.body?.message ?? c.error ?? c.status).slice(0, 500)}`)
         }
         addAgg(compileAgg, performance.now() - t)
-      } catch (err) { counters.compileFailures++; clientErrors.push(`compile job: ${String(err)}`) }
+      } catch (err) { counters.compileFailures++; recordError(`compile job: ${String(err)}`) }
       n++
-      await sleep(Math.max(1000, Math.min(22_000, stopAt - performance.now())))
+      if (!await nextJob(22_000)) break
     }
   })()
+  // Exercise uploads in short preflight runs too. Keep the ten-minute
+  // cadence and scheduled backup slot unchanged for the full soak.
   const backupJob = (async () => {
+    let interval = durationSec <= 600 ? 30_000 : 600_000
     while (running && performance.now() < stopAt) {
-      await sleep(Math.min(10 * 60_000, Math.max(1000, stopAt - performance.now())))
-      if (!running || performance.now() >= stopAt) break
+      if (!await nextJob(interval)) break
+      interval = 600_000
       if (expectSchedule && Math.abs(Date.now() - slot) < 180_000) continue
       const t = performance.now()
       try {
@@ -542,12 +683,18 @@ async function main() {
     }
   })()
   // Sampling job (JSONL checkpoint).
+  const documentStats = (doc: Y.Doc) => {
+    let items = 0, deleted = 0
+    for (let item = doc.getText(TEXT_KEY)._start; item; item = item.right) { items++; if (item.deleted) deleted++ }
+    return { items, deleted, changes: changesMap(doc).size, comments: commentsMap(doc).size }
+  }
   let samplesWritten = 0
   const sampleOne = async (phase: string) => {
     const now = Date.now()
     const host = linuxHost ? await readHost() : undefined
     const cg = linuxHost ? null : await readSlice().catch(() => null)
-    const stats = await api(env, admin.jar, 'GET', '/admin/stats', { signal: AbortSignal.timeout(5000) }).then(async r => r.ok ? r.json() : null).catch(() => null) as any
+    const stats = await json<any>(env, admin.jar, 'GET', '/admin/stats', undefined, { signal: AbortSignal.timeout(5000) })
+      .catch(err => { recordError(`stats sample ${now}: ${String(err).slice(0, 120)}`); return null })
     const unchangedServices = await inspectBudget(env, linuxHost ? null : slice) === initialServices
     const fdOut = await docker(['exec', containerName(env, 'server'), 'sh', '-c', 'ls /proc/1/fd 2>/dev/null | wc -l'], { allowFailure: true })
     const compilerProcs = await docker(['exec', containerName(env, 'compiler'), 'sh', '-c', 'find /proc -maxdepth 1 -type d -name "[0-9]*" | wc -l'], { allowFailure: true })
@@ -559,9 +706,10 @@ async function main() {
       const conn = await pg.query(`select count(*)::int as total, count(*) filter (where state='active')::int as active, count(*) filter (where wait_event_type='Lock')::int as lock_waiting from pg_stat_activity where datname='coltex'`)
       const locks = await pg.query(`select count(*)::int as waiting from pg_locks where not granted`)
       const size = await pg.query(`select pg_database_size('coltex')::bigint as bytes`)
-      pgStats = { connections: conn.rows[0], lockNotGranted: locks.rows[0]?.waiting ?? 0, databaseBytes: Number(size.rows[0]?.bytes ?? 0) }
+      const sizes = await pg.query('SELECT id, octet_length(state) AS bytes FROM project_docs WHERE id IN ($1, $2)', [docA, docB])
+      pgStats = { stateBytes: Object.fromEntries(sizes.rows.map(row => [row.id === docA ? 'a' : 'b', row.bytes])), connections: conn.rows[0], lockNotGranted: locks.rows[0]?.waiting ?? 0, databaseBytes: Number(size.rows[0]?.bytes ?? 0) }
       await pg.end()
-    } catch (err) { clientErrors.push(`pg sample: ${String(err)}`) }
+    } catch (err) { recordError(`pg sample: ${String(err)}`) }
     let redisStats: any = null
     let queueCounts: any = null
     try {
@@ -577,11 +725,19 @@ async function main() {
       const q = new Queue('compile', { connection: { host: '127.0.0.1', port: env.valkeyPort, password: env.valkeyPassword } })
       queueCounts = await q.getJobCounts('waiting', 'active', 'completed', 'failed', 'delayed')
       await q.close()
-    } catch (err) { clientErrors.push(`redis sample: ${String(err)}`) }
+    } catch (err) { recordError(`redis sample: ${String(err)}`) }
     const disk = Object.fromEntries(diskOut.stdout.trim().split('\n').filter(Boolean).map(l => { const [kb, dir] = l.trim().split(/\s+/); return [dir, Number(kb) * 1024] }))
+    if ('refresh' in dav && !await dav.refresh()) recordError('Missing WebDAV count')
+    if (running) workerStats = await Promise.all(groups.map(g => g.call('sample')))
     const sample = {
+      workerStats, timeouts,
+      receipts: { probes: counters.receiptProbes, verified: counters.receiptVerified,
+        failures: counters.receiptFailures, mismatches: counters.receiptMismatches },
       at: now, elapsedMs: now - state.startAt, phase,
-      cgroup: cg, host,
+      cgroup: cg, host, generator: monitor(),
+      observerDocs: running ? { a: documentStats(observerA.doc), b: documentStats(observerB.doc) } : undefined,
+      http: http.snapshot(5),
+      routes: Object.fromEntries([...series].map(([name, a]) => [name, summarizeAgg(a)])),
       containers: stats ? { process: stats.process, compiler: stats.compiler, services: stats.services, containers: stats.containers } : null,
       postgres: pgStats, redis: redisStats, queue: queueCounts,
       serverFds: Number(fdOut.stdout.trim() || 0), compilerProcessCount: Number(compilerProcs.stdout.trim() || 0), unchangedServices,
@@ -589,14 +745,15 @@ async function main() {
       client: {
         edits: counters.edits, ws: summarizeAgg(wsAgg), saves: summarizeAgg(saveAgg), savesExpected: counters.savesExpected, savesOver5s: counters.savesOver5s,
         savesTimedOut: counters.savesTimedOut, savesInterrupted: counters.savesInterrupted, savesReadErrors: counters.savesReadErrors, wsTokens: counters.wsTokens, wsUnresolved: [...pendingWs.values()].filter(x => !x.resolved).length,
+        receiptProbes: counters.receiptProbes, receiptVerified: counters.receiptVerified, receiptFailures: counters.receiptFailures, receiptMismatches: counters.receiptMismatches,
         httpRequests: counters.httpRequests, httpErrors: counters.httpErrors, http5xx: counters.http5xx,
-        reviewsCreated: counters.reviewsCreated, suggestionsAdded: counters.suggestionsAdded, reviewsRejected: counters.reviewsRejected,
+        reviewsCreated: counters.reviewsCreated, suggestionsAdded: counters.suggestionsAdded, reviewsRejected: counters.reviewsRejected, reviewsAccepted: counters.reviewsAccepted,
         compiles: counters.compiles, compilesVerified: counters.compilesVerified, compileFailures: counters.compileFailures,
         snapshots: counters.snapshots, snapshotErrors: counters.snapshotErrors, backups: counters.backups, backupErrors: counters.backupErrors,
         readerReconnects: counters.readerReconnects, writerSwitches: counters.writerSwitches, clientErrors: clientErrors.slice(-5),
       },
       latency: { http: summarizeAgg(apiAgg), history: summarizeAgg(historyAgg), compile: summarizeAgg(compileAgg), backup: summarizeAgg(backupAgg), review: summarizeAgg(reviewAgg) },
-      activeClientsInProcess: active.size,
+      activeClientsInProcess: active.size, totalClients: active.size + workerStats.reduce((n, w) => n + w.count, 0),
       fakeWebdavFiles: dav.files.size,
     }
     await fs.appendFile(checkpoint, JSON.stringify(sample) + '\n')
@@ -604,19 +761,21 @@ async function main() {
     console.log(`sample ${phase} elapsed=${Math.round(sample.elapsedMs / 1000)}s edits=${counters.edits} saves=${saveAgg.n} timeout=${counters.savesTimedOut} wsUnresolved=${sample.client.wsUnresolved} oom=${host?.oomKills ?? cg?.memoryEvents?.oom_kill ?? '?'} memMB=${Math.round((host?.memoryCurrent ?? cg?.memoryCurrent ?? 0) / 1048576)}`)
     return sample
   }
-  let sampling = Promise.resolve()
-  const sampler = setInterval(() => {
-    sampling = sampling.then(() => sampleOne('soak')).then(() => {}, err => { clientErrors.push(String(err)) })
-  }, sampleSec * 1000)
+  // Anchor each deadline to the start. Repeated interval drift can silently
+  // lose samples over eight hours. A missed slot must fail the count check.
   await sampleOne('start')
-  // Wait for the soak window.
-  while (performance.now() < stopAt) await sleep(Math.min(1000, Math.max(1, stopAt - performance.now())))
+  let deadline = started + sampleSec * 1000
+  while (running && performance.now() < stopAt) {
+    const remaining = Math.min(deadline, stopAt) - performance.now()
+    if (remaining > 0) { await sleep(Math.min(1000, remaining)); continue }
+    await sampleOne('soak').catch(err => { recordError(String(err)) })
+    deadline += sampleSec * 1000
+    while (deadline <= performance.now()) deadline += sampleSec * 1000
+  }
   const loadMs = performance.now() - started
   running = false
-  clearInterval(sampler)
-  await sampling
   const jobs = await Promise.allSettled([...writerJobs, ...readerJobs, ...reviewerJobs, switchJob, commentJob, snapshotJob, compileJob, backupJob])
-  for (const job of jobs) if (job.status === 'rejected') clientErrors.push(String(job.reason))
+  for (const job of jobs) if (job.status === 'rejected') recordError(String(job.reason))
   await Promise.all([...pendingSaves])
   const pg = await openPg(env)
   const convergence: Record<string, boolean> = {}
@@ -629,7 +788,14 @@ async function main() {
       const peers = [...active].filter(c => c.provider.configuration.name === name)
       await waitFor(async () => {
         const text = (await readDiskFile(env, state.projects[key], 'main.tex')).toString()
-        return peers.length > 0 && peers.every(c => c.synced() && c.text.toString() === text) &&
+        const digest = createHash('sha256').update(text).digest('hex')
+        const remote = (await Promise.all(groups.map(g => g.call('check')))).flat()
+        const expectedReaders = readers.filter(r => r.current === key)
+        return remote.length === 12 && expectedReaders.every(r => remote.some(c =>
+          c.id === r.index && c.name === name && c.synced && c.hash === digest)) &&
+          await readSource(env, owner.jar, state.projects[key], 'main.tex') === text &&
+          peers.length > 0 && peers.every(c => c.synced() && c.text.toString() === text) &&
+          reviewed[key].every(({ marker, accepted }) => text.includes(marker) === accepted) &&
           [...expected[key]].every(([off, cell]) => text.slice(off, off + SLOT) === cell) &&
           text.split('Soak line 0 with text').length === 2 && await storedDocText(pg, state.docs[key]) === text
       }, 'final convergence ' + name, { timeoutMs: 20_000, intervalMs: 200 }).then(
@@ -637,8 +803,11 @@ async function main() {
       )
     }
   } finally { await pg.end() }
-  const activeCount = active.size
-  for (const c of [...active]) await c.close().catch(err => clientErrors.push(String(err)))
+  workerStats = await Promise.all(groups.map(g => g.call('sample')))
+  const activeCount = active.size + workerStats.reduce((n, w) => n + w.count, 0)
+  for (const g of groups) { await g.call('close'); g.disconnect() }
+  workerStats = []
+  for (const c of [...active]) await c.close().catch(err => recordError(String(err)))
   active.clear()
   await sampleOne('load-stopped')
   const releaseStarted = performance.now()
@@ -646,17 +815,23 @@ async function main() {
     await sleep(Math.min(30000, Math.max(1, releaseSec * 1000 - (performance.now() - releaseStarted))))
     await sampleOne('release')
   }
-  await dav.close().catch(() => {})
+  await dav.close()
   // Aggregate summary.
   const samples = (await fs.readFile(checkpoint, 'utf8')).split('\n').filter(Boolean).map(l => JSON.parse(l)).filter(s => s.at >= state.startAt)
   const distinctUsers = new Set([owner, ...viewers, ...editors, ...reviewers].map(u => u.id)).size
   const summary = {
+    halfHours: Object.fromEntries([...series].map(([name, a]) => [name, a.halfHours()])),
     initialHost, scope: linuxHost ? 'linux-host' : 'shared-cgroup',
     expectSchedule, scheduledBackups, distinctUsers,
-    ok: distinctUsers === 20 && (!expectSchedule || scheduledBackups === 1) && (durationSec <= 600 || counters.backups > 0) &&
+    ok: !interrupted && dav.files.size === Math.min(3, counters.backups + scheduledBackups) && distinctUsers === 20 && (!expectSchedule || scheduledBackups === 1) && (durationSec <= 30 ? counters.backups === 0 : durationSec <= 600 ? counters.backups === 1 : counters.backups > 0) &&
       samples.filter(s => s.phase === 'soak' || s.phase === 'start').length >= Math.floor(durationSec / sampleSec) &&
       (releaseSec === 0 || (samples.at(-1)?.phase === 'release' && performance.now() - releaseStarted >= releaseSec * 1000)) &&
       samples.at(-1)?.queue?.active === 0 && samples.at(-1)?.queue?.waiting === 0 && activeCount === 20 && convergence.a && convergence.b && clientErrors.length === 0 &&
+      counters.reviewsAccepted > 0 && counters.reviewsRejected > 0 &&
+      counters.reviewsAccepted + counters.reviewsRejected === counters.suggestionsAdded &&
+      reviewAgg.n > 0 && (durationSec < 5400 || (summarizeAgg(routes[2]!).p95 ?? Infinity) < 300) &&
+      counters.receiptProbes >= writers.length && counters.receiptVerified === counters.receiptProbes &&
+      counters.receiptFailures === 0 && counters.receiptMismatches === 0 &&
       counters.savesExpected === saveAgg.n && counters.savesTimedOut === 0 && counters.savesReadErrors === 0 &&
       counters.wsDelivered === counters.wsTokens && counters.compileFailures === 0 && counters.compilesVerified > 0 &&
       counters.httpErrors === 0 && counters.snapshotErrors === 0 && counters.backupErrors === 0 &&
@@ -664,17 +839,20 @@ async function main() {
         ? s.host?.oomKills === initialHost?.oomKills && s.host.memoryCurrent > 0 && s.host.cores === initialHost?.cores
         : s.cgroup?.memoryEvents?.oom_kill === 0 &&
         s.cgroup.memoryCurrent > 0 && s.cgroup.cpuMax === '200000 100000' && s.cgroup.memoryMax === '4294967296') &&
-        s.containers && s.postgres && s.redis && s.queue && s.serverFds > 0 && s.compilerProcessCount > 0) &&
+        s.containers?.process?.soak && s.postgres && s.redis && s.queue && s.serverFds > 0 && s.compilerProcessCount > 0) &&
       samples.every((s, i) => !i || s.phase !== 'soak' || s.at - samples[i-1].at < sampleSec * 2500) &&
       loadMs >= durationSec * 1000,
+    interrupted, timeouts, complete: !interrupted && loadMs >= durationSec * 1000,
     activeCount, convergence, releaseMs: performance.now() - releaseStarted, durationRequestedSec: durationSec, releaseSec, sampleSec, switchSec,
     startedAt: new Date(state.startAt).toISOString(), finishedAt: new Date().toISOString(), actualDurationMs: loadMs,
     segments: state.segments, sampleCount: samples.length, samplesWrittenThisRun: samplesWritten,
-    counters, latency: { ws: summarizeAgg(wsAgg), autosave: summarizeAgg(saveAgg), http: summarizeAgg(apiAgg), history: summarizeAgg(historyAgg), compile: summarizeAgg(compileAgg), backup: summarizeAgg(backupAgg), review: summarizeAgg(reviewAgg) },
+    http: http.snapshot(),
+    counters, latency: { transportAck: summarizeAgg(ackAgg), saveReceipt: summarizeAgg(receiptAgg), receiptCheck: summarizeAgg(verificationAgg), ws: summarizeAgg(wsAgg), autosave: summarizeAgg(saveAgg), http: summarizeAgg(apiAgg), history: summarizeAgg(historyAgg), compile: summarizeAgg(compileAgg), backup: summarizeAgg(backupAgg), review: summarizeAgg(reviewAgg) },
     errors: clientErrors.slice(-50),
     finalSample: samples.at(-1), checkpoint, fakeWebdavFilesKept: dav.files.size,
   }
-  await fs.writeFile(summaryFile, JSON.stringify(summary, null, 2))
+  await fs.writeFile(summaryFile + '.tmp', JSON.stringify(summary, null, 2), { mode: 0o600, flush: true })
+  await fs.rename(summaryFile + '.tmp', summaryFile)
   // Also keep state updated for optional resume.
   await privateState(state)
   console.log(JSON.stringify({ done: true, summaryFile, durationMs: summary.actualDurationMs, samples: samples.length, counters, latency: summary.latency }))
@@ -686,4 +864,8 @@ async function main() {
   process.exit(summary.ok ? 0 : 1)
 }
 
-await main()
+try { await main() }
+finally {
+  for (const reader of readers) if (reader.connected) reader.disconnect()
+  if (davId) await docker(['rm', '-f', davId], { allowFailure: true })
+}

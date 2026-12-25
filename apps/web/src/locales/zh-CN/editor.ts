@@ -1,6 +1,11 @@
 // Chinese (Simplified) messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
   'Unconfirmed edits in {path}. Download a copy before leaving.': '{path} 中的修改尚未确认保存。离开前请下载副本。',
+  'Server storage is full.': '服务器存储空间已满。',
+  'Server storage is read-only.': '服务器存储为只读。',
+  'Changes have not been saved.': '修改尚未保存。',
+  'How to protect your work': '如何保护我的修改',
+  'Download the current text before leaving. The copy excludes comments and revision history. Ask your administrator to check free space and write access.': '离开前请下载当前正文。副本不包含评论和修订历史。请联系管理员检查可用空间和写入权限。',
   'Download copy': '下载副本',
   'In normal text, press Enter twice to start a new paragraph in the PDF.': '在普通正文中连按两次 Enter，即可在 PDF 中另起一段。',
   'Journal missing. Check the entry before citing.': '缺少期刊名称，请在引用前核对条目。',

@@ -1,6 +1,11 @@
 // Korean messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
   'Unconfirmed edits in {path}. Download a copy before leaving.': '{path}의 변경 사항이 저장되었는지 확인되지 않았습니다. 나가기 전에 사본을 다운로드하세요.',
+  'Server storage is full.': '서버 저장 공간이 가득 찼습니다.',
+  'Server storage is read-only.': '서버 저장소가 읽기 전용입니다.',
+  'Changes have not been saved.': '변경 사항이 저장되지 않았습니다.',
+  'How to protect your work': '작업을 보호하는 방법',
+  'Download the current text before leaving. The copy excludes comments and revision history. Ask your administrator to check free space and write access.': '나가기 전에 현재 본문을 다운로드하세요. 사본에는 댓글과 수정 기록이 포함되지 않습니다. 관리자에게 여유 공간과 쓰기 권한 확인을 요청하세요.',
   'Download copy': '사본 다운로드',
   'In normal text, press Enter twice to start a new paragraph in the PDF.': '일반 본문에서 Enter 키를 두 번 누르면 PDF에서 새 단락이 시작됩니다.',
   'Journal missing. Check the entry before citing.': '학술지 이름이 없습니다. 인용하기 전에 항목을 확인하세요.',

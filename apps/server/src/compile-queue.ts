@@ -119,6 +119,15 @@ export class CompileQueue {
     this.pageEvents = new QueueEvents(PAGE_QUEUE, { connection })
     this.texliveEvents = new QueueEvents(TEXLIVE_QUEUE, { connection })
     this.wordEvents = new QueueEvents(WORD_QUEUE, { connection })
+    let nextLog = 0
+    const report = (err: Error) => {
+      if (Date.now() < nextLog) return
+      nextLog = Date.now() + 30_000
+      console.warn('Compile queues unavailable:', (err as NodeJS.ErrnoException).code ?? err.name)
+    }
+    connection.on('error', report)
+    for (const queue of [this.compileQueue, this.synctexQueue, this.pageQueue, this.texliveQueue, this.cleanupQueue, this.wordQueue]) queue.on('error', report)
+    for (const events of [this.compileEvents, this.synctexEvents, this.pageEvents, this.texliveEvents, this.wordEvents]) events.on('error', report)
   }
 
   /**

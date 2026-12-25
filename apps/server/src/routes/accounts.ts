@@ -5,7 +5,7 @@ import { requireManager, requireUser, sendWebResponse } from '../auth/fastify.ts
 import { config } from '../config.ts'
 import type { Deps } from '../deps.ts'
 
-export const accountRoutes: FastifyPluginAsyncZod<Deps> = async (app, { accounts }) => {
+export const accountRoutes: FastifyPluginAsyncZod<Deps> = async (app, { accounts, collab }) => {
   // ---- First-run setup (public while no users exist) ----
 
   // `language`: what install.sh was run in, so the setup page starts in it.
@@ -66,16 +66,19 @@ export const accountRoutes: FastifyPluginAsyncZod<Deps> = async (app, { accounts
 
   app.post('/admin/users/:id/password', { schema: { params: UserParams, body: SetPasswordBody } }, async (req, reply) => {
     await accounts.setPassword(requireManager(req), req.params.id, req.body.password)
+    collab.closeSessions(req.params.id)
     return reply.code(204).send()
   })
 
   app.put('/admin/users/:id/suspended', { schema: { params: UserParams, body: SuspendBody } }, async (req, reply) => {
     await accounts.suspend(requireManager(req), req.params.id, req.body.suspended)
+    if (req.body.suspended) collab.closeSessions(req.params.id)
     return reply.code(204).send()
   })
 
   app.delete('/admin/users/:id', { schema: { params: UserParams } }, async (req, reply) => {
     await accounts.deleteUser(requireManager(req), req.params.id)
+    collab.closeSessions(req.params.id)
     return reply.code(204).send()
   })
 

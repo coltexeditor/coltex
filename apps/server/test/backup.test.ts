@@ -218,6 +218,40 @@ describe('backups', () => {
     }
   })
 
+  test('a broken temporary directory records a failure and releases the lock', async () => {
+    const dir = path.join(t.dataDir, 'cache', 'backup')
+    await fs.rmdir(dir)
+    await fs.writeFile(dir, 'blocked')
+    try {
+      const failed = await runBackup()
+      assert.equal(failed.status, 'failed')
+      assert.match(failed.error, /EEXIST|ENOTDIR/)
+    } finally { await fs.unlink(dir) }
+    assert.equal((await runBackup()).status, 'success')
+  })
+
+  test('a missing staged file rejects the archive even with encryption enabled', async () => {
+    const missing = path.join(t.dataDir, 'missing-source')
+    const target = path.join(t.dataDir, 'failed.zip.enc')
+    await assert.rejects(writeArchive(target, [{ name: 'source.tex', file: missing }], {
+      password: 'test', iterations: 10,
+    }), { code: 'ENOENT' })
+  })
+
+  test('deferred history packing preserves the captured revision across later saves', async () => {
+    const bundle = path.join(t.dataDir, 'frozen.bundle')
+    const before = await t.snapshots.head(projectId)
+    const pack = await t.snapshots.prepareBundle(projectId, bundle)
+    assert.ok(pack && before)
+    await t.store.writeFile(projectId, 'after.tex', 'Not in the backup')
+    const next = await t.snapshots.snapshot(projectId, { kind: 'edit', authors: [], message: 'Later version' })
+    assert.notEqual(next.id, before)
+    await pack()
+    const refs = execFileSync('git', ['bundle', 'list-heads', bundle]).toString()
+    assert.ok(refs.includes(before))
+    assert.ok(!refs.includes(next.id))
+  })
+
   test('one backup at a time', async () => {
     let finish!: () => void
     const dump = t.dumps.dump

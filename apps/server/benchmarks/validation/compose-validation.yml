@@ -76,6 +76,7 @@ services:
       REDIS_URL: redis://valkey:6379
       VALKEY_PASSWORD: ${VALKEY_PASSWORD:-valkey-validation-password}
       DATABASE_URL: postgres://coltex:${POSTGRES_PASSWORD:-coltex}@postgres:5432/coltex
+      COLTEX_SOAK_METRICS: ${VAL_SOAK_METRICS:-0}
       COLTEX_URL: http://127.0.0.1:${VAL_HTTP_PORT:-3792}
       TRUSTED_ORIGINS: http://127.0.0.1:${VAL_HTTP_PORT:-3792}
       COMPILE_TIMEOUT: ${VAL_COMPILE_TIMEOUT:-60}

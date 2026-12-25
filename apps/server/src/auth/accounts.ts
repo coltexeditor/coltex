@@ -5,7 +5,7 @@ import { alias } from 'drizzle-orm/pg-core'
 import { customAlphabet } from 'nanoid'
 import { passwordProblem, type InviteRole, type Invite, type InviteInfo, type ManagedUser, type UserMatch, type UserRole } from '@coltex/shared'
 import type { Db } from '../db/client.ts'
-import { aiUserGroups, invites, signInLocks, teamMembers, user } from '../db/schema.ts'
+import { aiUserGroups, gitTokens, invites, signInLocks, teamMembers, user } from '../db/schema.ts'
 import { BadRequestError, ConflictError, ForbiddenError, GoneError, NotFoundError } from '../errors.ts'
 import type { Auth } from './auth.ts'
 
@@ -179,6 +179,7 @@ export class AccountService {
     if (problem) throw new BadRequestError(problem)
     const ctx = await this.auth.$context
     await ctx.internalAdapter.updatePassword(userId, await ctx.password.hash(password))
+    await ctx.internalAdapter.deleteUserSessions(userId)
   }
 
   /** Suspend (signed out, can't sign in) or reactivate. */
@@ -186,7 +187,10 @@ export class AccountService {
     await this.managed(viewer, userId)
     const ctx = await this.auth.$context
     await ctx.internalAdapter.updateUser(userId, { banned: suspended, banReason: null, banExpires: null })
-    if (suspended) await ctx.internalAdapter.deleteUserSessions(userId)
+    if (suspended) {
+      await this.db.delete(gitTokens).where(eq(gitTokens.userId, userId))
+      await ctx.internalAdapter.deleteUserSessions(userId)
+    }
   }
 
   /** Delete the account; better-auth's delete hooks remove the projects they own with their files. */

@@ -109,12 +109,33 @@ async function main() {
       host.store.writeFile = async () => { throw Object.assign(new Error('Read only'), { code: 'EROFS' }) }
       await append(probe, 'RECOVERY_PROBE')
       await probe.getByText('Save failed · retrying', { exact: true }).waitFor()
+      await probe.getByText('Server storage is read-only.', { exact: true }).waitFor()
       const notSaved = !await probe.getByText('Saved', { exact: true }).isVisible() && await disk() === initialDisk
       host.store.writeFile = write
       await probe.getByText('Saved', { exact: true }).waitFor()
       const saved = await disk()
       check('failed receipt remains visible until automatic retry commits both stores',
         notSaved && countOf(saved, 'RECOVERY_PROBE') === 1 && saved === await persisted())
+      host.store.writeFile = async () => { throw Object.assign(new Error('No space'), { code: 'ENOSPC' }) }
+      await append(probe, 'FULL_论文_é')
+      await probe.getByText('Server storage is full.', { exact: true }).waitFor()
+      await probe.getByText('How to protect your work').click()
+      await probe.getByText(/The copy excludes comments/).waitFor()
+      const download = probe.waitForEvent('download')
+      await probe.getByRole('button', { name: 'Download copy' }).click()
+      const file = await download
+      const text = await fs.readFile(await file.path(), 'utf8')
+      const expected = saved + '% FULL_论文_é\n'
+      check('local UTF-8 download contains the entire unsaved text and does not report success',
+        file.suggestedFilename() === 'unsaved-main.tex' && text === expected && await disk() === saved &&
+        saved === await persisted() && !await probe.getByText('Saved', { exact: true }).isVisible())
+      const sent = receipts.length
+      host.store.writeFile = write
+      await probe.getByRole('button', { name: 'Try again', exact: true }).click()
+      await probe.getByText('Saved', { exact: true }).waitFor()
+      check('manual retry flushes the current revision and clears the warning',
+        receipts.slice(sent).some(v => v.includes('coltex/flush:')) && await disk() === expected &&
+        expected === await persisted() && !await probe.getByText('Server storage is full.').isVisible())
     } finally {
       host.store.writeFile = write
       await probe.close()

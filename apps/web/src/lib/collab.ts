@@ -173,6 +173,7 @@ export type CollabDoc = {
   provider: HocuspocusProvider
   undoManager: Y.UndoManager
   flush: () => boolean
+  retrySave: () => void
 }
 
 /**
@@ -190,7 +191,7 @@ export function useCollabDoc(
   path.current = file?.path
   const [copies, setCopies] = useState<{ path: string; text: string }[]>([])
   const [doc, setDoc] = useState<CollabDoc>()
-  const [saveError, setSaveError] = useState(false)
+  const [saveError, setSaveError] = useState<'failed' | 'full' | 'readonly'>()
   const [unsynced, setUnsynced] = useState(false)
   const [failed, setFailed] = useState<string>()
   /** Bumped to start over from the server's copy (after a refused edit). */
@@ -200,7 +201,7 @@ export function useCollabDoc(
     setDoc(undefined)
     setUnsynced(false)
     setFailed(undefined)
-    setSaveError(false)
+    setSaveError(undefined)
     if (!socket || !docId) return
     const ydoc = new Y.Doc()
     const ytext = ydoc.getText(TEXT_KEY)
@@ -210,6 +211,9 @@ export function useCollabDoc(
     let revision = 0
     let leaving = false
     const request = () => provider.sendStateless('coltex/' + (leaving ? 'flush:' : 'watch:') + revision)
+    const retrySave = () => {
+      if (dirty && !provider.hasUnsyncedChanges) provider.sendStateless('coltex/flush:' + revision)
+    }
     const flush = () => {
       leaving = true
       if (dirty && !provider.hasUnsyncedChanges) request()
@@ -236,7 +240,7 @@ export function useCollabDoc(
       token: 'cookie',
       // Undo covers tracked-change records too, so undoing a tracked edit also drops its record.
       onSynced: () => {
-        setDoc(prev => prev ?? { ydoc, ytext, provider, flush, undoManager: new Y.UndoManager([ytext, changesMap(ydoc)]) })
+        setDoc(prev => prev ?? { ydoc, ytext, provider, flush, retrySave, undoManager: new Y.UndoManager([ytext, changesMap(ydoc)]) })
         if (dirty && !provider.hasUnsyncedChanges) request()
       },
       onUnsyncedChanges: ({ number }) => {
@@ -245,10 +249,12 @@ export function useCollabDoc(
       },
       onStateless: ({ payload }) => {
         if (!dirty || provider.hasUnsyncedChanges) return
-        if (payload === 'coltex/failed:' + revision) setSaveError(true)
+        if (payload === 'coltex/failed:' + revision) setSaveError('failed')
+        if (payload === 'coltex/storage-full:' + revision) setSaveError('full')
+        if (payload === 'coltex/storage-readonly:' + revision) setSaveError('readonly')
         if (payload !== 'coltex/saved:' + revision) return
         dirty = false
-        setSaveError(false)
+        setSaveError(undefined)
         setUnsynced(false)
       },
       onAuthenticated: ({ scope }) => {

@@ -1891,7 +1891,7 @@ export const AdminStats = z.object({
   }),
   /** Memory of the ColTex containers (from their cgroups); the server only when it runs in one. */
   containers: z.array(z.object({ id: z.enum(['server', 'compiler']), name: z.string(), used: z.number(), limit: z.number().nullable() })),
-  process: z.object({ rss: z.number(), heapUsed: z.number(), heapTotal: z.number() }),
+  process: z.object({ rss: z.number(), heapUsed: z.number(), heapTotal: z.number(), soak: z.record(z.string(), z.number()).optional() }),
   /** The latest resource sample (taken every few seconds), null until the first one. */
   live: ResourceSample.nullable(),
   /** The filesystem holding the data directory. */

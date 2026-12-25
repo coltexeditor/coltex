@@ -15,7 +15,7 @@ const SessionParams = UserParams.extend({ sessionId: z.string().min(1).max(64) }
  * administrator sees everyone's, the devices people are signed in on (and signs them out), and
  * unlocks accounts and addresses (user's decision 2026-10-24).
  */
-export const signInRoutes: FastifyPluginAsyncZod<Deps> = async (app, { db, signIns, places }) => {
+export const signInRoutes: FastifyPluginAsyncZod<Deps> = async (app, { db, signIns, places, collab }) => {
   app.get('/me/sign-ins', { schema: { querystring: SignInEventQuery.pick({ page: true }), response: { 200: SignInEventPage } } }, async req =>
     signIns.events({ userId: requireUser(req).id, page: req.query.page }),
   )
@@ -66,12 +66,14 @@ export const signInRoutes: FastifyPluginAsyncZod<Deps> = async (app, { db, signI
   app.delete('/admin/users/:id/sessions/:sessionId', { schema: { params: SessionParams } }, async (req, reply) => {
     requireAdmin(req)
     await db.delete(session).where(and(eq(session.userId, req.params.id), eq(session.id, req.params.sessionId)))
+    collab.closeSessions(req.params.id, req.params.sessionId)
     return reply.code(204).send()
   })
 
   app.delete('/admin/users/:id/sessions', { schema: { params: UserParams } }, async (req, reply) => {
     requireAdmin(req)
     await db.delete(session).where(eq(session.userId, req.params.id))
+    collab.closeSessions(req.params.id)
     return reply.code(204).send()
   })
 }

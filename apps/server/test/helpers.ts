@@ -166,6 +166,7 @@ async function startTestApp(url: string, options: TestOptions) {
     baseURL: options.publicUrl ?? 'http://localhost:3000',
     trustedOrigins: [options.publicUrl ?? 'http://localhost:3000'],
     extraOrigins: () => network.extraOrigins(),
+    sessionDeleted: (userId, sessionId) => collab.closeSessions(userId, sessionId),
     userDeletion: projects,
   })
   const compiled: string[] = []
@@ -217,6 +218,7 @@ async function startTestApp(url: string, options: TestOptions) {
   }
   const history = new HistoryService({ db, snapshots, store, projects }, { idleMs: 150, maxMs: 1000 })
   const collab = new CollabServer({
+    db,
     journalDir: path.join(dataDir, 'pending-saves'),
     auth,
     projects,
@@ -224,6 +226,7 @@ async function startTestApp(url: string, options: TestOptions) {
     docs: new DocService(db),
     debounceMs: 50,
     maxDebounceMs: 200,
+    onAccessChanged: (userId, projectId) => aiSessions.dropUser(userId, projectId),
     onEdit: (projectId, userId) => history.noteChange(projectId, userId),
   })
   history.setCollab(collab)
@@ -247,7 +250,7 @@ async function startTestApp(url: string, options: TestOptions) {
   // Not started either; there is no pg_dump here, so the dump is a stand-in tests can replace.
   const dumps = { dump: async (file: string) => fs.writeFile(file, '-- test dump\n') }
   const backup = new BackupService(
-    { db, store, collab, snapshots, gitBridge: { bundle: (id, file) => gitBridge.bundle(id, file) }, box },
+    { db, store, collab, snapshots, gitBridge: { prepareBundle: (id, file) => gitBridge.prepareBundle(id, file) }, box },
     {
       tmpDir: path.join(dataDir, 'cache', 'backup'),
       instanceSecret: 'test-secret',

@@ -8,7 +8,7 @@ import type { Deps } from '../deps.ts'
 const Unread = z.object({ unread: z.number() })
 
 /** The signed-in user's notifications. */
-export const notificationRoutes: FastifyPluginAsyncZod<Deps> = async (app, { notifications, projects }) => {
+export const notificationRoutes: FastifyPluginAsyncZod<Deps> = async (app, { db, notifications, projects }) => {
   app.get(
     '/me/notifications',
     {
@@ -45,7 +45,7 @@ export const notificationRoutes: FastifyPluginAsyncZod<Deps> = async (app, { not
   app.get('/me/notifications/events', async (req, reply) => {
     const userId = requireUser(req).id
     const unread = await notifications.unreadCount(userId)
-    streamEvents<NotificationEvent>(reply, send => {
+    streamEvents<NotificationEvent>(db, reply, send => {
       send({ unread })
       return notifications.subscribe(userId, send)
     })

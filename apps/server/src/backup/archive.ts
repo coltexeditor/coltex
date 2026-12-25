@@ -47,8 +47,14 @@ async function keyAndIv(password: string, salt: Buffer, iterations = PBKDF2_ITER
 const STORED = /\.(png|jpe?g|gif|webp|pdf|zip|gz|bz2|xz|bundle)$/i
 
 /** Write the entries to `out` (in order, reading lazily) and return its size. */
-export async function writeArchive(out: string, entries: ArchiveEntry[], opts: { password?: string; iterations?: number } = {}): Promise<number> {
+export async function writeArchive(out: string, entries: ArchiveEntry[], opts: { password?: string; iterations?: number; signal?: AbortSignal } = {}): Promise<number> {
+  // Derive the key before opening files: async I/O errors must never
+  // arrive before the pipeline has installed its listeners.
+  const salt = opts.password ? crypto.randomBytes(8) : undefined
+  const material = salt ? await keyAndIv(opts.password!, salt, opts.iterations) : undefined
+  opts.signal?.throwIfAborted()
   const zip = new yazl.ZipFile()
+  zip.on('error', err => (zip.outputStream as Readable).destroy(err))
   for (const e of entries) {
     const options = { compress: !STORED.test(e.name) }
     if ('folder' in e) zip.addEmptyDirectory(e.name)
@@ -68,14 +74,13 @@ export async function writeArchive(out: string, entries: ArchiveEntry[], opts: {
 
   const target = fs.createWriteStream(out)
   const stages: (NodeJS.ReadableStream | NodeJS.WritableStream)[] = [zip.outputStream]
-  if (opts.password) {
-    const salt = crypto.randomBytes(8)
-    const { key, iv } = await keyAndIv(opts.password, salt, opts.iterations)
+  if (material && salt) {
+    const { key, iv } = material
     target.write(Buffer.concat([MAGIC, salt]))
     stages.push(crypto.createCipheriv('aes-256-cbc', key, iv))
   }
   // A failed lazy read surfaces as an error on the zip's output stream.
-  await pipeline([...stages, target] as unknown as [NodeJS.ReadableStream, NodeJS.WritableStream])
+  await pipeline([...stages, target] as unknown as [NodeJS.ReadableStream, NodeJS.WritableStream], { signal: opts.signal })
   return (await fs.promises.stat(out)).size
 }
 
@@ -114,6 +119,8 @@ export async function decryptArchive(file: string, out: string, password: string
 }
 
 export type ArchiveReader = {
+  entryBytes(name: string): number
+  uncompressedBytes: number
   names: string[]
   isFolder(name: string): boolean
   read(name: string): Promise<Buffer>
@@ -143,6 +150,8 @@ export async function readArchive(file: string): Promise<ArchiveReader> {
     return promisify(zip.openReadStream.bind(zip))(entry) as Promise<Readable>
   }
   return {
+    entryBytes: name => entries.get(name)?.uncompressedSize ?? 0,
+    uncompressedBytes: [...entries.values()].reduce((sum, entry) => sum + entry.uncompressedSize, 0),
     names: [...entries.keys()],
     isFolder: name => name.endsWith('/'),
     async read(name) {

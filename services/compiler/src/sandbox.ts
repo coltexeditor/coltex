@@ -11,7 +11,7 @@ import path from 'node:path'
  * program a build runs as a user of the project's own, which has none:
  *
  * - /data/projects is the server's and 0700 (the worker copies sources);
- * - /work is 0711 and each compile directory 0700, its project's;
+ * - /work is 0711 and each compile directory 0710 for traversal by SyncTeX;
  * - /data/outputs is 0711 and each project's outputs group-readable by its
  *   project's group only, owned by the server's user (who serves them);
  * - children get a short environment (no Valkey password), a process limit,
@@ -45,6 +45,13 @@ export function projectUser(projectId: string): User {
   const n = crypto.createHash('sha256').update(projectId).digest().readUInt32BE(0) % 1_000_000_000
   const uid = 10_000_000 + n
   return { uid, gid: uid }
+}
+
+// Read published outputs through the project group, but never run as
+// the build UID: its processes are killed after each TeX or Word task.
+export function outputReader(projectId: string): User {
+  const { uid, gid } = projectUser(projectId)
+  return { uid: uid + 1_000_000_000, gid }
 }
 
 /** Options for spawn/execFile: run as `user` when the worker can switch. */
@@ -88,7 +95,8 @@ export async function ownTree(dir: string, user: User, mode?: { dir: number; fil
 export async function ownWorkDir(dir: string, user: User): Promise<void> {
   if (!isolated) return
   await ownTree(dir, user)
-  await fs.chmod(dir, 0o700)
+  // SyncTeX resolves source paths with this as its working directory.
+  await fs.chmod(dir, 0o710)
 }
 
 /** A project's outputs: the server's, readable by the project's group (SyncTeX runs as the project). */

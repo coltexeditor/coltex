@@ -1,6 +1,11 @@
 // Vietnamese messages, keyed by their English text. See lib/i18n.ts.
 const messages: Record<string, string> = {
   'Unconfirmed edits in {path}. Download a copy before leaving.': 'Các thay đổi trong {path} chưa được xác nhận. Hãy tải bản sao xuống trước khi rời đi.',
+  'Server storage is full.': 'Bộ nhớ máy chủ đã đầy.',
+  'Server storage is read-only.': 'Bộ nhớ máy chủ ở chế độ chỉ đọc.',
+  'Changes have not been saved.': 'Các thay đổi chưa được lưu.',
+  'How to protect your work': 'Cách bảo vệ công việc của bạn',
+  'Download the current text before leaving. The copy excludes comments and revision history. Ask your administrator to check free space and write access.': 'Tải văn bản hiện tại xuống trước khi rời đi. Bản sao không bao gồm bình luận và lịch sử chỉnh sửa. Hãy nhờ quản trị viên kiểm tra dung lượng trống và quyền ghi.',
   'Download copy': 'Tải bản sao',
   'In normal text, press Enter twice to start a new paragraph in the PDF.': 'Trong văn bản thường, nhấn Enter hai lần để bắt đầu đoạn mới trong PDF.',
   'Journal missing. Check the entry before citing.': 'Thiếu tên tạp chí. Kiểm tra mục này trước khi trích dẫn.',
