@@ -17,6 +17,7 @@ const messages: Record<string, string> = {
   'API protocol': 'Protokol API',
   'Enter an HTTP or HTTPS URL.': 'Masukkan URL HTTP atau HTTPS.',
   'Thinking configuration': 'Pengaturan penalaran',
+  'Thinking effort': 'Tingkat penalaran',
   'Thinking fields': 'Kolom penalaran',
   'Sent with every model request. Do not include keys or secrets.': 'Dikirim pada setiap permintaan model. Jangan masukkan kunci atau rahasia.',
   'Enter a JSON object with thinking fields only.': 'Masukkan objek JSON yang hanya berisi kolom penalaran.',

@@ -17,6 +17,7 @@ const messages: Record<string, string> = {
   'API protocol': 'API 프로토콜',
   'Enter an HTTP or HTTPS URL.': 'HTTP 또는 HTTPS URL을 입력하세요.',
   'Thinking configuration': '사고 설정',
+  'Thinking effort': '사고 강도',
   'Thinking fields': '사고 필드',
   'Sent with every model request. Do not include keys or secrets.': '모든 모델 요청에 포함됩니다. 키나 기밀 정보를 입력하지 마세요.',
   'Enter a JSON object with thinking fields only.': '사고 필드만 포함하는 JSON 객체를 입력하세요.',

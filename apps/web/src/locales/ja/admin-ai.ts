@@ -17,6 +17,7 @@ const messages: Record<string, string> = {
   'API protocol': 'API プロトコル',
   'Enter an HTTP or HTTPS URL.': 'HTTP または HTTPS の URL を入力してください。',
   'Thinking configuration': '思考の設定',
+  'Thinking effort': '思考の強度',
   'Thinking fields': '思考フィールド',
   'Sent with every model request. Do not include keys or secrets.': 'モデルへのリクエストごとに送信されます。キーや機密情報は含めないでください。',
   'Enter a JSON object with thinking fields only.': '思考フィールドのみを含む JSON オブジェクトを入力してください。',

@@ -3732,6 +3732,16 @@ test('local endpoint presets, validated custom thinking and edit round trip', as
     await dialog.locator(id).click()
     await page.getByRole('option', { name: label, exact: true }).click()
   }
+  await dialog.locator('#ep-models').fill('33333')
+  const effort = dialog.getByRole('combobox', { name: 'Thinking effort', exact: true })
+  await effort.click()
+  await page.getByRole('option', { name: 'Minimal', exact: true }).click()
+  assert.equal(await effort.innerText(), 'Minimal')
+  assert.equal(await dialog.getByText('33333', { exact: true }).count(), 0)
+  await dialog.locator('#ep-models').fill('33333, other')
+  await dialog.getByText('Thinking effort', { exact: true }).waitFor()
+  assert.equal(await dialog.getByRole('combobox', { name: 'Thinking effort · 33333' }).innerText(), 'Minimal')
+  assert.equal(await dialog.getByRole('combobox', { name: 'Thinking effort · other' }).innerText(), 'Default')
   for (const service of ['Ollama', 'LM Studio', 'vLLM', 'mlx-lm', 'llama.cpp']) {
     await button(page, service).click()
     assert.equal(await dialog.locator('#ep-name').inputValue(), service)

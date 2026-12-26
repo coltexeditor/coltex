@@ -17,6 +17,7 @@ const messages: Record<string, string> = {
   'API protocol': 'API 通訊協定',
   'Enter an HTTP or HTTPS URL.': '請輸入 HTTP 或 HTTPS 網址。',
   'Thinking configuration': '思考設定',
+  'Thinking effort': '思考強度',
   'Thinking fields': '思考欄位',
   'Sent with every model request. Do not include keys or secrets.': '每次模型請求都會傳送這些欄位。請勿填入金鑰或其他機密。',
   'Enter a JSON object with thinking fields only.': '請輸入僅包含思考欄位的 JSON 物件。',

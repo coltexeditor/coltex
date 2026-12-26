@@ -17,6 +17,7 @@ const messages: Record<string, string> = {
   'API protocol': 'Protocollo API',
   'Enter an HTTP or HTTPS URL.': 'Inserisci un URL HTTP o HTTPS.',
   'Thinking configuration': 'Impostazioni del ragionamento',
+  'Thinking effort': 'Intensità del ragionamento',
   'Thinking fields': 'Campi di ragionamento',
   'Sent with every model request. Do not include keys or secrets.': 'Inviati con ogni richiesta al modello. Non inserire chiavi o segreti.',
   'Enter a JSON object with thinking fields only.': 'Inserisci un oggetto JSON con i soli campi di ragionamento.',

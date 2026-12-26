@@ -228,12 +228,20 @@ export function EndpointDialog(props: {
               ) : <>
                 <p className="text-xs text-muted-foreground">{t('Default leaves thinking to the server.')}</p>
                 {!!ids.length && <div className="grid min-w-0 divide-y border-t">
-                  {ids.slice(0, 50).map(model => (
+                  {ids.length > 1 && <div className="py-2 text-sm font-medium">{t('Thinking effort')}</div>}
+                  {ids.slice(0, 50).map((model, index) => (
                     <div key={model} className="flex min-w-0 items-center gap-2 pt-2 not-last:pb-2">
-                      <ModelIcon provider="" id={model} localService={service} className="size-4" />
-                      <span className="min-w-0 flex-1 truncate font-mono text-xs" title={model}>{model}</span>
+                      {ids.length === 1 ? (
+                        <Label htmlFor="ep-effort-0" className="min-w-0 flex-1">{t('Thinking effort')}</Label>
+                      ) : <>
+                        <ModelIcon provider="" id={model} localService={service} className="size-4" />
+                        <span className="min-w-0 flex-1 truncate font-mono text-xs" title={model}>{model}</span>
+                      </>}
                       <Select value={choice(model) || 'default'} onValueChange={v => setLevels(new Map(levels).set(model, v === 'default' ? '' : v as ThinkingLevel))}>
-                        <SelectTrigger aria-label={model + ' · ' + t('Thinking')} className="w-32 shrink-0 bg-card"><SelectValue /></SelectTrigger>
+                        <SelectTrigger id={'ep-effort-' + index} className="w-32 shrink-0 bg-card"
+                          aria-label={ids.length > 1 ? t('Thinking effort') + ' · ' + model : undefined}>
+                          <SelectValue />
+                        </SelectTrigger>
                         <SelectContent position="popper" align="end">
                           <SelectItem value="default">{t('Default')}</SelectItem>
                           {available.map(level => <SelectItem key={level} value={level}>{thinkingLabel(level, available)}</SelectItem>)}

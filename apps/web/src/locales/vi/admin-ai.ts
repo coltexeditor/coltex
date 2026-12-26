@@ -17,6 +17,7 @@ const messages: Record<string, string> = {
   'API protocol': 'Giao thức API',
   'Enter an HTTP or HTTPS URL.': 'Nhập URL HTTP hoặc HTTPS.',
   'Thinking configuration': 'Cấu hình suy luận',
+  'Thinking effort': 'Mức độ suy luận',
   'Thinking fields': 'Trường suy luận',
   'Sent with every model request. Do not include keys or secrets.': 'Được gửi kèm mỗi yêu cầu đến mô hình. Không nhập khóa hoặc thông tin bí mật.',
   'Enter a JSON object with thinking fields only.': 'Nhập đối tượng JSON chỉ chứa các trường suy luận.',

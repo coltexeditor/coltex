@@ -17,6 +17,7 @@ const messages: Record<string, string> = {
   'API protocol': 'API protokolü',
   'Enter an HTTP or HTTPS URL.': 'HTTP veya HTTPS adresi girin.',
   'Thinking configuration': 'Düşünme ayarları',
+  'Thinking effort': 'Düşünme düzeyi',
   'Thinking fields': 'Düşünme alanları',
   'Sent with every model request. Do not include keys or secrets.': 'Her model isteğiyle gönderilir. Anahtar veya gizli bilgi girmeyin.',
   'Enter a JSON object with thinking fields only.': 'Yalnızca düşünme alanları içeren bir JSON nesnesi girin.',
