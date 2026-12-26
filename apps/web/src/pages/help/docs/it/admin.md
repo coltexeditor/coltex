@@ -29,7 +29,11 @@ Sei rimasto fuori tu stesso? Esegui `coltex unlock <email>` (o `coltex unlock <a
 
 ## Servizi IA
 
-**Motore Pi** mostra la versione usata dall’agente IA. La ricerca di aggiornamenti confronta l’ultima versione ufficiale con quella testata e firmata da ColTex. Si può installare solo quest’ultima. Gli aggiornamenti automatici sono facoltativi e vengono verificati ogni 12 ore. Le richieste in corso terminano sulla vecchia versione. Ripristinare la versione precedente o inclusa disattiva gli aggiornamenti automatici. Senza una chiave di firma attendibile è disponibile solo la versione inclusa.
+Quando apri **Motore Pi**, viene letto solo lo stato locale del server. **Cerca aggiornamenti** aggiorna l’elenco firmato senza installare nulla. Al riavvio il server verifica di nuovo l’elenco salvato. Gli amministratori possono scegliere per l’intera istanza qualsiasi versione in elenco. ColTex scarica i pacchetti mancanti solo dopo la conferma del cambio.
+
+In **Gestisci versioni** cerca il numero di versione e verifica le modifiche ai modelli. Conferma il cambio per seguire il download nella stessa finestra. Se la chiudi, seleziona **Vedi avanzamento** per riaprirla.
+
+L’immagine include solo Pi 1.2.0. Pi 1.11.0 e 1.12.0 si possono scaricare su richiesta dopo la pubblicazione nell’indice firmato. Le richieste in corso terminano con la versione originale. Gli aggiornamenti di ColTex mantengono la versione di Pi scelta. Solo il relativo pacchetto resta in cache. Puoi tornare alla versione integrata senza connessione. Le altre versioni richiedono un download. Il controllo automatico avviene ogni 12 ore. Scegliendo una versione meno recente o quella integrata lo disattivi. Le nuove versioni di Pi compaiono dopo i test e la firma. Le chat salvate di Agent restano disponibili quando cambi versione di Pi. Se un modello non è più disponibile, scegline un altro per continuare la conversazione.
 
 - **Servizi IA**: collega fornitori con chiavi API o con l’accesso tramite abbonamento (Claude Pro/Max, ChatGPT, Copilot…), oppure i tuoi server compatibili con OpenAI (Ollama, vLLM, LM Studio…). Le chiavi sono conservate crittografate, i membri non le vedono mai e le richieste passano da questo server.
   - **Elenco dei modelli accessibile** conferma l’accesso all’elenco. **Chiave API verificata** conferma l’autenticazione. Il controllo non genera testo né esegue ricerche. **Verifica non disponibile** indica che il metodo non è disponibile.

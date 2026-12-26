@@ -4,6 +4,7 @@ import {
   AiUserCustom,
   AiPermissionBody,
   AiAdminState,
+  PiComparison,
   PiRuntimeAction,
   PiRuntimeStatus,
   AiGroup,
@@ -201,6 +202,13 @@ export const aiRoutes: FastifyPluginAsyncZod<Deps> = async (app, { db, ai, pi, a
   app.get('/admin/ai/runtime', { schema: { response: { 200: PiRuntimeStatus } } }, async req => {
     requireAdmin(req)
     return pi.status()
+  })
+
+  app.get('/admin/ai/runtime/:version', {
+    schema: { params: z.object({ version: z.string() }), response: { 200: PiComparison } },
+  }, async req => {
+    requireAdmin(req)
+    return pi.compare(req.params.version)
   })
 
   app.post('/admin/ai/runtime', { schema: { body: PiRuntimeAction, response: { 200: PiRuntimeStatus } } }, async req => {

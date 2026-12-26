@@ -375,10 +375,14 @@ lookups for the AI agent run as a user of their own.
 
 The server bundles `pi-agent-core` and `pi-ai` at 1.2.0, the same version as
 ColTex v0.0.6. Pi 1.11.0 and 1.12.0 are optional signed downloads.
-The admin picker reads a signed version index and fetches public model IDs
-for a comparison. Only a confirmed switch or an enabled automatic update
-downloads a runtime archive. A verified replacement runs as a separate
-Node process. Runtime API
+The admin page reads local runtime status once on entry. A manual check or
+an opted-in scheduled check refreshes the signed index and npm metadata.
+Selecting a version fetches public model IDs for comparison. A confirmed
+switch downloads the selected package. The server keeps the active
+archive until the replacement passes verification and starts in a separate
+Node process. The previous archive is then discarded. ColTex upgrades
+restore the selected version independently of the image default. Only
+the bundled runtime is always available for offline fallback. Runtime API
 v1 (`apps/server/src/ai/runtime/wire.ts`) carries the provider catalog, auth
 interactions, model requests and turns. The host supplies the transcript and
 an allowed set of tools for each turn. It checks each tool call and runs the

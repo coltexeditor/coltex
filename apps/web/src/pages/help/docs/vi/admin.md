@@ -29,7 +29,11 @@ Chính bạn bị khóa? Hãy chạy `coltex unlock <email>` (hoặc `coltex unl
 
 ## Dịch vụ AI
 
-**Môi trường chạy Pi** hiển thị phiên bản mà tác nhân AI sử dụng. Kiểm tra cập nhật để so sánh phiên bản chính thức mới nhất với phiên bản đã được ColTex kiểm thử và ký. Bạn chỉ có thể cài phiên bản đã kiểm thử. Nếu bật cập nhật tự động, hệ thống sẽ kiểm tra mỗi 12 giờ. Các yêu cầu đang xử lý sẽ hoàn tất trên phiên bản cũ. Khôi phục phiên bản trước hoặc phiên bản đi kèm sẽ tắt cập nhật tự động. Nếu không có khóa ký đáng tin cậy, chỉ có thể dùng phiên bản đi kèm.
+Khi bạn mở **Môi trường chạy Pi**, hệ thống chỉ đọc trạng thái cục bộ của máy chủ. Chọn **Kiểm tra cập nhật** để làm mới danh sách đã ký mà không cài đặt gì. Khi khởi động lại, máy chủ xác minh lại danh sách đã lưu. Quản trị viên có thể chọn bất kỳ phiên bản nào trong danh sách cho toàn bộ hệ thống. ColTex chỉ tải các gói còn thiếu sau khi bạn xác nhận chuyển đổi.
+
+Trong **Quản lý phiên bản**, tìm theo số phiên bản và xem các thay đổi về mô hình. Xác nhận chuyển đổi để theo dõi quá trình tải xuống trong cùng hộp thoại. Nếu đã đóng hộp thoại, chọn **Xem tiến trình** để mở lại.
+
+Ảnh máy chủ chỉ chứa Pi 1.2.0. Bạn có thể tải Pi 1.11.0 và 1.12.0 khi cần sau khi các phiên bản này xuất hiện trong danh sách có chữ ký. Phiên bản ban đầu hoàn tất các yêu cầu đang xử lý. Khi nâng cấp ColTex, phiên bản Pi đã chọn vẫn được giữ lại. Bộ nhớ đệm chỉ lưu gói của phiên bản đó. Bạn có thể quay lại phiên bản tích hợp khi ngoại tuyến. Các phiên bản khác cần được tải xuống. Tự động cập nhật kiểm tra mỗi 12 giờ và sẽ tắt khi bạn chọn phiên bản cũ hơn hoặc phiên bản tích hợp. Phiên bản mới có sẵn sau khi kiểm thử và ký. Các cuộc trò chuyện đã lưu với Agent vẫn còn khi bạn đổi phiên bản Pi. Nếu mô hình cũ không còn khả dụng, hãy chọn mô hình khác để tiếp tục cuộc trò chuyện.
 
 - **Dịch vụ AI**: kết nối nhà cung cấp bằng khóa API hoặc đăng nhập gói đăng ký (Claude Pro/Max, ChatGPT, Copilot…), hoặc máy chủ tương thích OpenAI của riêng bạn (Ollama, vLLM, LM Studio…). Khóa được lưu mã hóa, thành viên không bao giờ thấy chúng, và các yêu cầu đi qua máy chủ này.
   - **Truy cập được danh sách mô hình** xác nhận truy cập danh sách. **Đã xác minh khóa API** xác nhận đã xác thực. Việc kiểm tra không tạo văn bản hay chạy tìm kiếm. **Không thể kiểm tra** cho biết phương thức này không khả dụng.

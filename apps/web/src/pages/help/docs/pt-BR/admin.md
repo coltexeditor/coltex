@@ -29,7 +29,11 @@ Ficou sem acesso você mesmo? Execute `coltex unlock <email>` (ou `coltex unlock
 
 ## Serviços de IA
 
-**Motor do Pi** mostra a versão usada pelo agente de IA. Verifique as atualizações para comparar a versão oficial mais recente com a versão testada e assinada pelo ColTex. Só esta última pode ser instalada. As atualizações automáticas são opcionais e verificadas a cada 12 horas. As solicitações em andamento terminam na versão antiga. Restaurar a versão anterior ou incluída desativa as atualizações automáticas. Sem uma chave de assinatura confiável, só a versão incluída está disponível.
+Ao abrir **Motor do Pi**, apenas o estado local do servidor é consultado. **Verificar atualizações** atualiza a lista assinada sem instalar nada. Ao reiniciar, o servidor verifica novamente a lista salva. Os administradores podem escolher qualquer versão da lista para toda a instância. O ColTex só baixa os pacotes ausentes após a confirmação da mudança.
+
+Em **Gerenciar versões**, pesquise pelo número da versão e confira as alterações nos modelos. Confirme a mudança para acompanhar o download na mesma janela. Se você a fechar, selecione **Ver progresso** para reabri-la.
+
+A imagem inclui apenas o Pi 1.2.0. O Pi 1.11.0 e o Pi 1.12.0 podem ser baixados sob demanda após a publicação no índice assinado. As solicitações em andamento terminam na versão original. Ao atualizar o ColTex, a versão escolhida do Pi é mantida. Apenas o pacote dessa versão fica em cache. Você pode voltar à versão incluída sem conexão. As demais exigem um download. A verificação automática ocorre a cada 12 horas e é desativada ao escolher uma versão mais antiga ou a incluída. Novas versões aparecem após os testes e a assinatura. A troca de versão do Pi preserva as conversas salvas do Agent. Se um modelo não estiver mais disponível, escolha outro para continuar a conversa.
 
 - **Serviços de IA**: conecte provedores com chaves de API ou login de assinatura (Claude Pro/Max, ChatGPT, Copilot…), ou seus próprios servidores compatíveis com OpenAI (Ollama, vLLM, LM Studio…). As chaves são guardadas criptografadas, os membros nunca as veem, e as solicitações passam por este servidor.
   - **Lista de modelos acessível** confirma o acesso à lista. **Chave de API verificada** confirma a autenticação. A verificação não gera texto nem executa buscas. **Verificação indisponível** indica que o método não está disponível.

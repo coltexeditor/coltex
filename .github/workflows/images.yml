@@ -94,7 +94,7 @@ jobs:
           context: .
           file: ${{ matrix.dockerfile }}
           platforms: ${{ matrix.platform }}
-          build-args: ${{ matrix.edition && format('EDITION={0}', matrix.edition) || '' }}
+          build-args: ${{ matrix.edition && format('EDITION={0}', matrix.edition) || format('PI_RUNTIME_PUBLIC_KEY={0}', vars.PI_RUNTIME_PUBLIC_KEY) }}
           labels: ${{ steps.meta.outputs.labels }}
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
           # The server's layers are small enough for the Actions cache; TeX Live's go to a cache

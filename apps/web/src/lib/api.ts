@@ -11,6 +11,7 @@ import type {
   SignInBlocks,
   SignInEventPage,
   AiAdminState,
+  PiComparison,
   PiRuntimeStatus,
   PiRuntimeAction,
   AiApplyBody,
@@ -466,6 +467,7 @@ export const api = {
 
   // ---- AI administration ----
   aiAdmin: () => request<AiAdminState>('/api/admin/ai'),
+  piCompare: (version: string) => request<PiComparison>('/api/admin/ai/runtime/' + encodeURIComponent(version)),
   piRuntime: () => request<PiRuntimeStatus>('/api/admin/ai/runtime'),
   piUpdate: (action: PiRuntimeAction) => request<PiRuntimeStatus>('/api/admin/ai/runtime', json('POST', action)),
   aiUpdateSettings: (patch: AiSettingsPatch) => request<AiSettings>('/api/admin/ai/settings', json('PUT', patch)),

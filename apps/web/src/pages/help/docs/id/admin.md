@@ -29,7 +29,11 @@ Anda sendiri terkunci? Jalankan `coltex unlock <email>` (atau `coltex unlock <ad
 
 ## Layanan AI
 
-**Mesin Pi** menampilkan versi yang digunakan agen AI. Periksa pembaruan untuk membandingkan versi resmi terbaru dengan versi yang diuji dan ditandatangani ColTex. Hanya versi teruji yang dapat dipasang. Pembaruan otomatis bersifat opsional dan diperiksa setiap 12 jam. Permintaan yang sedang berlangsung diselesaikan oleh versi lama. Memulihkan versi sebelumnya atau versi bawaan menonaktifkan pembaruan otomatis. Tanpa kunci tanda tangan tepercaya, hanya versi bawaan yang tersedia.
+Saat **Mesin Pi** dibuka, hanya status lokal server yang dibaca. Pilih **Periksa pembaruan** untuk menyegarkan daftar bertanda tangan tanpa menginstal apa pun. Saat dimulai ulang, server memverifikasi kembali daftar yang tersimpan. Administrator dapat memilih versi apa pun dalam daftar untuk seluruh instans. ColTex mengunduh paket yang belum tersedia hanya setelah peralihan dikonfirmasi.
+
+Di **Kelola versi**, cari berdasarkan nomor versi dan tinjau perubahan model. Konfirmasikan peralihan untuk memantau unduhan di dialog yang sama. Jika Anda menutupnya, pilih **Lihat progres** untuk membukanya kembali.
+
+Image hanya menyertakan Pi 1.2.0. Pi 1.11.0 dan 1.12.0 dapat diunduh sesuai kebutuhan setelah tercantum dalam indeks bertanda tangan. Permintaan yang sedang berjalan diselesaikan oleh versi semula. Peningkatan ColTex mempertahankan versi Pi yang dipilih. Hanya paket versi itu yang disimpan. Anda dapat kembali ke versi bawaan saat offline. Versi lain harus diunduh. Pemeriksaan otomatis berjalan setiap 12 jam dan dinonaktifkan saat Anda memilih versi yang lebih lama atau versi bawaan. Versi baru tersedia setelah diuji dan ditandatangani. Pergantian versi Pi tetap mempertahankan percakapan Agent yang tersimpan. Jika model tidak lagi tersedia, pilih model lain untuk melanjutkan percakapan.
 
 - **Layanan AI**: hubungkan penyedia dengan kunci API atau masuk dengan langganan (Claude Pro/Max, ChatGPT, Copilot…), atau server Anda sendiri yang kompatibel dengan OpenAI (Ollama, vLLM, LM Studio…). Kunci disimpan terenkripsi, anggota tidak pernah melihatnya, dan permintaan melewati server ini.
   - **Daftar model dapat diakses** mengonfirmasi akses ke daftar. **Kunci API terverifikasi** mengonfirmasi autentikasi. Pemeriksaan tidak menghasilkan teks atau menjalankan pencarian. **Pemeriksaan tidak tersedia** berarti metode ini tidak tersedia.

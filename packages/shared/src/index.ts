@@ -1330,24 +1330,36 @@ export const AiModelInfo = z.object({
 })
 export type AiModelInfo = z.infer<typeof AiModelInfo>
 
+export const PiComparison = z.object({
+  current: z.string(),
+  target: z.string(),
+  missing: z.array(z.string()),
+  changes: z.array(z.object({
+    provider: z.string(), before: z.number().nullable(), after: z.number().nullable(),
+    added: z.array(z.string()), removed: z.array(z.string()),
+  })),
+})
+export type PiComparison = z.infer<typeof PiComparison>
+
 export const PiRuntimeStatus = z.object({
   api: z.number().int(),
   bundled: z.string(),
+  versions: z.array(z.string()),
   current: z.string(),
-  previous: z.string().nullable(),
   compatible: z.string().nullable(),
   upstream: z.string().nullable(),
   checkedAt: z.number().nullable(),
   automatic: z.boolean(),
   enabled: z.boolean(),
   busy: z.boolean(),
+  target: z.string().optional(),
+  download: z.object({ received: z.number(), total: z.number() }).optional(),
   error: z.string().nullable(),
 })
 export type PiRuntimeStatus = z.infer<typeof PiRuntimeStatus>
 export const PiRuntimeAction = z.discriminatedUnion('action', [
   z.object({ action: z.literal('check') }),
   z.object({ action: z.literal('install'), version: z.string().regex(/^\d+\.\d+\.\d+$/) }),
-  z.object({ action: z.literal('rollback') }),
   z.object({ action: z.literal('bundled') }),
   z.object({ action: z.literal('automatic'), enabled: z.boolean() }),
 ])

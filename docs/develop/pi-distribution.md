@@ -12,9 +12,54 @@ workers receive the tool definitions as JSON over the runtime protocol.
 `apps/server/scripts/pi-versions.json` requests Pi 1.11.0 and 1.12.0.
 The publisher builds them and the latest eligible pair, once per distinct
 version on each platform. It does not backfill every intervening release
-or upload a separate copy of the bundled SDK. The picker combines the
-local version with verified entries from the signed index. Automatic
-updates are off by default.
+or upload a separate copy of the bundled SDK. Automatic updates are
+off by default.
+
+`GET /api/admin/ai/runtime` reports local state, including an active
+switch target and byte counts during a download. Opening settings or
+searching the list never refreshes the channel. The server checks the
+signed index and npm on an explicit **Check for updates** request or an
+opted-in scheduled check. A manual check never installs a package.
+Without a trusted key, only the npm lookup is available.
+
+**Latest** identifies the release from the verified channel. A newer
+npm version alone cannot be selected. Successful checks atomically replace
+`DATA_DIR/cache/pi/channel.json` with the signed annotations and check time.
+On startup, the server verifies the saved channel with the configured key
+before using it. A missing or invalid index leaves local recovery available.
+Failed checks preserve the last verified list.
+
+An administrator can select any release in that list for the whole instance,
+including an older version whose archive has been evicted. The client sends
+the exact version selected. A preview reads only the requested model catalog.
+The server downloads the target package only on confirmation. It verifies
+the candidate and checks the configured routing models before committing
+the selection. Until then the existing archive remains intact. Once active,
+only that release’s ZIP, the signed index and deployment state remain.
+Catalogs are read for comparison and never written to disk. A retiring
+worker keeps its unpacked files until its last in-flight request finishes.
+
+A normal restart re-verifies the active archive offline. Returning to
+the bundled version discards the last external archive. Returning to any
+other version requires a new download. Startup migrates the earlier
+two-archive cache and removes old catalogs and incomplete downloads.
+
+## Upgrading ColTex
+
+An installation that has never selected a version uses the image default.
+A selected external release survives an image update even when the image
+contains a newer SDK. The automatic update schedule runs independently.
+
+Before changing the image default, add the former version to the requested
+downloads and publish its signed archives for both platforms. If an
+administrator explicitly selected that former version, the official
+upgrade can resolve just that version from the verified list or the signed
+channel after the maintenance gate opens. It never substitutes the latest
+release or queries npm during this migration. If the exact signed release
+cannot be restored, the server reports the failure, uses its bundled SDK
+and pauses automatic updates. Ordinary restarts never perform this lookup.
+
+## Local verification
 
 For a local check, set `DATABASE_URL` to a test PostgreSQL server and run
 `node apps/server/scripts/pi-package.ts VERSION NEW_PATH` from the repository
@@ -86,11 +131,11 @@ signing requirements apply. The instance update timer is independent.
   pass `PI_RUNTIME_PUBLIC_KEY` as a Docker build argument. A trusted
   deployment can also set `COLTEX_PI_PUBLIC_KEY` in the server environment.
   Key rotation requires distributing a new trusted public key to servers.
-- Opening the admin page reads the signed GHCR index at most once every
-  15 minutes after success. An explicit check refreshes it and queries npm.
-  The picker fetches a catalog by digest for comparison. Only a confirmed
-  install or automatic update downloads the archive from GHCR or its CDN.
-  Restart and rollback reverify locally cached files. A selection that
+- A manual or scheduled check reads the signed GHCR index and queries
+  npm. The version dialog fetches a catalog by digest for comparison.
+  Confirmed switches, automatic updates and migration of an explicitly
+  selected former default can download an archive from GHCR or its CDN.
+  Restarts reverify the active package locally. A selection that
   referred to an old image-only worker falls back to the bundled SDK.
   Reselect the desired version from the signed index to download it.
   The npm version is informational. Users need neither a package manager

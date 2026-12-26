@@ -29,7 +29,11 @@ Kendiniz mi dışarıda kaldınız? Sunucuda `coltex unlock <email>` (engellenen
 
 ## YZ hizmetleri
 
-**Pi çalışma zamanı**, YZ aracısının kullandığı motoru gösterir. Güncellemeleri denetleyerek en yeni resmî sürümü ColTex’in test edip imzaladığı sürümle karşılaştırabilirsiniz. Yalnızca test edilen sürüm yüklenebilir. Otomatik güncellemeler isteğe bağlıdır ve 12 saatte bir denetlenir. Devam eden istekleri eski sürüm tamamlar. Önceki veya yerleşik sürüme dönmek otomatik güncellemeleri kapatır. Güvenilir bir imza anahtarı yoksa yalnızca yerleşik sürüm kullanılabilir.
+**Pi çalışma zamanı** açıldığında yalnızca sunucunun yerel durumu okunur. **Güncellemeleri denetle** seçeneği, kurulum yapmadan imzalı listeyi yeniler. Sunucu yeniden başlatıldığında kayıtlı listeyi tekrar doğrular. Yöneticiler tüm kurulum için listedeki herhangi bir sürümü seçebilir. ColTex eksik paketleri ancak geçiş onaylandıktan sonra indirir.
+
+**Sürümleri yönet** bölümünde sürüm numarasıyla arama yapın ve model değişikliklerini inceleyin. İndirmeyi aynı pencerede izlemek için geçişi onaylayın. Pencereyi kapatırsanız **İlerlemeyi gör** ile yeniden açabilirsiniz.
+
+İmaj yalnızca Pi 1.2.0 sürümünü içerir. Pi 1.11.0 ve 1.12.0 imzalı dizinde yayımlandıktan sonra gerektiğinde indirilebilir. Devam eden istekler eski sürümde tamamlanır. ColTex yükseltildiğinde seçilen Pi sürümü korunur. Yalnızca bu sürümün paketi önbellekte tutulur. Çevrimdışıyken yerleşik sürüme dönebilirsiniz. Diğer sürümleri indirmeniz gerekir. Otomatik denetim 12 saatte bir çalışır. Daha eski bir sürümü veya yerleşik sürümü seçmek bu denetimi kapatır. Yeni sürümler test edilip imzalandıktan sonra sunulur. Pi sürümünü değiştirdiğinizde kayıtlı Agent sohbetleriniz korunur. Önceki model artık kullanılamıyorsa sohbete devam etmek için başka bir model seçin.
 
 - **YZ hizmetleri**: sağlayıcıları API anahtarlarıyla veya abonelik oturumuyla (Claude Pro/Max, ChatGPT, Copilot…) ya da kendi OpenAI uyumlu sunucularınızla (Ollama, vLLM, LM Studio…) bağlayın. Anahtarlar şifreli saklanır, üyeler onları asla görmez ve istekler bu sunucu üzerinden gider.
   - **Model listesine erişilebiliyor** listeye erişimi, **API anahtarı doğrulandı** kimlik doğrulamayı gösterir. Denetim metin üretmez veya arama yapmaz. **Kontrol edilemiyor** bu yöntemin kullanılamadığını belirtir.

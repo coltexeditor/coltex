@@ -13,8 +13,9 @@ on:
       ref:
         type: string
         required: true
-  schedule:
-    - cron: "17 3 * * 1"
+    outputs:
+      audit:
+        value: ${{ jobs.dependencies.outputs.audit }}
   workflow_dispatch:
     inputs:
       ref:
@@ -30,6 +31,8 @@ env:
 
 jobs:
   dependencies:
+    outputs:
+      audit: ${{ steps.audit.outputs.counts }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -45,12 +48,32 @@ jobs:
         with:
           node-version: 26
       - name: pnpm audit
+        id: audit
         run: |
-          if pnpm audit > audit.txt 2>&1; then
+          status=0
+          pnpm audit --json > audit.json || status=$?
+          # Exit 1 can mean either findings or an incomplete audit.
+          if ! counts=$(jq -cse 'select(length == 1) | .[0] | select(.error == null) | .metadata.vulnerabilities |
+            [.critical, .high, .moderate, .low, .info] |
+            select(all(.[]; type == "number" and . >= 0 and . == floor))' audit.json) ||
+            (( status > 1 )) || { (( status != 0 )) && [[ "$counts" == '[0,0,0,0,0]' ]]; }; then
+            echo "::warning title=pnpm audit::Audit did not produce a valid report"
+            echo "Dependency audit incomplete. See the job log." >> "$GITHUB_STEP_SUMMARY"
+            jq -r '.error.message // empty' audit.json || true
+            exit 0
+          fi
+          echo "counts=$counts" >> "$GITHUB_OUTPUT"
+          if [[ "$counts" == '[0,0,0,0,0]' ]]; then
             echo "pnpm audit: no known vulnerabilities." >> "$GITHUB_STEP_SUMMARY"
           else
-            { echo '### pnpm audit'; echo '```'; cat audit.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-            echo "::warning title=pnpm audit::$(tail -n 1 audit.txt)"
+            echo "::warning title=pnpm audit::Dependency findings. See the audit summary."
+            {
+              echo '### pnpm audit'
+              echo '```'
+              jq -r '.advisories[] | [.severity, .module_name, .title, .url,
+                .patched_versions, ([.findings[]?.paths[]?] | unique | join(", "))] | @tsv' audit.json
+              echo '```'
+            } | tee -a "$GITHUB_STEP_SUMMARY"
           fi
 
   images:

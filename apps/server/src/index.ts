@@ -201,6 +201,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
 await app.listen({ port: config.port, host: config.host })
 // Only the upgrade controller can release the gate. While waiting, expose
 // health alone and leave collaboration, scheduled work and tunnels dormant.
+const upgrading = maintenance !== undefined
 while (maintenance !== undefined) {
   await new Promise(resolve => setTimeout(resolve, 400))
   const token = await upgradeGuard(db)
@@ -218,7 +219,7 @@ idleSweep = setInterval(() => {
 }, 5 * 60_000).unref()
 
 // Restoring a local AI package must not delay editing or compiling.
-void pi.start()
+void pi.start(upgrading)
 
 // The built-in Tailscale, if it's turned on. `cli.ts tailscale` changes the setting and sends SIGUSR2.
 await network.apply().catch(err => app.log.error(err, 'tailscale'))

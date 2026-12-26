@@ -86,7 +86,7 @@ const fields: Record<string, [string, string, ...string[]][]> = {
   '/settings/appearance': [['theme', tk('Theme')], ['language', tk('Language')]],
   '/settings/sync': [['git', tk('Git'), 'token'], ['zotero', tk('Zotero')]],
   '/settings/ai': [['mcp', tk('Your AI tools (MCP)')], ['permissions', tk('Permissions')]],
-  '/admin/ai': [['providers', tk('Providers'), 'Pi', 'OpenAI', 'Anthropic'], ['endpoints', tk('Self-hosted endpoints')]],
+  '/admin/ai': [['providers', tk('Providers'), 'OpenAI', 'Anthropic'], ['endpoints', tk('Self-hosted endpoints')], ['pi-runtime', tk('Pi runtime'), 'Pi']],
   '/admin/backups': [['webdav', tk('WebDAV backup')], ['storage', tk('Project files'), 'S3', 'storage'], ['backups', tk('Recent backups')]],
   '/admin/network': [['tailscale', 'Tailscale'], ['cloudflare', 'Cloudflare'], ['addresses', tk('Addresses')]],
 }

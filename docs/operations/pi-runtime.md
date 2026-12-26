@@ -4,9 +4,15 @@ ColTex's system administrator manages the AI engine in **AI services → Pi runt
 
 ## Switching versions
 
-Search by version number. Pi 1.11.0 and 1.12.0 are available on demand once published in the signed index. Selecting a version loads only its public model catalog. Review changes by provider before confirming. This comparison excludes custom endpoints and does not contact providers or check account access. A missing Auto routing model blocks the switch.
+Opening **Pi runtime** reads only the server’s local state. Select **Check for updates** to refresh the signed list without installing anything. On restart, the server verifies the saved list again. Administrators can switch the whole instance to any listed version. ColTex downloads missing packages only after confirmation.
 
-After confirmation the server downloads the signed package if needed. The selection survives restarts. You can switch back to the bundled version or the previous cached version offline. Without a trusted key only the bundled version runs.
+Use **Manage versions** to search by version number and review model changes. Confirm the switch to follow the download in the same dialog. You can close it and reopen it with **View progress**.
+
+Pi 1.11.0 and 1.12.0 are available on demand once published in the signed index. Selecting a version loads only its public model catalog. Review changes by provider before confirming. This comparison excludes custom endpoints and does not contact providers or check account access. A missing Auto routing model blocks the switch.
+
+The selected version survives restarts and ColTex upgrades. After a successful switch, the server discards the old package. You can always return to Pi 1.2.0 offline. Switching back to another release downloads it again.
+
+If a future ColTex upgrade replaces a bundled version you explicitly selected, the updater may need to download that exact signed release. If it is unavailable, ColTex uses the new image’s default and pauses automatic Pi updates.
 
 Switching Pi versions keeps your saved Agent chats. If a model is no longer available, choose another one to continue the conversation.
 
@@ -24,9 +30,9 @@ checks run every 12 hours after completion. Automatic updates install only newer
 versions. Both manual and automatic external installs verify the
 signature, archive length and digest, then start an isolated worker and
 run an offline health check with a simulated response before switching.
-An existing worker drains in-flight requests. Failed candidates leave the existing engine in place. Selecting an older release, the previous version or the bundled version disables automatic updates.
+An existing worker drains in-flight requests. Failed candidates leave the existing engine in place. Selecting an older release or the bundled version disables automatic updates.
 
-Deployment state and the active and previous archives live in
+Deployment state, the signed list and the active external archive live in
 `DATA_DIR/cache/pi`, outside project backups. The server listens before
 restoring the saved runtime. It discards scratch files and re-verifies the
 archive on restart. If restore fails or the active worker exits unexpectedly,

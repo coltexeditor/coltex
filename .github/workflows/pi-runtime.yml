@@ -1,0 +1,160 @@
+name: Pi runtime
+
+on:
+  workflow_call:
+    inputs:
+      skip_current:
+        type: boolean
+        required: true
+    outputs:
+      decision:
+        value: ${{ jobs.discover.outputs.decision }}
+      version:
+        value: ${{ jobs.discover.outputs.version }}
+      publication:
+        value: ${{ jobs.publish.outputs.published }}
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency: pi-runtime-v1
+
+jobs:
+  discover:
+    if: github.ref == 'refs/heads/main' && vars.PI_RUNTIME_PUBLIC_KEY != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      versions: ${{ steps.check.outputs.versions }}
+      version: ${{ steps.check.outputs.version }}
+      decision: ${{ steps.check.outputs.decision }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - id: check
+        name: Find a stable pair at least one day old
+        env:
+          SKIP_CURRENT: ${{ inputs.skip_current || false }}
+          PI_PUBLIC_KEY: ${{ vars.PI_RUNTIME_PUBLIC_KEY }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node apps/server/scripts/pi-discover.ts
+      - uses: actions/upload-artifact@v7
+        if: steps.check.outputs.decision == 'candidate'
+        with:
+          name: pi-prior
+          path: ${{ runner.temp }}/prior-linux-*.json
+          if-no-files-found: error
+          retention-days: 1
+
+  test:
+    needs: discover
+    if: needs.discover.outputs.decision == 'candidate'
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux-x64
+          - runner: ubuntu-24.04-arm
+            platform: linux-arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: coltex
+          POSTGRES_PASSWORD: coltex
+          POSTGRES_DB: coltex
+        ports: ['5432:5432']
+        options: --health-cmd 'pg_isready -U coltex' --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      DATABASE_URL: postgres://coltex:coltex@localhost:5432/coltex
+      VERSIONS: ${{ needs.discover.outputs.versions }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @coltex/server typecheck
+      - run: pnpm --filter @coltex/server test
+      - name: Test every selected archive and export its model catalog
+        run: |
+          for version in $VERSIONS; do
+            node apps/server/scripts/pi-package.ts "$version" "$RUNNER_TEMP/${{ matrix.platform }}-$version"
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pi-${{ matrix.platform }}
+          path: |
+            ${{ runner.temp }}/${{ matrix.platform }}-*.zip
+            ${{ runner.temp }}/${{ matrix.platform }}-*.catalog.json
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: [discover, test]
+    runs-on: ubuntu-24.04
+    environment: pi-runtime
+    outputs:
+      published: ${{ steps.release.outputs.published }}
+    permissions:
+      contents: read
+      packages: write
+    env:
+      VERSION: ${{ needs.discover.outputs.version }}
+      VERSIONS: ${{ needs.discover.outputs.versions }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: pi-*
+          merge-multiple: true
+          path: packages-to-sign
+      - name: Sign the tested archives without unpacking them
+        working-directory: packages-to-sign
+        env:
+          PI_PRIVATE_KEY: ${{ secrets.PI_RUNTIME_PRIVATE_KEY }}
+          PI_PUBLIC_KEY: ${{ vars.PI_RUNTIME_PUBLIC_KEY }}
+        run: node ../apps/server/scripts/pi-sign.ts $VERSIONS
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish immutable blobs and advance the API v1 channels
+        id: release
+        working-directory: packages-to-sign
+        run: |
+          curl -fsSL -o /usr/local/bin/regctl https://github.com/regclient/regclient/releases/download/v0.11.6/regctl-linux-amd64
+          echo '8e0e62a497fcdb8048d18aa927a139613176ba0531f412bc541044e28f9856bd  /usr/local/bin/regctl' | sha256sum -c
+          chmod +x /usr/local/bin/regctl
+          repo=ghcr.io/coltexeditor/coltex-pi-runtime
+          printf '{}' | regctl blob put "$repo"
+          for platform in linux-x64 linux-arm64; do
+            for version in $VERSIONS; do
+              name="$platform-$version"
+              regctl blob put "$repo" < "$name.zip"
+              regctl blob put "$repo" < "$name.catalog.json"
+              digest=$(sha256sum "$name.zip" | cut -c1-16)
+              regctl manifest put --content-type application/vnd.oci.image.manifest.v1+json "$repo:v1-$name-$digest" < "$name.json"
+            done
+          done
+          for platform in linux-x64 linux-arm64; do
+            regctl manifest put --content-type application/vnd.oci.image.manifest.v1+json "$repo:v1-$platform" < "$platform-$VERSION.json"
+          done
+          echo "published=$VERSION" >> "$GITHUB_OUTPUT"

@@ -29,7 +29,11 @@ ColTex protege el inicio de sesión por sí mismo, sin servicios externos. Una d
 
 ## Servicios de IA
 
-**Motor de Pi** muestra la versión que usa el agente de IA. Al buscar actualizaciones puedes comparar la última versión oficial con la que ColTex ha probado y firmado. Solo se puede instalar esta última. Las actualizaciones automáticas son opcionales y se comprueban cada 12 horas. Las solicitudes en curso terminan en la versión anterior. Restaurar la versión anterior o la incluida desactiva las actualizaciones automáticas. Sin una clave de firma de confianza solo está disponible la versión incluida.
+Al abrir **Motor de Pi** solo se lee el estado local del servidor. **Buscar actualizaciones** actualiza la lista firmada sin instalar nada. Al reiniciarse, el servidor vuelve a verificar la lista guardada. Los administradores pueden elegir cualquier versión de la lista para toda la instancia. ColTex descarga los paquetes que falten solo al confirmar el cambio.
+
+En **Gestionar versiones**, busca por número de versión y revisa los cambios en los modelos. Confirma el cambio para seguir la descarga en el mismo cuadro de diálogo. Si lo cierras, selecciona **Ver progreso** para volver a abrirlo.
+
+La imagen solo incluye Pi 1.2.0. Pi 1.11.0 y 1.12.0 se pueden descargar bajo demanda una vez que figuran en el índice firmado. Las solicitudes en curso terminan con la versión original. Al actualizar ColTex se conserva la versión elegida de Pi. Solo se guarda su paquete. Puedes volver sin conexión a la versión incluida. Las demás requieren una descarga. Las actualizaciones automáticas se comprueban cada 12 horas y se desactivan al elegir una versión más antigua o la incluida. Las nuevas versiones de Pi aparecen tras las pruebas y la firma. Al cambiar la versión de Pi se conservan los chats guardados de Agent. Si un modelo deja de estar disponible, elige otro para continuar la conversación.
 
 - **Servicios de IA**: conecta proveedores con claves de API o con inicio de sesión de suscripción (Claude Pro/Max, ChatGPT, Copilot…), o tus propios servidores compatibles con OpenAI (Ollama, vLLM, LM Studio…). Las claves se guardan cifradas, los miembros nunca las ven y las solicitudes pasan por este servidor.
   - **Lista de modelos accesible** confirma el acceso a la lista. **Clave de API verificada** confirma la autenticación. La comprobación no genera texto ni realiza búsquedas. **Comprobación no disponible** indica que este método no está disponible.

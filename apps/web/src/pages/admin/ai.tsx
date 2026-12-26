@@ -340,7 +340,7 @@ export function AdminAiPage() {
             </CardContent>
           </Card>
         </div>
-        <PiRuntimeCard onChanged={load} />
+        <PiRuntimeCard connected={connected.map(p => p.id)} onChanged={load} />
       </div>
 
       <ConnectDialog open={connecting} onOpenChange={setConnecting} providers={providers.filter(p => !p.custom)} onConnect={startLogin} />

@@ -29,7 +29,11 @@ Locked out yourself? Run `coltex unlock <email>` (or `coltex unlock <address>` f
 
 ## AI services
 
-**Pi runtime** shows the AI agent’s engine. Check for updates to compare the latest upstream release with the signed version tested for ColTex. Only the latter can be installed. With automatic updates enabled, ColTex checks every 12 hours. Ongoing requests finish on the old engine. Restoring the previous or bundled version turns off automatic updates. Without a trusted signing key only the bundled version is available.
+Opening **Pi runtime** reads only the server’s local state. Select **Check for updates** to refresh the signed list without installing anything. On restart, the server verifies the saved list again. Administrators can switch the whole instance to any listed version. ColTex downloads missing packages only after confirmation.
+
+Use **Manage versions** to search by version number and review model changes. Confirm the switch to follow the download in the same dialog. You can close it and reopen it with **View progress**.
+
+Only Pi 1.2.0 ships in the image. Pi 1.11.0 and 1.12.0 are available on demand once published in the signed index. Active requests finish on the old version. ColTex upgrades preserve the selected Pi version. Only its package is cached. You can return to the bundled version offline. Other versions require a download. Automatic updates check every 12 hours when enabled. Choosing an older or bundled version turns them off. New upstream releases appear after testing and signing. Switching Pi versions keeps your saved Agent chats. If a model is no longer available, choose another one to continue the conversation.
 
 - **AI services**: connect providers with API keys or subscription sign-in (Claude Pro/Max, ChatGPT, Copilot…), or your own OpenAI-compatible servers (Ollama, vLLM, LM Studio…). Keys are stored encrypted, members never see them, and requests go through this server.
   - **Model list reachable** only confirms that the list responded. **API key verified** confirms authentication. Neither check generates text or runs a search. **Check unavailable** means ColTex cannot verify the connection this way.

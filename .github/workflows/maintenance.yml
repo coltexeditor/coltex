@@ -1,0 +1,49 @@
+name: Weekly Maintenance
+
+on:
+  schedule:
+    - cron: '0 0 * * 1' # Monday at 00:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    uses: ./.github/workflows/scan.yml
+    with:
+      ref: latest
+
+  pi:
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/pi-runtime.yml
+    with:
+      skip_current: true
+
+  summary:
+    needs: [scan, pi]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      # Keep matrix reports separate. A missing artifact is never a clean scan.
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: trivy-*
+          path: reports
+      - name: Summarize maintenance
+        if: always()
+        env:
+          SCAN_RESULT: ${{ needs.scan.result }}
+          AUDIT: ${{ needs.scan.outputs.audit }}
+          PI_RESULT: ${{ needs.pi.result }}
+          PI_DECISION: ${{ needs.pi.outputs.decision }}
+          PI_VERSION: ${{ needs.pi.outputs.version }}
+          PI_PUBLISHED: ${{ needs.pi.outputs.publication }}
+        run: python3 .github/scripts/maintenance.py >> "$GITHUB_STEP_SUMMARY"

@@ -19,14 +19,14 @@ test('Pi adapter: probe, credentials, provider, tool authorization, stream and r
     req.on('end', () => {
       calls.push(data)
       if (calls.length === 6) return // Stop must cancel a request with no response yet.
-      const model = JSON.parse(data).model
+      const { model, messages } = JSON.parse(data)
       if (model !== 'local') routed.push(model)
       if (model === 'light') {
         res.writeHead(403, { 'content-type': 'application/json' })
         res.end(JSON.stringify({ error: { message: 'Model not available' } }))
         return
       }
-      const edit = calls.length === 7
+      const edit = messages.at(-1)?.role === 'user' && JSON.stringify(messages.at(-1).content).includes('Greet Pi')
       const tool = calls.length === 1 || calls.length === 3 || edit
       const fn = edit
         ? { name: 'edit_file', arguments: JSON.stringify({ path: 'main.tex', old_text: 'Hello, ColTex!', new_text: 'Hello, Pi!' }) }
@@ -118,13 +118,40 @@ test('Pi adapter: probe, credentials, provider, tool authorization, stream and r
   const route = `/projects/${id}/ai/session`
   const source = async () => (await api('GET', `/projects/${id}/files/main.tex`)).body
   const original = await source()
-  await api('POST', `${route}/messages`, { text: 'Greet Pi' })
-  let state: AiSessionState
-  do {
-    signal.throwIfAborted()
-    await new Promise(resolve => setTimeout(resolve, 30))
-    state = (await api('GET', route)).json()
-  } while (state.running)
+  const say = async (text: string): Promise<AiSessionState> => {
+    await api('POST', route + '/messages', { text })
+    for (;;) {
+      signal.throwIfAborted()
+      await new Promise(resolve => setTimeout(resolve, 30))
+      const state: AiSessionState = (await api('GET', route)).json()
+      if (!state.running) return state
+    }
+  }
+  // Force a database round trip. An in-memory session alone cannot prove that
+  // both the visible conversation and the model transcript survive a switch.
+  const chats = `/projects/${id}/ai/conversations`
+  const reopen = async (chat: string, messages: number) => {
+    for (;;) {
+      const list: { id: string; messages: number }[] = (await api('GET', chats)).json()
+      if (list.some(c => c.id === chat && c.messages === messages)) break
+      signal.throwIfAborted()
+      await new Promise(resolve => setTimeout(resolve, 30))
+    }
+    await api('POST', route + '/reset')
+    const saved: AiSessionState = (await api('POST', `${chats}/${chat}/open`)).json()
+    assert.equal(saved.id, chat)
+    assert.equal(saved.items.filter(i => i.kind === 'assistant' && i.text === 'ready').length, messages)
+  }
+  host.ai.runtime = undefined
+  const chat = (await say('Remember chapter seven')).id
+  host.ai.runtime = runtime
+  await reopen(chat, 1)
+  const candidateCall = calls.length
+  const state = await say('Greet Pi')
+  assert.equal(state.id, chat)
+  const replay = JSON.parse(calls[candidateCall]!).messages
+  assert.match(JSON.stringify(replay), /Remember chapter seven/)
+  assert.ok(replay.some((m: { role: string; content: unknown }) => m.role === 'assistant' && m.content === 'ready'))
   assert.deepEqual(state.lastRequestCache, { read: 0, input: 500 })
   assert.ok(state.lastRequestOutputRate && state.lastRequestOutputRate > 0)
   const draft = state.changes.files[0]?.proposed
@@ -134,6 +161,13 @@ test('Pi adapter: probe, credentials, provider, tool authorization, stream and r
   assert.equal(await source(), draft)
   await api('POST', `${route}/undo`)
   assert.equal(await source(), original)
+  host.ai.runtime = undefined
+  await reopen(chat, 2)
+  assert.equal((await say('Continue after rollback')).id, chat)
+  const restored = JSON.stringify(JSON.parse(calls.at(-1)!).messages)
+  assert.match(restored, /Greet Pi/)
+  assert.match(restored, /edit_file/)
+  host.ai.runtime = runtime
   // Exercise the independent worker and IPC event path, including a clean
   // transcript on the replacement request.
   const ref = (id: string) => ({ provider: provider.id, id })
@@ -142,16 +176,11 @@ test('Pi adapter: probe, credentials, provider, tool authorization, stream and r
     auto: { judge: ref('judge'), light: ref('light'), strong: ref('strong') },
   })
   await api('POST', route + '/reset')
-  await api('POST', route + '/messages', { text: 'Quick question' })
-  do {
-    signal.throwIfAborted()
-    await new Promise(resolve => setTimeout(resolve, 30))
-    state = (await api('GET', route)).json()
-  } while (state.running)
+  const auto = await say('Quick question')
   assert.deepEqual(routed, ['judge', 'light', 'strong'])
-  assert.equal(state.model?.id, 'strong')
-  assert.ok(state.lastRequestOutputRate && state.lastRequestOutputRate > 0)
-  assert.deepEqual(state.items.map(item => item.kind), ['user', 'notice', 'assistant'])
+  assert.equal(auto.model?.id, 'strong')
+  assert.ok(auto.lastRequestOutputRate && auto.lastRequestOutputRate > 0)
+  assert.deepEqual(auto.items.map(item => item.kind), ['user', 'notice', 'assistant'])
   assert.equal(calls.at(-1)!.split('Quick question').length, 2)
   assert.equal(crashed, false)
 })

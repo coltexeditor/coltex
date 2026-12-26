@@ -3779,6 +3779,261 @@ test('local endpoint presets, validated custom thinking and edit round trip', as
   assert.ok(await button(page, 'Save').isVisible())
 })
 
+test('Pi runtime only checks on request and never offers npm versions as installers', async t => {
+  const isolated = await browser.newContext({ storageState: await context.storageState(), locale: 'en-US' })
+  t.after(() => isolated.close())
+  const page = await isolated.newPage()
+  page.setDefaultTimeout(5000)
+  await page.clock.install()
+  const methods: string[] = []
+  await page.route('**/api/admin/ai/runtime', route => {
+    const method = route.request().method()
+    methods.push(method)
+    return route.fulfill({ json: {
+      api: 1, bundled: '1.2.0', versions: ['1.2.0'], current: '1.2.0',
+      compatible: null, upstream: method === 'POST' ? '9.9.9' : null, checkedAt: method === 'POST' ? Date.now() : null,
+      automatic: false, enabled: false, busy: false, error: null,
+    } })
+  })
+  await page.goto(new URL(url).origin + '/#/admin/ai?setting=pi-runtime')
+  const card = page.locator('[data-setting=pi-runtime]')
+  await card.getByText('1.2.0', { exact: true }).waitFor()
+  assert.doesNotMatch(await card.innerText(), /Latest|available|Manage versions|Automatic Pi updates|Last checked/)
+  await page.clock.fastForward(125_000)
+  await card.getByRole('button', { name: 'Check for updates' }).click()
+  await card.getByText('Latest upstream version · 9.9.9').waitFor()
+  await page.clock.fastForward(125_000)
+  assert.equal(await card.getByRole('button').count(), 1)
+  assert.deepEqual(methods, ['GET', 'POST'])
+})
+
+test('Pi runtime follows an opted-in update, resumes a download on entry and stops reading once idle', async t => {
+  const isolated = await browser.newContext({ storageState: await context.storageState(), locale: 'en-US' })
+  t.after(() => isolated.close())
+  const page = await isolated.newPage()
+  page.setDefaultTimeout(6000)
+  await page.clock.install()
+  const status = {
+    api: 1, bundled: '1.2.0', versions: ['1.2.0'], current: '1.2.0',
+    compatible: null, upstream: null, checkedAt: null, automatic: false, enabled: true, busy: false, error: null,
+  }
+  const actions: unknown[] = []
+  let reads = 0
+  let complete = false
+  await page.route('**/api/admin/ai/runtime', route => {
+    if (route.request().method() === 'POST') {
+      actions.push(route.request().postDataJSON())
+      status.automatic = true
+      return route.fulfill({ json: status })
+    }
+    reads++
+    if (complete) status.current = '1.12.0'
+    return route.fulfill({ json: status.automatic && !complete
+      ? { ...status, target: '1.12.0', busy: true, download: { received: 10, total: 50 } }
+      : status })
+  })
+  await page.goto(new URL(url).origin + '/#/admin/ai')
+  const card = page.locator('[data-setting=pi-runtime]')
+  await card.getByRole('switch').click()
+  await card.getByRole('switch', { checked: true }).waitFor()
+  await page.clock.fastForward(6000)
+  await card.getByText(/Downloading Pi 1.12.0/).waitFor()
+  await page.reload()
+  await card.getByRole('button', { name: 'View progress' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Switch Pi version' })
+  await dialog.getByText('20%').waitFor()
+  complete = true
+  await dialog.getByText('Pi 1.12.0 is now active').waitFor()
+  const finished = reads
+  await page.clock.fastForward(120_000)
+  await dialog.getByRole('button', { name: 'Done' }).click()
+  assert.equal(reads, finished)
+  assert.deepEqual(actions, [{ action: 'automatic', enabled: true }])
+})
+
+test('Pi versions offer only the bundled fallback offline when no signed list is available', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  const status = {
+    api: 1, bundled: '1.2.0', versions: ['1.2.0'], current: '1.12.0', previous: '1.11.0',
+    compatible: null, upstream: null, checkedAt: null, automatic: false, enabled: true, busy: false, error: null,
+  }
+  const actions: unknown[] = []
+  await page.route('**/api/admin/ai/runtime', async route => {
+    if (route.request().method() === 'POST') {
+      actions.push(route.request().postDataJSON())
+      status.current = status.bundled
+    }
+    await route.fulfill({ json: status })
+  })
+  await page.route('**/api/admin/ai/runtime/1.2.0', route => route.fulfill({ json: {
+    current: status.current, target: status.bundled, changes: [], missing: [],
+  } }))
+  await page.goto(new URL(url).origin + '/#/admin/ai')
+  await button(page, 'Manage versions').click()
+  const dialog = page.getByRole('dialog', { name: /Pi/ })
+  await dialog.getByText('Current', { exact: true }).waitFor()
+  await dialog.getByText('2 / 2').waitFor()
+  assert.doesNotMatch(await dialog.innerText(), /Cached|1\.11\.0/)
+  await dialog.getByRole('button', { name: '1.2.0 Bundled' }).click()
+  await dialog.getByText('Model changes').waitFor()
+  assert.deepEqual(actions, [])
+  await button(page, 'Switch version').click()
+  await dialog.getByText('Pi 1.2.0 is now active').waitFor()
+  await dialog.getByRole('button', { name: 'Done' }).click()
+  await page.locator('[data-setting=pi-runtime]').getByText('1.2.0', { exact: true }).waitFor()
+  assert.deepEqual(actions, [{ action: 'bundled' }])
+})
+
+test('Pi versions check the signed list, compare models, show progress in the dialog and switch back offline', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  const downloads: string[] = JSON.parse(await fs.readFile('apps/server/scripts/pi-versions.json', 'utf8'))
+  const server = JSON.parse(await fs.readFile('apps/server/package.json', 'utf8'))
+  const bundled: string = server.dependencies['@earendil-works/pi-ai']
+  const [latest, intermediate] = downloads as [string, string]
+  const status = {
+    api: 1, bundled, versions: [bundled], current: bundled,
+    compatible: null as string | null, upstream: null as string | null, checkedAt: null as number | null,
+    automatic: true, enabled: true, busy: false, error: null as string | null,
+  }
+  const actions: unknown[] = []
+  const downloaded = Promise.withResolvers<void>()
+  let reads = 0
+  let fail = true
+  let previews = 0
+  await page.route('**/api/admin/ai/runtime/*', async route => {
+    previews++
+    await route.fulfill({ json: {
+      current: status.current, target: route.request().url().split('/').at(-1), missing: [],
+      changes: [{ provider: 'openrouter', before: 2, after: 1, added: [], removed: ['model-a'] }],
+    } })
+  })
+  await page.route('**/api/admin/ai/runtime', async route => {
+    if (route.request().method() === 'POST') {
+      const action = route.request().postDataJSON()
+      actions.push(action)
+      status.error = null
+      if (action.action === 'check') {
+        Object.assign(status, { versions: [bundled, ...downloads], compatible: latest, upstream: '9.9.9', checkedAt: Date.now() })
+      } else {
+        if (action.action === 'install') {
+          status.busy = true
+          await downloaded.promise
+          status.busy = false
+        }
+        if (fail) {
+          status.error = 'Download interrupted'
+          fail = false
+        } else {
+          status.current = action.version ?? bundled
+          status.automatic = false
+        }
+      }
+    } else reads++
+    await route.fulfill({ json: { ...status, download: status.busy ? { received: 3, total: 4 } : undefined } })
+  })
+  await page.goto(new URL(url).origin + '/#/admin/ai')
+  const card = page.locator('[data-setting=pi-runtime]')
+  const changelog = card.getByRole('link', { name: 'Pi changelog', exact: true })
+  await changelog.waitFor()
+  assert.equal(await changelog.innerText(), 'Pi changelog')
+  assert.equal(await changelog.getAttribute('href'), `https://github.com/earendil-works/pi/blob/v${bundled}/packages/agent/CHANGELOG.md`)
+  const manage = card.getByRole('button', { name: 'Manage versions' })
+  const dialog = page.getByRole('dialog', { name: /Pi/ })
+  await manage.click()
+  await dialog.getByText('1 / 1').waitFor()
+  assert.equal(reads, 1)
+  assert.deepEqual(actions, [])
+  await dialog.getByRole('button', { name: 'Check for updates' }).click()
+  await dialog.getByText('3 / 3').waitFor()
+  await dialog.getByRole('button', { name: latest + ' Latest', exact: true }).waitFor()
+  assert.equal(await dialog.getByRole('button', { name: /9\.9\.9/ }).count(), 0)
+  assert.equal(previews, 0)
+  const search = dialog.getByPlaceholder('Search versions…')
+  await search.fill('v1.11')
+  await dialog.getByText('1 / 3').waitFor()
+  await search.press('Enter')
+  await dialog.getByText('Model changes').click()
+  const footer = dialog.locator('[data-slot=dialog-footer]')
+  assert.equal(await footer.getByRole('link').count(), 0)
+  assert.doesNotMatch(await footer.innerText(), /Applies to all users|changelog/i)
+  assert.deepEqual(await footer.getByRole('button').allTextContents(), ['Cancel', 'Switch version'])
+  await dialog.locator('summary').filter({ hasText: 'openrouter' }).click()
+  await dialog.getByText('2 → 1', { exact: true }).waitFor()
+  await dialog.getByText('This switch turns off automatic updates.').waitFor()
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  assert.deepEqual(actions, [{ action: 'check' }])
+  await dialog.getByRole('button', { name: intermediate }).click()
+  await button(page, 'Switch version').click()
+  await dialog.getByText('75%', { exact: true }).waitFor()
+  assert.equal(await dialog.getByRole('progressbar').getAttribute('aria-valuenow'), '75')
+  const centered = await dialog.getByRole('progressbar').evaluate(bar => {
+    const group = bar.parentElement!.getBoundingClientRect()
+    const body = bar.parentElement!.parentElement!.getBoundingClientRect()
+    return Math.abs(group.top + group.bottom - body.top - body.bottom) <= 2 &&
+      Math.abs(group.left + group.right - body.left - body.right) <= 2
+  })
+  assert.ok(centered)
+  assert.equal(await card.locator('button').filter({ hasText: '75%' }).count(), 0)
+  await dialog.getByRole('button', { name: 'Run in background' }).click()
+  await card.getByRole('button', { name: 'View progress' }).click()
+  await dialog.getByText('Downloading Pi ' + intermediate).waitFor()
+  downloaded.resolve()
+  await dialog.getByRole('alert').filter({ hasText: 'Download interrupted' }).waitFor()
+  await dialog.getByText('Pi ' + bundled + ' is still active.').waitFor()
+  await dialog.getByRole('button', { name: 'Retry' }).click()
+  await dialog.getByText('Pi ' + intermediate + ' is now active').waitFor()
+  await dialog.getByRole('button', { name: 'Done' }).click()
+  await card.getByText(intermediate, { exact: true }).waitFor()
+  assert.equal(await changelog.getAttribute('href'), `https://github.com/earendil-works/pi/blob/v${intermediate}/packages/agent/CHANGELOG.md`)
+  for (const version of [latest, intermediate, bundled, latest, bundled]) {
+    await manage.click()
+    await dialog.getByRole('button', { name: version }).click()
+    await button(page, 'Switch version').click()
+    await dialog.getByText('Pi ' + version + ' is now active').waitFor()
+    await dialog.getByRole('button', { name: 'Done' }).click()
+    await card.getByText(version, { exact: true }).waitFor()
+  }
+  assert.deepEqual(actions, [
+    { action: 'check' }, { action: 'install', version: intermediate }, { action: 'install', version: intermediate },
+    { action: 'install', version: latest }, { action: 'install', version: intermediate },
+    { action: 'bundled' }, { action: 'install', version: latest }, { action: 'bundled' },
+  ])
+})
+
+test('Pi versions keep search and actions visible on mobile and block missing Auto models', async t => {
+  const page = await context.newPage()
+  t.after(() => page.close())
+  await page.setViewportSize({ width: 375, height: 600 })
+  const versions = Array.from({ length: 80 }, (_, i) => '1.' + (i + 1) + '.0')
+  await page.route('**/api/admin/ai/runtime', route => route.fulfill({ json: {
+    api: 1, bundled: '1.2.0', versions, current: '1.11.0',
+    compatible: '1.80.0', upstream: '1.80.0', checkedAt: Date.now(), automatic: false, enabled: true, busy: false, error: null,
+  } }))
+  await page.route('**/api/admin/ai/runtime/*', route => route.fulfill({ json: {
+    current: '1.11.0', target: '1.7.0', missing: ['provider/missing'], changes: [],
+  } }))
+  await page.goto(new URL(url).origin + '/#/admin/ai')
+  await button(page, 'Manage versions').click()
+  const dialog = page.getByRole('dialog', { name: 'Pi versions' })
+  await dialog.getByText('Other versions').waitFor()
+  assert.deepEqual(await dialog.locator('span.font-medium.tabular-nums').allTextContents().then(items => items.slice(0, 4)),
+    ['1.80.0', '1.11.0', '1.2.0', '1.79.0'])
+  const search = dialog.getByPlaceholder('Search versions…')
+  await search.fill('unknown')
+  await dialog.getByText('No results').waitFor()
+  await search.press('Escape')
+  await dialog.getByText('80 / 80').waitFor()
+  assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().bottom <= 600))
+  await search.fill('Pi v1.7.0')
+  await search.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  const confirm = page.getByRole('dialog', { name: 'Switch Pi version' })
+  await confirm.getByRole('alert').filter({ hasText: 'provider/missing' }).waitFor()
+  assert.equal(await button(page, 'Switch version').isDisabled(), true)
+})
+
 test('OpenRouter sign-in displays a secret code prompt without any loopback redirect', async t => {
   const page = await context.newPage()
   t.after(() => page.close())
@@ -3787,7 +4042,7 @@ test('OpenRouter sign-in displays a secret code prompt without any loopback redi
   const dialog = page.getByRole('dialog')
   const openrouter = dialog.getByRole('option', { name: 'OpenRouter', exact: true })
   await openrouter.locator('svg title').filter({ hasText: 'OpenRouter' }).waitFor({ state: 'attached' })
-  await dialog.getByRole('option', { name: /Qwen.*Individual.*CN/i }).locator('svg title').filter({ hasText: 'Qwen' }).waitFor({ state: 'attached' })
+  await dialog.getByRole('option', { name: /Qwen.*Individual/i }).locator('svg title').filter({ hasText: 'Qwen' }).waitFor({ state: 'attached' })
   await openrouter.click()
   await dialog.getByRole('button', { name: /OpenRouter OAuth/ }).click()
   const link = dialog.getByRole('link', { name: 'Open the sign-in page' })
