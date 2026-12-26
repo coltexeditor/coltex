@@ -8,7 +8,7 @@ import { HocuspocusProvider } from '@hocuspocus/provider'
 import { hash } from '@node-rs/argon2'
 import * as Y from 'yjs'
 import { legacyUpdates } from '../../../packages/review/test/legacy-updates.ts'
-import { baseText, resolveReview, applyTrackedEdits, changesMap, commentsMap, relPos, TEXT_KEY } from '@coltex/review'
+import { baseText, DecisionReplica, resolveReview, applyTrackedEdits, changesMap, commentsMap, relPos, TEXT_KEY } from '@coltex/review'
 import { resetAccountPassword } from '../src/auth/reset-password.ts'
 import { SaveJournal } from '../src/collab/journal.ts'
 import { DocService } from '../src/collab/docs.ts'
@@ -63,6 +63,54 @@ describe('review commit boundaries', () => {
       async close() { for (const { conn } of files) await conn.disconnect() },
     }
   }
+
+  test('a long-lived reviewer can withdraw or accept after a concurrent writer edit', async ctx => {
+    const f = await fixture()
+    ctx.after(() => f.close())
+    const { id, conn } = f.files[0]!
+    const doc = conn.document!
+    doc.getText(TEXT_KEY).insert(2, 'a'.repeat(140000))
+    if (process.env.REVIEW_LONG === '1') {
+      const history = new Y.Doc()
+      Y.applyUpdate(history, Y.encodeStateAsUpdate(doc))
+      const text = history.getText(TEXT_KEY)
+      for (let i = 0; i < 45000; i++) history.transact(() => {
+        const slot = 800 + (i % 384) * 90
+        text.delete(slot, 90)
+        text.insert(slot, String(i).padEnd(90, 'a'))
+      })
+      Y.applyUpdate(doc, Y.encodeStateAsUpdate(history, Y.encodeStateVector(doc)))
+      history.destroy()
+    }
+    await app.collab.flushProject(f.pid)
+    const root = '/projects/' + f.pid
+    await call(owner, 'PATCH', root + '/members/' + f.uid, { role: 'reviewer' })
+    const address = app.app.server.address()
+    assert.ok(address && typeof address === 'object')
+    const env = valEnv({ httpPort: address.port })
+    const writer = await connectCollab(env, owner, f.pid, id)
+    ctx.after(() => writer.close())
+    const reader = await connectCollab(env, f.editor, f.pid, id)
+    ctx.after(() => reader.close())
+    const take = ctx.mock.method(DecisionReplica.prototype, 'take')
+    let expected = writer.text.toString()
+    for (const action of ['reject', 'accept']) {
+      applyTrackedEdits(reader.doc, [{ fromA: 80000, toA: 80000, insert: 'review' }], f.uid, 42)
+      await waitFor(() => !reader.provider.unsyncedChanges && writer.text.toString().includes('review'), 'proposal')
+      const proposal = [...changesMap(doc)].find(([, rec]) => rec.userId === f.uid)![0]
+      writer.text.insert(200, 'writer')
+      await waitFor(() => !writer.provider.unsyncedChanges, 'writer ack')
+      const result = await f.post(action, { ids: [proposal] }, action === 'accept' ? owner : f.editor)
+      assert.equal(result.statusCode, 200, result.body)
+      assert.equal(result.json().count, 1)
+      assert.ok(take.mock.calls.at(-1)?.result, 'used the validated replica')
+      if (action === 'accept') expected = expected.slice(0, 80000) + 'review' + expected.slice(80000)
+      expected = expected.slice(0, 200) + 'writer' + expected.slice(200)
+      await waitFor(() => [reader, writer].every(client =>
+        !changesMap(client.doc).has(proposal) && client.text.toString() === expected), 'decision delivery')
+      await f.verify(expected, 1)
+    }
+  })
 
   for (const mode of ['offline', 'online', 'second tab', 'reload']) test('reviewer deletion ownership on ' + mode, async ctx => {
     const f = await fixture(0)

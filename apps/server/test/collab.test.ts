@@ -3,6 +3,9 @@ import assert from 'node:assert/strict'
 import type { AddressInfo } from 'node:net'
 import { HocuspocusProvider } from '@hocuspocus/provider'
 import * as Y from 'yjs'
+import { watchReceipt } from '../benchmarks/validation/soak-probes.ts'
+import { SoakRecovery } from '../benchmarks/validation/soak-recovery.ts'
+import { DocService } from '../src/collab/docs.ts'
 import { cookieFrom, createTestApp } from './helpers.ts'
 
 type TestApp = Awaited<ReturnType<typeof createTestApp>>
@@ -108,6 +111,51 @@ describe('real-time collaboration', () => {
       assert.equal((await t.store.readFile(projectId, 'main.tex')).toString(), '% retry\n' + original)
     } finally {
       t.store.writeFile = write
+      client.provider.destroy()
+    }
+  })
+
+  test('a delayed database write remains a timeout even after a matching receipt and durable recovery', async ctx => {
+    const client = connect(ownerCookie, projectId + '/' + docId)
+    const gate = Promise.withResolvers<void>()
+    const docs = new DocService(t.db)
+    const save = DocService.prototype.saveState
+    let blocked = false
+    const marker = '% delayed save\n'
+    try {
+      await waitFor(() => client.provider.isSynced && !client.provider.hasUnsyncedChanges, 'synced')
+      ctx.mock.method(DocService.prototype, 'saveState', async function (this: DocService, id: string, bytes: Uint8Array) {
+        if (id === docId) { blocked = true; await gate.promise }
+        await save.call(this, id, bytes)
+      })
+      client.text.insert(0, marker)
+      await waitFor(() => blocked && !client.provider.hasUnsyncedChanges, 'database barrier')
+      const recovery = new SoakRecovery(async () => {
+        const disk = (await t.store.readFile(projectId, 'main.tex')).toString()
+        const copy = new Y.Doc()
+        try {
+          Y.applyUpdate(copy, (await docs.get(docId))!.state!)
+          return { disk, database: copy.getText('content').toString() }
+        } finally { copy.destroy() }
+      }, 20, 5000)
+      const start = performance.now()
+      let late: ReturnType<SoakRecovery['follow']> | undefined
+      const result = watchReceipt(client.provider, 43, start, 60, {
+        timeout(kind) {
+          late = recovery.follow({ start, kind, document: 'a', slot: 0, writer: 0 }, marker, () => true)
+        },
+        finish(status, elapsed) { late!.finish(status, elapsed) },
+        graceMs: 5000,
+      })
+      const checked = assert.rejects(result, /receipt timeout/)
+      await waitFor(() => recovery.snapshot().details[0]?.diskMs !== undefined, 'disk before database')
+      assert.equal(recovery.snapshot().details[0]?.databaseMs, undefined)
+      assert.equal(recovery.snapshot().details[0]?.receipt, undefined)
+      gate.resolve()
+      await Promise.all([checked, late!.done])
+      assert.deepEqual(recovery.snapshot().counts, { 'receipt timeout': 1, both: 1, 'receipt-saved': 1 })
+    } finally {
+      gate.resolve()
       client.provider.destroy()
     }
   })

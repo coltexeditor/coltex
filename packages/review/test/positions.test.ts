@@ -62,3 +62,37 @@ test('sorted positions and text match the scalar resolver on a fragmented docume
   assert.deepEqual(resolveReview(d).changes, expected)
   d.destroy()
 })
+
+test('multi-author batches split nested proposals at each edit, including reload and withdrawal', async () => {
+  const { applyTrackedEdits, changesMap, checkSuggestionUpdate, baseText, rejectChanges } = await import('../src/index.ts')
+  const doc = new Y.Doc()
+  const original = '0123456789'.repeat(1000)
+  const text = doc.getText(TEXT_KEY)
+  text.insert(0, original)
+  for (let i = 0; i < 3000; i++) {
+    text.insert(i % 500, 'deleted')
+    text.delete(i % 500, 7)
+  }
+  for (let i = 0; i < 100; i++) {
+    const at = 1000 + i * 40
+    applyTrackedEdits(doc, [{ fromA: at, toA: at, insert: 'ABCD' }], 'alice', i)
+  }
+  const peer = new Y.Doc()
+  Y.applyUpdate(peer, Y.encodeStateAsUpdate(doc))
+  let update!: Uint8Array
+  peer.once('update', u => { update = u })
+  applyTrackedEdits(peer, [1002, 1802, 4962].map(at => ({ fromA: at, toA: at, insert: '中' })), 'bob', 100)
+  assert.equal(checkSuggestionUpdate(doc, update, 'bob'), null)
+  Y.applyUpdate(doc, update)
+  const cold = new Y.Doc()
+  Y.applyUpdate(cold, Y.encodeStateAsUpdate(doc))
+  const visible = resolveReview(cold).changes
+  assert.equal(visible.filter(r => r.userId === 'alice').length, 103)
+  assert.deepEqual(visible.filter(r => r.userId === 'bob').map(r => r.text), ['中', '中', '中'])
+  assert.equal(baseText(cold), original)
+  rejectChanges(cold, visible.filter(r => r.userId === 'alice').map(r => r.id))
+  assert.equal(changesMap(cold).size, 3)
+  assert.equal(cold.getText(TEXT_KEY).toString().split('中').length, 4)
+  rejectChanges(cold, 'all')
+  assert.equal(cold.getText(TEXT_KEY).toString(), original)
+})

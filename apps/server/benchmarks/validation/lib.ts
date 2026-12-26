@@ -368,8 +368,8 @@ export async function diskExists(env: ValEnv, projectId: string, filePath: strin
   return fs.access(path.join(env.dataDir, 'data', 'projects', projectId, filePath)).then(() => true, () => false)
 }
 
-export async function openPg(env: ValEnv): Promise<pg.Client> {
-  const client = new pg.Client({ connectionString: env.pgUrl })
+export async function openPg(env: ValEnv, timeout?: number): Promise<pg.Client> {
+  const client = new pg.Client({ connectionString: env.pgUrl, ...(timeout && { connectionTimeoutMillis: timeout, query_timeout: timeout }) })
   client.on('error', () => {})
   await client.connect()
   return client

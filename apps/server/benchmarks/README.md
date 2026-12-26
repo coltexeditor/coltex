@@ -22,7 +22,10 @@ From the repository root, run `node apps/server/benchmarks/review-history.ts --v
 This in-memory benchmark keeps the text at 100 KiB and replaces four sets
 of fixed cells. It compares the batch result with per-anchor Yjs lookup,
 checks a save/reload round trip and exercises allowed and refused edits
-at 1k, 15k, 45k, 100k, 200k and 400k replacements. The 45k case requires
+at 1k, 15k, 45k, 100k, 200k and 400k replacements. It also measures acceptance after an intervening writer edit and a cold
+reviewer withdrawal, checks the resulting text and rejects retransmission
+of old tombstones. Set `REVIEW_FORMAT=modern` for current ownership spans
+or `mixed` to include legacy suggestions. The 45k case requires
 a tenfold median speedup. The two largest scalar timings use one sample.
 Set `REVIEW_MAX_EDITS=45000` for the shorter run. To exercise the live API
 with 45k replacements instead of the small regression fixture, set

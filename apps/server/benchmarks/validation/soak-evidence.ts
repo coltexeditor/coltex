@@ -99,7 +99,9 @@ export async function serverHours(lines: AsyncIterable<string> | string[], start
     return { hour: Number(key.split(' ')[0]), route: key.slice(key.indexOf(' ') + 1), n: values.length,
       p50: p(.50), p95: p(.95), p99: p(.99), max: p(1) }
   })
-  return { start, seconds, count, storeErrors, rejected, incomplete, pending: pending.size, rows, tail }
+  const pendingRoutes: Record<string, number> = {}
+  for (const { route } of pending.values()) pendingRoutes[route] = (pendingRoutes[route] ?? 0) + 1
+  return { start, seconds, count, storeErrors, rejected, incomplete, pending: pending.size, pendingRoutes, rows, tail }
 }
 
 export function verifyServerHours(report: Awaited<ReturnType<typeof serverHours>>, start: number, seconds: number,
@@ -126,4 +128,35 @@ export function verifyServerHours(report: Awaited<ReturnType<typeof serverHours>
     }
     assert.equal(total, stats.total, 'Client/server count mismatch for ' + route)
   }
+}
+
+// Preserve stage evidence even if a long run fails before final verification.
+// Peaks in a time bucket can come from different requests. Never add them.
+const stages = ['permission', 'resolve', 'lockWait', 'encode', 'commit', 'saveDatabase',
+  'reviewLockWait', 'reviewLockHeld', 'reviewFlush', 'reviewAccess', 'reviewReplica',
+  'reviewDecision', 'reviewEncode', 'reviewStage', 'reviewRecheck', 'reviewApply', 'reviewDisconnect',
+  'historyCheckpoint', 'historyList', 'historyFlush', 'snapshot', 'backupAcquire', 'backupDump', 'backupCapture']
+
+export function reviewHours(samples: { phase: string; elapsedMs: number; containers?: {
+  process?: { soak?: Record<string, number> } } }[], seconds: number) {
+  const hours = Array.from({ length: Math.ceil(seconds / 3600) }, (_, index) => ({
+    hour: index + 1, samples: 0, delayMaxMs: 0, stages: {} as Record<string, { count: number; totalMs: number; maxMs: number }>,
+  }))
+  for (const sample of samples) {
+    const metrics = sample.containers?.process?.soak
+    if (!metrics || sample.phase !== 'soak') continue
+    const hour = hours[Math.floor(Math.max(0, sample.elapsedMs - 1) / 3600000)]
+    if (!hour) continue
+    hour.samples++
+    hour.delayMaxMs = Math.max(hour.delayMaxMs, metrics.delayMaxMs ?? 0)
+    for (const stage of stages) {
+      const count = metrics[stage + 'Count']
+      if (!count) continue
+      const data = hour.stages[stage] ??= { count: 0, totalMs: 0, maxMs: 0 }
+      data.count += count
+      data.totalMs += metrics[stage + 'Ms']!
+      data.maxMs = Math.max(data.maxMs, metrics[stage + 'MaxMs']!)
+    }
+  }
+  return hours
 }

@@ -69,33 +69,60 @@ export class SoakHttp {
   }
 }
 
-// Match the editor's watch protocol without forcing a flush. The server
-// retains one outstanding revision per connection, so never overlap probes.
-export function watchReceipt(provider: CollabClient['provider'], id: number, start: number, deadlineMs = 15_000) {
+
+type TimeoutReason = 'ack timeout' | 'receipt timeout'
+type LateReceipt = 'saved' | 'failed' | 'closed' | 'watch-error' | 'unconfirmed'
+type LateObserver = {
+  timeout: (reason: TimeoutReason) => void
+  finish: (result: LateReceipt, elapsedMs: number) => void
+  graceMs?: number
+}
+
+// Keep the original failure at the deadline. An optional observer keeps
+// listening for that one revision, without flushing or overlapping watches.
+export function watchReceipt(provider: CollabClient['provider'], id: number, start: number, deadlineMs = 15_000, late?: LateObserver) {
   return new Promise<{ ackMs: number; savedMs: number }>((resolve, reject) => {
     let ackMs: number | undefined
-    const finish = (failure?: string) => {
+    let timeout: TimeoutReason | undefined
+    let timer: ReturnType<typeof setTimeout>
+    const limit = deadlineMs + (late?.graceMs ?? 10_000)
+    const expired = () => {
+      if (timeout) return
+      timeout = ackMs === undefined ? 'ack timeout' : 'receipt timeout'
+      late?.timeout(timeout)
+    }
+    const finish = (result: LateReceipt, failure?: string) => {
       clearTimeout(timer)
       provider.off('stateless', received)
       provider.off('unsyncedChanges', ack)
       provider.off('close', closed)
       const savedMs = performance.now() - start
-      if (failure || ackMs === undefined || savedMs > deadlineMs) reject(new Error(failure ?? 'receipt timeout'))
+      if (savedMs > deadlineMs) expired()
+      if (timeout) {
+        late?.finish(savedMs > limit ? 'unconfirmed' : result, savedMs)
+        reject(new Error(timeout))
+      } else if (failure || ackMs === undefined) reject(new Error(failure ?? 'receipt timeout'))
       else resolve({ ackMs, savedMs })
     }
-    const closed = () => finish('connection closed before receipt')
+    const closed = () => finish('closed', 'connection closed before receipt')
     const received = ({ payload }: { payload: string }) => {
       if (ackMs === undefined) return
-      if (payload === 'coltex/failed:' + id) finish('failed receipt')
-      if (payload === 'coltex/saved:' + id) finish()
+      if (['failed', 'storage-full', 'storage-readonly'].some(code => payload === 'coltex/' + code + ':' + id)) finish('failed', 'failed receipt')
+      else if (payload === 'coltex/saved:' + id) finish('saved')
     }
     const ack = () => {
       if (ackMs !== undefined || provider.hasUnsyncedChanges) return
-      ackMs = performance.now() - start
-      try { provider.sendStateless('coltex/watch:' + id) } catch { finish('watch failed') }
+      const elapsed = performance.now() - start
+      if (elapsed > deadlineMs) expired()
+      if (timeout && (!late || elapsed > limit)) return finish('unconfirmed')
+      ackMs = elapsed
+      try { provider.sendStateless('coltex/watch:' + id) } catch { finish('watch-error', 'watch failed') }
     }
-    const timer = setTimeout(() => finish(ackMs === undefined ? 'ack timeout' : 'receipt timeout'),
-      Math.max(0, deadlineMs - (performance.now() - start)))
+    timer = setTimeout(() => {
+      expired()
+      if (!late) return finish('unconfirmed')
+      timer = setTimeout(() => finish('unconfirmed'), Math.max(0, limit - (performance.now() - start)))
+    }, Math.max(0, deadlineMs - (performance.now() - start)))
     provider.on('stateless', received)
     provider.on('unsyncedChanges', ack)
     provider.on('close', closed)

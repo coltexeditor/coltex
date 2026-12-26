@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict'
 import * as Y from 'yjs'
 import {
-  applyTrackedEdits, changesMap, checkSuggestionUpdate, commentsMap,
+  acceptChanges, applyTrackedEdits, changesMap, checkSuggestionUpdate, commentsMap, DecisionReplica,
+  guardWithdrawal, prepareDecision, rejectChanges,
   relPos, resolvePos, resolveReview, TEXT_KEY, type ResolvedChange,
 } from '@coltex/review'
 
@@ -64,15 +65,41 @@ for (const [count, changes, comments] of [[1000,10,10], [15000,100,100], [45000,
   Y.applyUpdate(copy, encoded)
   assert.deepEqual(resolveReview(copy), resolveReview(doc))
   const at = text.length
+  let proposal!: Uint8Array
+  copy.once('update', bytes => { proposal = bytes })
   const edit = timed(() => applyTrackedEdits(copy, [{ fromA: at, toA: at, insert: 'r' }], 'reader', 1), 1)
-  const update = Y.encodeStateAsUpdate(copy, Y.encodeStateVector(doc))
-  const validation = timed(() => assert.equal(checkSuggestionUpdate(doc, update, 'reader'), null), 1)
+  const live = new Y.Doc()
+  Y.applyUpdate(live, encoded)
+  const replica = new DecisionReplica()
+  const validation = timed(() => assert.equal(checkSuggestionUpdate(live, proposal, 'reader', undefined, replica), null), 1)
+  Y.applyUpdate(live, proposal)
+  const id = [...changesMap(live).keys()].find(key => !changesMap(doc).has(key))!
+  assert.ok(id)
+  live.getText(TEXT_KEY).insert(0, 'writer')
+  let decisionBytes = 0
+  const accept = timed(() => {
+    const plan = prepareDecision(live, d => acceptChanges(d, [id]), replica)
+    decisionBytes = plan.update.length
+    assert.deepEqual(plan.result, [id])
+    assert.equal(Y.decodeUpdate(plan.update).ds.clients.has(doc.clientID), false)
+  }, 1)
+  const withdraw = timed(() => {
+    const plan = prepareDecision(live, d => {
+      const verify = guardWithdrawal(d, [id])
+      rejectChanges(d, [id])
+      verify()
+    })
+    Y.applyUpdate(live, plan.update)
+  }, 1)
+  assert.equal(live.getText(TEXT_KEY).toString(), 'writer' + text.toString())
+  assert.equal(changesMap(live).has(id), false)
+  live.destroy()
   copy.getText(TEXT_KEY).insert(0, 'untracked')
   assert.ok(checkSuggestionUpdate(doc, Y.encodeStateAsUpdate(copy, Y.encodeStateVector(doc)), 'reader'))
   assert.deepEqual(Y.encodeStateAsUpdate(doc), encoded)
   copy.destroy()
   const result = { format, count, items, deleted, changes, comments, bytes: encoded.length, baseline, resolve,
-    speedup: baseline / resolve, edit, validation, encode: timed(() => Y.encodeStateAsUpdate(doc)) }
+    speedup: baseline / resolve, edit, validation, accept, withdraw, decisionBytes, encode: timed(() => Y.encodeStateAsUpdate(doc)) }
   console.log(JSON.stringify(result, (_, n) => typeof n === 'number' ? +n.toFixed(3) : n))
   if (count === 45000 && process.argv.includes('--verify')) assert.ok(result.speedup >= 10, 'Expected at least 10x faster resolution')
   if (count >= Number(process.env.REVIEW_MAX_EDITS)) break

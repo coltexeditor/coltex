@@ -89,6 +89,10 @@ finish() {
   trap - EXIT
   set +e
   if [[ -n $sampler ]]; then kill "$sampler" 2>/dev/null; wait "$sampler" 2>/dev/null; fi
+  # Keep the final boot identity even on an early client or evidence failure.
+  if [[ $rc != 0 && ! -s "$dir/boot-end" ]]; then
+    cat /proc/sys/kernel/random/boot_id >"$dir/boot-end"
+  fi
   date -u +%FT%TZ >"$dir/end"
   echo "$rc" >"$dir/exit-code"
   if [[ $rc = 0 ]]; then

@@ -8,7 +8,7 @@ import { Hocuspocus, type Document, type WebSocketLike } from '@hocuspocus/serve
 import crossws from 'crossws/adapters/node'
 import * as Y from 'yjs'
 import { startTiming, finishTiming, countSoakEvent, sampleReviewMemory } from '../soak-metrics.ts'
-import { checkSuggestionUpdate, changesMap, pinLegacyInsertions, separateUntracked, prepareDecision, ReviewConflict } from '@coltex/review'
+import { checkSuggestionUpdate, changesMap, pinLegacyInsertions, separateUntracked, prepareDecision, DecisionReplica, ReviewConflict } from '@coltex/review'
 import type { ProjectRole } from '@coltex/shared'
 import type { Auth } from '../auth/auth.ts'
 import type { ProjectService } from '../projects/service.ts'
@@ -45,8 +45,8 @@ function observeReview(document: Y.Doc) {
   // Keep the panel and the stored ranges aligned after untracked
   // typing, offline merges and file reconciliation.
   ytext.observe(event => {
-    if (changesMap(document).size && event.delta.some(op => op.insert !== undefined)) {
-      document.transact(() => separateUntracked(document))
+    if (changesMap(document).size) {
+      document.transact(() => separateUntracked(document, event))
     }
   })
 }
@@ -199,6 +199,7 @@ export class CollabServer implements CollabHooks {
   /** Cleared synchronously by any Yjs update, including review-only edits. */
   private readonly saved = new WeakSet<Y.Doc>()
   private readonly persistState = new WeakMap<Y.Doc, PersistState>()
+  private readonly decisionReplica = new DecisionReplica()
   private readonly reviewPresence = new ReviewPresenceCache()
   // A reviewer can bring back competing deletions only in the initial
   // sync reply of a reconnect. Never carry a first-open view forward to
@@ -415,7 +416,7 @@ export class CollabServer implements CollabHooks {
           prior ??= Y.decodeSnapshot(handshake.snapshot)
           return (prior.sv.get(client) ?? 0) >= end &&
             !prior.ds.clients.get(client)?.some(d => d.clock < end && d.clock + d.len > start)
-        })
+        }, this.decisionReplica)
         finishTiming('permission', start)
         if (reason) throw Object.assign(new Error(reason), { reason: `${SUGGESTION_REFUSED}: ${reason}` })
       },
@@ -622,7 +623,9 @@ export class CollabServer implements CollabHooks {
           info.diskVersion = undefined
         }
       }
+      const writing = startTiming()
       await docs.saveState(docId, stateBytes)
+      finishTiming('saveDatabase', writing)
       if (info?.staged) {
         await this.journal.finish(projectId, docId)
         info.staged = false
@@ -818,26 +821,37 @@ export class CollabServer implements CollabHooks {
             if (this.persistState.get(conn.document!)?.staged) await this.persist(projectId, id, conn.document!)
           }
         }
+        finishTiming('reviewFlush', locked)
+        const checking = startTiming()
         const existing = new Set((await this.listDocs(projectId)).map(d => d.id))
         const role = await checkAccess()
+        finishTiming('reviewAccess', checking)
         const plans = [...connections].map(([id, connection]) => {
           const doc = connection.document!
           if (!existing.has(id) || this.hocuspocus.documents.get(projectId + '/' + id) !== doc) throw new ReviewConflict()
+          const preparing = startTiming()
           const { update, result } = prepareDecision(doc, copy => {
+            finishTiming('reviewReplica', preparing)
+            const deciding = startTiming()
             const outcome = prepare(copy, id, role)
+            finishTiming('reviewDecision', deciding)
+            const encoding = startTiming()
             const state = Y.encodeStateAsUpdate(copy)
+            finishTiming('reviewEncode', encoding)
             sampleReviewMemory()
             return { outcome, state }
-          })
+          }, this.decisionReplica)
           return { id, doc, ...result, update, snapshot: Y.snapshot(doc) }
         })
         const commit = () => {
+          const applying = startTiming()
           for (const { doc, update } of plans) {
             this.persistState.get(doc)!.staged = true
             this.saved.delete(doc)
             Y.applyUpdate(doc, update, { source: 'local', context: { userId } })
           }
           publish(plans.map(plan => plan.outcome))
+          finishTiming('reviewApply', applying)
         }
         // Even a single acceptance may change only the map. A successful
         // response needs a replayable state before save hooks can defer I/O.
@@ -847,6 +861,8 @@ export class CollabServer implements CollabHooks {
         try {
           await this.journal.batch(projectId, plans.map(({ id, doc, state }) =>
             ({ id, previous: this.persistState.get(doc)!.base, state })), async () => {
+            finishTiming('reviewStage', start)
+            const verifying = startTiming()
             const current = await checkAccess()
             validate?.()
             if (plans.some(p => !Y.equalSnapshots(p.snapshot, Y.snapshot(p.doc)))) throw new ReviewConflict()
@@ -855,6 +871,7 @@ export class CollabServer implements CollabHooks {
             if (current !== role && current === 'reviewer') {
               for (const { doc, id } of plans) prepareDecision(doc, copy => prepare(copy, id, current))
             }
+            finishTiming('reviewRecheck', verifying)
           }, commit)
         } finally {
           for (const { doc } of plans) this.reviewWrites.delete(doc)
@@ -868,7 +885,9 @@ export class CollabServer implements CollabHooks {
       reviewStorageError(error)
     } finally {
       // Each disconnect goes through the normal journal and retry queue.
+      const cleanup = startTiming()
       const results = await Promise.allSettled([...connections.values()].map(c => c.disconnect()))
+      finishTiming('reviewDisconnect', cleanup)
       if (results.some(r => r.status === 'rejected')) {
         countSoakEvent('reviewCleanupFailure')
         console.error('Review connection cleanup failed')

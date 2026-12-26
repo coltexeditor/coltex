@@ -34,6 +34,14 @@ and file/directory transitions in history and incremental compiles.
 Run the storage contract against FakeS3 for mirror inventory coverage. The browser suite (`pnpm test:editor`) checks
 the unsaved-tab warning and recovery after a write failure.
 
+After a soak, retain `review-hours.json` alongside `server-hours.json` even
+when verification fails. The former groups stage counts, total times and
+peaks by sampling hour. Separate lock waits, replica preparation, journal
+staging and disconnect from database saves and event-loop delay. Timings
+can overlap and their maxima need not describe the same request. The latter
+groups unmatched requests by route without exporting project identifiers.
+Any unmatched request still fails verification.
+
 For an authorized run on a dedicated Linux host, set the matching host
 label (`CT_SMALL_HOST` or `CT_LARGE_HOST`) and export `CT_SERVER_ID`,
 `CT_COMPILER_ID`, `CT_POSTGRES_ID` and `CT_VALKEY_ID`. Supply the four

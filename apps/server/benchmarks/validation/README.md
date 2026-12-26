@@ -336,3 +336,89 @@ Treat store errors and save failures or retries as failed acceptance.
 Record the release interval before starting. The standalone example uses
 1200 seconds and the dual-host plan uses 900 seconds after 28800 seconds
 of load on each host.
+
+## Local long-history replay
+
+Use `replay-local.sh` to compare two server revisions with the **same** driver,
+image dependencies and exported synthetic soak documents. The result has scope
+`local-replay`. It cannot qualify a release or resume a formal soak.
+
+Use a local Docker socket, Node 26, a clean local image set and loopback
+ports 3878, 5498 and 6498. Set `VAL_SERVER_IMAGE` and `VAL_COMPILER_IMAGE` to
+the local validation images. Preload the database images in
+`compose-validation.yml`. No image is pulled. Run sequentially from the repo
+root, with a new output directory on every invocation.
+
+```bash
+v=apps/server/benchmarks/validation
+out="$(mktemp -d /tmp/coltex-compare.XXXXXXXX)"
+bash "$v/replay-local.sh" "$BASE" "$EXPORT" "$out/base" 1200
+bash "$v/replay-local.sh" "$CANDIDATE" "$EXPORT" "$out/candidate" 1200
+node "$v/replay-report.ts" "$out/base" "$out/candidate" > "$out/comparison.json"
+```
+
+- Supply trusted local commit IDs and an offline export from one synthetic
+  run. Use two pipe-delimited rows with project key (`Soak_A_small` or
+  `Soak_B_large`), `main.tex`, decoded byte length and a single unwrapped
+  base64 Yjs update. Never import customer data. No remote access is needed.
+- The driver validates the fixture before starting Docker, creates fresh
+  projects and accounts, imports only into uninitialized document rows, maps
+  the single seed reviewer to the new reviewer, and preserves the original
+  text items and comment anchors. Thread bodies are synthetic. Git history,
+  running processes, caches and host contention are not restored.
+- The overlay instruments the collaboration server, history service, review
+  library and soak counters. All other code comes from the shared server
+  image. Check the diff and image sources first. Only use this comparison
+  when other runtime files and dependencies match. A changed instrumentation
+  point requires updating the overlay. The client code is held fixed.
+- Each run uses a fresh local Compose project. The server has 1536 MiB and
+  defaults to one CPU, configurable via `REPLAY_SERVER_CPUS` for a separate
+  stress comparison. This is a container quota. The generator runs on the
+  host. Keep limits, duration, fixture and images identical within a pair.
+  Short runs up to 600 seconds start a backup after 30 seconds. Use more
+  than 120 seconds to exercise writer switching. Maximum duration is 1800 s.
+- The wrapper collects logs and a private CPU profile and removes its own
+  containers and volumes after a completed run, including a failed result.
+  An aborted run may leave its project for inspection. Its name is in
+  `project`. Local files in the output directory and `/tmp/<project>` can
+  include synthetic credentials or state. Keep them private.
+- Review `ok`, `complete`, `verified`, missing samples, convergence, receipt
+  counts, errors and per-route sample sizes before interpreting percentiles.
+  Stage means use completed operations in regular load samples. Startup,
+  drain and release are excluded. Nested timings and concurrent requests
+  overlap. A and B are editing projects, compileA is the busy history
+  reader. Sync measures synchronous response encoding only. Profile weights
+  cap each non-idle sample at 2.5 ms to limit sampling bursts and scheduling
+  gaps. Use them for attribution alongside wall times and process CPU.
+
+### Late saves and review checks
+
+The 15-second deadline still determines failure. A failed disk or receipt
+probe starts a read-only follow-up until 25 seconds from the original edit.
+It never forces a flush. A late ACK can still send the original watch once.
+The next receipt probe waits for the previous watch to detach.
+
+Inspect `recovery` in the samples, final result and replay summary. The first
+64 details contain no document content. Totals cover every timeout. The first
+observed disk and database times are upper bounds on persistence, including
+polling and read latency. Only a single sample matching the full cell in
+both stores counts as `both`. A reused cell is `superseded`. Missing matches
+remain `unconfirmed`. Late receipt status is independent of these readbacks.
+Follow-up checks share reads per document to bound extra load. A recovery
+never changes the original failure counters or the overall verdict.
+
+Run the isolated review probe separately from mixed load, once per trusted
+revision and export, with Node 26. It loads the requested review source in
+memory. Use the same dependencies and export for both revisions.
+
+```bash
+node "$v/replay-review.ts" "$BASE" "$EXPORT" > "$out/base-review.json"
+node "$v/replay-review.ts" "$CANDIDATE" "$EXPORT" > "$out/candidate-review.json"
+```
+
+The probe checks two consecutive proposals, unchanged authoritative state
+before admission, agreement after applying each sequence, and withdrawal
+back to the original text and review counts. It reports five samples per
+case after warmup. Compare the first and second validations, same-author
+and other-author edits, and the explicit no-reuse control. Mixed replay
+holds client code fixed and measures server revisions separately.

@@ -15,8 +15,10 @@ import {
   inviteUser, jarCookie, json, parseFlags, putFile, readSource, resolveDoc, setupAdmin, sleep,
   openPg, storedDocText, readDiskFile, valEnv, waitFor, waitHealthy, type CookieJar, type User,
 } from './lib.ts'
+import { installReplay, readReplay } from './soak-replay.ts'
 import { SoakHttp, watchReceipt } from './soak-probes.ts'
 import { healthySoakCounters, journalHealthy, journalSample } from './soak-evidence.ts'
+import { SoakRecovery } from './soak-recovery.ts'
 import { SoakSeries, generatorMonitor } from './soak-windows.ts'
 import { startValidationWebDav } from './fake-webdav.ts'
 
@@ -39,6 +41,11 @@ const summaryFile = flags.out ?? '/tmp/coltex-soak-summary.json'
 const suffix = flags.instance ?? 'validation'
 if (!/^[a-z0-9-]{1,24}$/.test(suffix)) throw new Error('Invalid isolated instance name')
 const instance = 'coltex-soak-' + suffix
+const replayFile = flags['replay-docs']
+const replay = replayFile !== undefined
+if (replay && (!replayFile || !suffix.startsWith('replay-') || linuxHost || resume || durationSec > 1800 ||
+    flags['webdav-container'] !== 'true' || process.env.DOCKER_HOST || process.env.DOCKER_CONTEXT ||
+    !process.env.POSTGRES_PASSWORD || !process.env.VALKEY_PASSWORD)) throw new Error('Replay needs a fresh local replay-* instance and isolated credentials')
 const helper = instance + '-reader'
 const env = valEnv({ project: instance, dataDir: '/tmp/' + instance, httpPort: Number(flags.port ?? 3808), pgPort: Number(flags.pg ?? 5456), valkeyPort: Number(flags.redis ?? 6406) })
 const slice = '/' + instance + '-budget'
@@ -50,7 +57,7 @@ const privateState = async (state: unknown) => {
 }
 const sliceTool = path.resolve('apps/server/benchmarks/validation/cgroup-slice.sh')
 const composeEnv = {
-  VAL_SOAK_METRICS: '1', VAL_CGROUP_PARENT: linuxHost ? '' : slice, VAL_COMPILER_CPUS: '2', VAL_COMPILER_MEMORY: '4g', VAL_COMPILE_CONCURRENCY: '1', VAL_COMPILE_TIMEOUT: '60',
+  VAL_SOAK_METRICS: '1', VAL_CGROUP_PARENT: linuxHost || replay ? '' : slice, VAL_COMPILER_CPUS: '2', VAL_COMPILER_MEMORY: '4g', VAL_COMPILE_CONCURRENCY: '1', VAL_COMPILE_TIMEOUT: '60',
 }
 const restoreUser = (u: any): User => {
   const jar: CookieJar = new Map(u.jar)
@@ -112,7 +119,7 @@ async function readSlice() {
 }
 
 async function ensureStack() {
-  if (!linuxHost) {
+  if (!linuxHost && !replay) {
     await docker(['rm', '-f', helper], { allowFailure: true })
     await docker(['run', '-d', '--name', helper, '--read-only', '--network=none', '--cgroupns=host', 'alpine', 'sleep', '172800'])
     await sh(sliceTool, ['create', slice, '2', String(4 * 1024 ** 3)]).catch(err => {
@@ -126,16 +133,20 @@ async function ensureStack() {
 
 type State = any
 async function seed(): Promise<State> {
-  if (linuxHost) await fs.mkdir(env.dataDir, { mode: 0o700 })
-  await compose(env, ['down', '-v', '--remove-orphans'], { allowFailure: true, env: composeEnv, timeout: 90_000 })
-  if (!linuxHost) await fs.rm(env.dataDir, { recursive: true, force: true })
+  const fixture = replayFile ? await readReplay(replayFile) : undefined
+  if (linuxHost || replay) await fs.mkdir(env.dataDir, { mode: 0o700 })
+  if (replay) {
+    const existing = await docker(['ps', '-aq', '--filter', 'label=com.docker.compose.project=' + instance])
+    if (existing.stdout.trim()) throw new Error('Replay instance already exists')
+  } else await compose(env, ['down', '-v', '--remove-orphans'], { allowFailure: true, env: composeEnv, timeout: 90_000 })
+  if (!linuxHost && !replay) await fs.rm(env.dataDir, { recursive: true, force: true })
   const dirs = [env.dataDir, path.join(env.dataDir, 'data'), path.join(env.dataDir, 'data', 'projects'), path.join(env.dataDir, 'data', 'outputs')]
   for (const p of dirs) await fs.mkdir(p, { recursive: true })
-  for (const p of dirs) await fs.chmod(p, linuxHost ? (p === env.dataDir ? 0o700 : 0o770) : 0o777)
+  for (const p of replay ? dirs.slice(1) : dirs) await fs.chmod(p, linuxHost ? (p === env.dataDir ? 0o700 : 0o770) : 0o777)
   if (linuxHost) {
     for (const p of dirs.slice(1)) await fs.chown(p, 1000, 1000)
   }
-  if (!linuxHost) await sh(sliceTool, ['destroy', slice]).catch(() => {})
+  if (!linuxHost && !replay) await sh(sliceTool, ['destroy', slice]).catch(() => {})
   await ensureStack()
   const admin = await setupAdmin(env)
   const runId = Date.now()
@@ -146,8 +157,8 @@ async function seed(): Promise<State> {
   for (let i = 0; i < 2; i++) reviewers.push(await inviteUser(env, admin, `soak-r${i}+${runId}@validation.test`, 'Correct-horse-4', { name: `Soak Reviewer ${i}` }))
   const viewers: User[] = []
   for (let i = 0; i < 14; i++) viewers.push(await inviteUser(env, admin, `soak-v${i}+${runId}@validation.test`, 'Correct-horse-5', { name: `Soak Viewer ${i}` }))
-  const projectA = await createProject(env, owner.jar, 'Soak A small', { 'main.tex': makeText(100 * 1024), 'notes.tex': makeText(32 * 1024) })
-  const projectB = await createProject(env, owner.jar, 'Soak B large', { 'main.tex': makeText(1024 * 1024), 'notes.tex': makeText(64 * 1024) })
+  const projectA = await createProject(env, owner.jar, 'Soak A small', { 'main.tex': fixture?.a.text ?? makeText(100 * 1024), 'notes.tex': makeText(32 * 1024) })
+  const projectB = await createProject(env, owner.jar, 'Soak B large', { 'main.tex': fixture?.b.text ?? makeText(1024 * 1024), 'notes.tex': makeText(64 * 1024) })
   const compileA = await createProject(env, owner.jar, 'Soak compile A', { 'main.tex': article('SOAK_INIT_A') })
   const compileB = await createProject(env, owner.jar, 'Soak compile B', biber('SOAK_INIT_B'))
   const manyZip = await makeZip([
@@ -168,27 +179,35 @@ async function seed(): Promise<State> {
   await addMember(env, owner, compileB, editors[1]!, 'editor')
   const docA = await resolveDoc(env, owner.jar, projectA, 'main.tex')
   const docB = await resolveDoc(env, owner.jar, projectB, 'main.tex')
-  // Seed 100 comments and 100 pending tracked changes on project A.
-  const ownerClient = await connectCollab(env, owner.cookie(), projectA, docA)
-  await waitFor(() => (ownerClient.provider as any).unsyncedChanges === 0, 'seed owner ack', { timeoutMs: 10_000, intervalMs: 5 })
-  const relStart = relPos(ownerClient.text, 0, 0)
-  const relEnd = relPos(ownerClient.text, 20, -1)
-  for (let i = 0; i < 100; i++) {
-    await json(env, owner.jar, 'POST', `/projects/${projectA}/review/threads`, { docId: docA, start: relStart, end: relEnd, content: `seed comment ${i}` })
+  if (fixture) {
+    await installReplay(env, fixture, {
+      a: { project: projectA, doc: docA, reviewer: reviewers[0]!.id },
+      b: { project: projectB, doc: docB, reviewer: reviewers[1]!.id },
+    }, owner.id)
+  } else {
+    // Seed 100 comments and 100 pending tracked changes on project A.
+    const ownerClient = await connectCollab(env, owner.cookie(), projectA, docA)
+    await waitFor(() => (ownerClient.provider as any).unsyncedChanges === 0, 'seed owner ack', { timeoutMs: 10_000, intervalMs: 5 })
+    const relStart = relPos(ownerClient.text, 0, 0)
+    const relEnd = relPos(ownerClient.text, 20, -1)
+    for (let i = 0; i < 100; i++) {
+      await json(env, owner.jar, 'POST', `/projects/${projectA}/review/threads`, { docId: docA, start: relStart, end: relEnd, content: `seed comment ${i}` })
+    }
+    const seedReviewer = await connectCollab(env, reviewers[0]!.cookie(), projectA, docA)
+    await waitFor(() => (seedReviewer.provider as any).unsyncedChanges === 0, 'seed reviewer ack', { timeoutMs: 10_000, intervalMs: 5 })
+    // Add suggestions at spaced offsets near the end of the 100KB text.
+    let cursor = 50_000
+    for (let i = 0; i < 100; i++) {
+      applyTrackedEdits(seedReviewer.doc, [{ fromA: cursor, toA: cursor, insert: ` RVSEED${i} ` }], reviewers[0]!.id, Date.now())
+      cursor += 120
+    }
+    await waitFor(() => (seedReviewer.provider as any).unsyncedChanges === 0, 'seed reviewer suggestions ack', { timeoutMs: 20_000, intervalMs: 10 })
+    await seedReviewer.close()
+    await ownerClient.close()
+    await waitFor(async () => (await readSource(env, owner.jar, projectA, 'main.tex')).includes('RVSEED99'), 'seed flush', { timeoutMs: 20_000, intervalMs: 50 })
   }
-  const seedReviewer = await connectCollab(env, reviewers[0]!.cookie(), projectA, docA)
-  await waitFor(() => (seedReviewer.provider as any).unsyncedChanges === 0, 'seed reviewer ack', { timeoutMs: 10_000, intervalMs: 5 })
-  // Add suggestions at spaced offsets near the end of the 100KB text.
-  let cursor = 50_000
-  for (let i = 0; i < 100; i++) {
-    applyTrackedEdits(seedReviewer.doc, [{ fromA: cursor, toA: cursor, insert: ` RVSEED${i} ` }], reviewers[0]!.id, Date.now())
-    cursor += 120
-  }
-  await waitFor(() => (seedReviewer.provider as any).unsyncedChanges === 0, 'seed reviewer suggestions ack', { timeoutMs: 20_000, intervalMs: 10 })
-  await seedReviewer.close()
-  await ownerClient.close()
-  await waitFor(async () => (await readSource(env, owner.jar, projectA, 'main.tex')).includes('RVSEED99'), 'seed flush', { timeoutMs: 20_000, intervalMs: 50 })
   return {
+    fixture: fixture && { a: fixture.a.evidence, b: fixture.b.evidence },
     version: 1, startAt: Date.now(), endAt: Date.now() + durationSec * 1000, durationSec, seeded: true,
     admin: dumpUser(admin), owner: dumpUser(owner), editors: editors.map(dumpUser), reviewers: reviewers.map(dumpUser), viewers: viewers.map(dumpUser),
     projects: { a: projectA, b: projectB, compileA, compileB, many },
@@ -281,14 +300,15 @@ async function main() {
   let state: State
   if (resume) {
     state = JSON.parse(await fs.readFile(stateFile, 'utf8'))
-    if (state.instance !== instance) throw new Error('Checkpoint belongs to another instance')
+    if (state.fixture || state.instance !== instance) throw new Error('Checkpoint belongs to another instance')
     await ensureStack()
     await waitHealthy(env, 60_000)
   } else {
     state = await seed()
   }
   state.instance = instance
-  const initialServices = await inspectBudget(env, linuxHost ? null : slice)
+  if (replay) await fs.writeFile(path.join(env.dataDir, 'data', 'replay-projects.json'), JSON.stringify(state.projects))
+  const initialServices = await inspectBudget(env, linuxHost || replay ? null : slice)
   await privateState(state)
   const admin = restoreUser(state.admin), owner = restoreUser(state.owner)
   const editors = state.editors.map(restoreUser), reviewers = state.reviewers.map(restoreUser), viewers = state.viewers.map(restoreUser)
@@ -322,6 +342,7 @@ async function main() {
     try { return await json<any>(env, owner.jar, 'GET', `/projects/${project}/review`) }
     finally { addAgg(reviewAgg, performance.now() - start) }
   }
+  const clientEdit = replay ? agg('trackedEdit') : undefined
   const counters = { savesInterrupted: 0, receiptProbes: 0, receiptVerified: 0, receiptFailures: 0, receiptMismatches: 0, edits: 0, wsTokens: 0, wsUnresolved: 0, savesExpected: 0, savesOver5s: 0, savesTimedOut: 0, savesReadErrors: 0, httpRequests: 0, httpErrors: 0, http5xx: 0, reviewsCreated: 0, reviewsRejected: 0, reviewsAccepted: 0, suggestionsAdded: 0, compiles: 0, compilesVerified: 0, compileFailures: 0, snapshots: 0, snapshotErrors: 0, backups: 0, backupErrors: 0, readerReconnects: 0, writerSwitches: 0, wsDelivered: 0 }
   const clientErrors: string[] = []
   const recordError = (reason: string) => {
@@ -391,6 +412,16 @@ async function main() {
   const turns = [0, 0, 0, 0]
   const expected = { a: new Map<number, string>(), b: new Map<number, string>() }
   const pendingSaves = new Set<Promise<void>>()
+  const recovery = new SoakRecovery(async key => {
+    const [disk, database] = await Promise.all([
+      readDiskFile(env, state.projects[key], 'main.tex').then(bytes => bytes.toString()).catch(() => null),
+      openPg(env, 2000).then(async db => {
+        try { return await storedDocText(db, state.docs[key]) }
+        finally { await db.end() }
+      }).catch(() => null),
+    ])
+    return { disk, database }
+  })
   const http = new SoakHttp(counters)
   env.measureRequest = http.measure
   const watching = new Set<number>()
@@ -399,8 +430,17 @@ async function main() {
   const verifyReceipt = async (index: number, key: 'a' | 'b', token: string, slot: number, start: number) => {
     watching.add(index)
     const id = ++counters.receiptProbes
+    let late: ReturnType<SoakRecovery['follow']> | undefined
     try {
-      const result = await watchReceipt(writers[index]!.client.provider, id, start)
+      const result = await watchReceipt(writers[index]!.client.provider, id, start, 15_000, {
+        timeout(kind) {
+          counters.receiptFailures++
+          recordError(`receipt ${id} document ${key}: Error: ${kind}`)
+          late = recovery.follow({ start, kind, writer: index, document: key, slot }, token,
+            () => expected[key].get(slot) === token)
+        },
+        finish(status, elapsed) { late?.finish(status, elapsed) },
+      })
       addAgg(ackAgg, result.ackMs)
       addAgg(receiptAgg, result.savedMs)
       // Later edits may already be present. The sampled cell cannot be
@@ -419,12 +459,14 @@ async function main() {
         addAgg(verificationAgg, performance.now() - checking)
       } finally { await db.end() }
     } catch (err) {
+      if (late) { await late.done; return }
       counters.receiptFailures++
       recordError(`receipt ${id} document ${key}: ${String(err)}`)
     } finally { watching.delete(index) }
   }
   const started = performance.now()
   state.startAt = Date.now()
+  if (replay) await fs.writeFile(path.join(env.dataDir, 'data', 'replay-start'), '')
   state.endAt = state.startAt + durationSec * 1000
   state.segments.push({ startedAt: state.startAt, pid: process.pid })
   await privateState(state)
@@ -488,6 +530,8 @@ async function main() {
               counters.savesTimedOut++
               if (timeouts.length < 64) timeouts.push({ at: Date.now(), writer: index, document: key, slot,
                 elapsedMs: performance.now() - start, lastReadMs })
+              await recovery.follow({ start, kind: 'autosave', writer: index, document: key, slot }, content,
+                () => expected[key].get(slot) === content).done
             } finally { saveTokens.delete(tok) }
           })()
           pendingSaves.add(task)
@@ -571,7 +615,9 @@ async function main() {
         const at = r.client.text.toString().indexOf(`Soak line ${1300 + turn % 64} with text`)
         if (at < 65000) throw new Error('Review cell missing or overlapping writer region')
         const accepted = (turn++ + idx) % 2 === 1
+        const editStart = performance.now()
         applyTrackedEdits(r.client.doc, [{ fromA: at, toA: at, insert: marker }], user.id, Date.now())
+        if (clientEdit) addAgg(clientEdit, performance.now() - editStart)
         counters.suggestionsAdded++
         await waitFor(() => r.client.provider.unsyncedChanges === 0, 'reviewer ack', { timeoutMs: 15_000, intervalMs: 5 })
         const st = await getReview(project)
@@ -693,10 +739,10 @@ async function main() {
   const sampleOne = async (phase: string) => {
     const now = Date.now()
     const host = linuxHost ? await readHost() : undefined
-    const cg = linuxHost ? null : await readSlice().catch(() => null)
+    const cg = linuxHost || replay ? null : await readSlice().catch(() => null)
     const stats = await json<any>(env, admin.jar, 'GET', '/admin/stats', undefined, { signal: AbortSignal.timeout(5000) })
       .catch(err => { recordError(`stats sample ${now}: ${String(err).slice(0, 120)}`); return null })
-    const unchangedServices = await inspectBudget(env, linuxHost ? null : slice) === initialServices
+    const unchangedServices = await inspectBudget(env, linuxHost || replay ? null : slice) === initialServices
     const fdOut = await docker(['exec', containerName(env, 'server'), 'sh', '-c', 'ls /proc/1/fd 2>/dev/null | wc -l'], { allowFailure: true })
     const compilerProcs = await docker(['exec', containerName(env, 'compiler'), 'sh', '-c', 'find /proc -maxdepth 1 -type d -name "[0-9]*" | wc -l'], { allowFailure: true })
     const diskOut = await docker(['exec', containerName(env, 'server'), 'sh', '-c', 'du -sk /data/projects /data/history /data/outputs /data/git-bridge /data/cache 2>/dev/null'], { allowFailure: true })
@@ -732,6 +778,7 @@ async function main() {
     if (running) workerStats = await Promise.all(groups.map(g => g.call('sample')))
     const sample = {
       workerStats, timeouts,
+      recovery: recovery.snapshot(),
       receipts: { probes: counters.receiptProbes, verified: counters.receiptVerified,
         failures: counters.receiptFailures, mismatches: counters.receiptMismatches },
       at: now, elapsedMs: now - state.startAt, phase,
@@ -774,6 +821,7 @@ async function main() {
     deadline += sampleSec * 1000
     while (deadline <= performance.now()) deadline += sampleSec * 1000
   }
+  if (replay) await fs.writeFile(path.join(env.dataDir, 'data', 'replay-stop'), '')
   const loadMs = performance.now() - started
   running = false
   const jobs = await Promise.allSettled([...writerJobs, ...readerJobs, ...reviewerJobs, switchJob, commentJob, snapshotJob, compileJob, backupJob])
@@ -823,7 +871,7 @@ async function main() {
   const distinctUsers = new Set([owner, ...viewers, ...editors, ...reviewers].map(u => u.id)).size
   const summary = {
     halfHours: Object.fromEntries([...series].map(([name, a]) => [name, a.halfHours()])),
-    initialHost, scope: linuxHost ? 'linux-host' : 'shared-cgroup',
+    initialHost, fixture: state.fixture, scope: replay ? 'local-replay' : linuxHost ? 'linux-host' : 'shared-cgroup',
     expectSchedule, scheduledBackups, distinctUsers,
     ok: !interrupted && dav.files.size === Math.min(3, counters.backups + scheduledBackups) && distinctUsers === 20 && (!expectSchedule || scheduledBackups === 1) && (durationSec <= 30 ? counters.backups === 0 : durationSec <= 600 ? counters.backups === 1 : counters.backups > 0) &&
       samples.filter(s => s.phase === 'soak' || s.phase === 'start').length >= Math.floor(durationSec / sampleSec) &&
@@ -838,14 +886,14 @@ async function main() {
       counters.savesExpected === saveAgg.n && counters.savesTimedOut === 0 && counters.savesReadErrors === 0 &&
       counters.wsDelivered === counters.wsTokens && counters.compileFailures === 0 && counters.compilesVerified > 0 &&
       counters.httpErrors === 0 && counters.snapshotErrors === 0 && counters.backupErrors === 0 &&
-      samples.every(s => s.unchangedServices && (linuxHost
+      samples.every(s => s.unchangedServices && (replay || (linuxHost
         ? s.host?.oomKills === initialHost?.oomKills && s.host.memoryCurrent > 0 && s.host.cores === initialHost?.cores
         : s.cgroup?.memoryEvents?.oom_kill === 0 &&
-        s.cgroup.memoryCurrent > 0 && s.cgroup.cpuMax === '200000 100000' && s.cgroup.memoryMax === '4294967296') &&
+        s.cgroup.memoryCurrent > 0 && s.cgroup.cpuMax === '200000 100000' && s.cgroup.memoryMax === '4294967296')) &&
         s.containers?.process?.soak && s.postgres && s.redis && s.queue && s.serverFds > 0 && s.compilerProcessCount > 0) &&
       samples.every((s, i) => !i || s.phase !== 'soak' || s.at - samples[i-1].at < sampleSec * 2500) &&
       loadMs >= durationSec * 1000,
-    interrupted, timeouts, complete: !interrupted && loadMs >= durationSec * 1000,
+    interrupted, timeouts, recovery: recovery.snapshot(), complete: !interrupted && loadMs >= durationSec * 1000,
     activeCount, convergence, releaseMs: performance.now() - releaseStarted, durationRequestedSec: durationSec, releaseSec, sampleSec, switchSec,
     startedAt: new Date(state.startAt).toISOString(), finishedAt: new Date().toISOString(), actualDurationMs: loadMs,
     segments: state.segments, sampleCount: samples.length, samplesWrittenThisRun: samplesWritten,
@@ -861,8 +909,8 @@ async function main() {
   console.log(JSON.stringify({ done: true, summaryFile, durationMs: summary.actualDurationMs, samples: samples.length, counters, latency: summary.latency }))
   if (cleanup) {
     await compose(env, ['down', '-v', '--remove-orphans'], { allowFailure: true, env: composeEnv, timeout: 90_000 }).catch(() => {})
-    if (!linuxHost) await sh(sliceTool, ['destroy', slice]).catch(() => {})
-    if (!linuxHost) await docker(['rm', '-f', helper], { allowFailure: true })
+    if (!linuxHost && !replay) await sh(sliceTool, ['destroy', slice]).catch(() => {})
+    if (!linuxHost && !replay) await docker(['rm', '-f', helper], { allowFailure: true })
   }
   process.exit(summary.ok ? 0 : 1)
 }

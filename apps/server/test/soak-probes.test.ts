@@ -117,3 +117,59 @@ test('every soak sample explicitly reports its schema and all error counters', (
     }
   }
 })
+
+test('a failed soak retains phase timings and anonymous pending routes', async () => {
+  const { reviewHours, serverHours } = await import('../benchmarks/validation/soak-evidence.ts')
+  const evidence = await serverHours([JSON.stringify({ reqId: 'secret', time: 10,
+    req: { method: 'POST', url: '/api/projects/private/history/commit' } })], 0, 7200)
+  assert.deepEqual(evidence.pendingRoutes, { 'POST /history/commit': 1 })
+  assert.equal(evidence.pending, 1)
+  assert.doesNotMatch(JSON.stringify(evidence), /secret|private/)
+  const sample = (elapsedMs: number, phase = 'soak') => ({ elapsedMs, phase, containers: { process: {
+    soak: { reviewReplicaCount: 2, reviewReplicaMs: 14, reviewReplicaMaxMs: 9, delayMaxMs: 17 },
+  } } })
+  const hours = reviewHours([sample(100), sample(3600000), sample(3600001), sample(5000000, 'release')], 7200)
+  assert.deepEqual(hours[0]!.stages.reviewReplica, { count: 4, totalMs: 28, maxMs: 9 })
+  assert.equal(hours[1]!.samples, 1)
+  assert.equal(hours[1]!.delayMaxMs, 17)
+})
+
+test('a late ACK and late receipt are evidence only, never a successful on-time probe', async () => {
+  const events: string[] = []
+  const client = Object.assign(new EventEmitter(), {
+    hasUnsyncedChanges: true, sendStateless: (s: string) => events.push(s),
+  })
+  const timedOut = Promise.withResolvers<void>()
+  const result = watchReceipt(client as unknown as Parameters<typeof watchReceipt>[0], 11, performance.now(), 10, {
+    timeout(reason) { events.push(reason); timedOut.resolve() },
+    finish(status) { events.push(status) },
+    graceMs: 1000,
+  })
+  await timedOut.promise
+  client.hasUnsyncedChanges = false
+  client.emit('unsyncedChanges')
+  client.emit('stateless', { payload: 'coltex/saved:10' })
+  client.emit('stateless', { payload: 'coltex/saved:11' })
+  await assert.rejects(result, /ack timeout/)
+  assert.deepEqual(events, ['ack timeout', 'coltex/watch:11', 'saved'])
+  assert.deepEqual(client.eventNames(), [])
+})
+
+test('missing, disconnected and failed late receipts stay distinct and detach all listeners', async () => {
+  for (const status of ['unconfirmed', 'closed', 'failed']) {
+    const events: string[] = []
+    const client = Object.assign(new EventEmitter(), { hasUnsyncedChanges: false, sendStateless() {} })
+    const result = watchReceipt(client as unknown as Parameters<typeof watchReceipt>[0], 4, performance.now(), 10, {
+      timeout(reason) {
+        events.push(reason)
+        if (status === 'closed') queueMicrotask(() => client.emit('close'))
+        if (status === 'failed') queueMicrotask(() => client.emit('stateless', { payload: 'coltex/storage-full:4' }))
+      },
+      finish(result) { events.push(result) },
+      graceMs: status === 'unconfirmed' ? 10 : 1000,
+    })
+    await assert.rejects(result, /receipt timeout/)
+    assert.deepEqual(events, ['receipt timeout', status])
+    assert.deepEqual(client.eventNames(), [])
+  }
+})

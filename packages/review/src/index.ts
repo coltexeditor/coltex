@@ -254,19 +254,39 @@ function sliceSpans(source: Span[], start: number, length: number) {
 // Pin old records in memory only. Opening a document must not rewrite it.
 const legacySpans = new WeakMap<InsertRecord, Span[]>()
 
+// Inserting inside a run necessarily splits its Y.Item. When both inward
+// anchors still identify the original contiguous run there cannot be a gap.
+// Never infer ownership from just the clocks of two different items.
+function intactRun(text: Y.Text, rec: InsertRecord) {
+  if (rec.spans?.length !== 1 || !rec.spans[0] || !rec.start || !rec.end) return false
+  const span = rec.spans[0]!
+  const a = Y.createRelativePositionFromJSON(rec.start), b = Y.createRelativePositionFromJSON(rec.end)
+  if (!a.item || !b.item || a.assoc !== 0 || b.assoc !== -1 ||
+      a.item.client !== span.client || b.item.client !== span.client ||
+      a.item.clock !== span.clock || b.item.clock !== span.clock + span.length - 1 ||
+      !Number.isSafeInteger(span.clock) || span.clock < 0 || !Number.isSafeInteger(span.length) ||
+      span.length <= 0 || span.clock >= Y.getState(text.doc!.store, span.client)) return false
+  const item = Y.getItem(text.doc!.store, a.item)
+  return item instanceof Y.Item && item.parent === text && item.parentSub === null &&
+    !item.deleted && !item.redone && item.content instanceof Y.ContentString &&
+    b.item.clock < item.id.clock + item.length
+}
+
 // Plain edits and offline merges can add characters inside a proposal
 // without updating its endpoints. Divide it at every gap in ownership.
-export function separateUntracked(doc: Y.Doc) {
+export function separateUntracked(doc: Y.Doc, event?: Y.YTextEvent) {
   const map = changesMap(doc)
   const text = doc.getText(TEXT_KEY)
   const records: [string, InsertRecord][] = []
   const anchors: RelPos[] = []
   for (const [id, r] of map) if (r.type === 'insert' && (r.spans || legacySpans.has(r))) {
+    if (intactRun(text, r)) continue
     records.push([id, r.spans ? r : { ...r, spans: legacySpans.get(r)! }])
     anchors.push(r.start, r.end)
   }
   const extra = new Map<string, string[]>()
-  if (!records.length) return extra
+  // Computing a Y.Text delta walks the entire history, including tombstones.
+  if (!records.length || (event && !event.delta.some(op => op.insert !== undefined))) return extra
   const batch = positions(text, anchors)
   for (const [id, r] of records) {
     const from = batch.at(r.start), to = batch.at(r.end)
@@ -442,7 +462,7 @@ function checkInsertions(doc: Y.Doc, ids: readonly string[] | 'all') {
   const anchors: RelPos[] = []
   for (const id of ids === 'all' ? map.keys() : ids) {
     const rec = map.get(id)
-    if (rec?.type !== 'insert') continue
+    if (rec?.type !== 'insert' || intactRun(text, rec)) continue
     entries.push([id, rec])
     anchors.push(rec.start, rec.end)
   }
@@ -613,11 +633,15 @@ export function acceptChanges(doc: Y.Doc, ids: readonly string[] | 'all', origin
       if (rec && undo) {
         if (rec.type === 'insert') {
           const text = doc.getText(TEXT_KEY)
-          const a = resolvePos(text, rec.start), b = resolvePos(text, rec.end)
-          if (a !== null && b !== null && b > a) {
-            const start = relPos(text, a, 0)
-            const visible = spansAt(text, start, b - a)
-            undo.push({ kind: 'record', id, visible, rec: { ...rec, start, end: relPos(text, b, -1), spans: visible } })
+          if (intactRun(text, rec)) {
+            undo.push({ kind: 'record', id, visible: rec.spans!, rec })
+          } else {
+            const a = resolvePos(text, rec.start), b = resolvePos(text, rec.end)
+            if (a !== null && b !== null && b > a) {
+              const start = relPos(text, a, 0)
+              const visible = spansAt(text, start, b - a)
+              undo.push({ kind: 'record', id, visible, rec: { ...rec, start, end: relPos(text, b, -1), spans: visible } })
+            }
           }
         } else undo.push({ kind: 'record', id, rec, trims: trims.splice(0) })
       }
@@ -698,10 +722,20 @@ function separateRestored(text: Y.Text, start: number, length: number, except?: 
   const end = start + length
   const map = changesMap(text.doc!)
   const splits: SplitInsertion[] = []
-  for (const [id, original] of map) {
-    if (original.type !== 'insert' || original.userId === except) continue
-    const a = resolvePos(text, original.start)
-    const b = resolvePos(text, original.end)
+  // The insertion is already present. Only map entries change below, so
+  // every foreign endpoint can be resolved on this one text revision.
+  const entries: [string, InsertRecord][] = []
+  const anchors: RelPos[] = []
+  for (const [id, rec] of map) {
+    if (rec.type !== 'insert' || rec.userId === except) continue
+    entries.push([id, rec])
+    anchors.push(rec.start, rec.end)
+  }
+  if (!entries.length) return splits
+  const batch = positions(text, anchors)
+  for (const [id, original] of entries) {
+    const a = batch.at(original.start)
+    const b = batch.at(original.end)
     if (a === null || b === null || a >= end || b <= start) continue
     // The historical map write proves ownership only under its original
     // key. Carry that proof across the split, including a cold reload.
@@ -821,14 +855,79 @@ function visibleSpans(text: Y.Text, rec: InsertRecord) {
   return spansAt(text, relPos(text, a, 0), b - a)
 }
 
+function sameBytes(a: Uint8Array, b: Uint8Array) {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
+  return true
+}
+
+// A decision often follows a suggestion immediately. Both documents start
+// from the same immutable Yjs history. Compare *all* subsequent structs and
+// the complete delete set, never just clocks. A full re-encoding can differ
+// in how Yjs splits old items after a round trip.
+type PendingReplica = {
+  copy: Y.Doc
+  vector: Uint8Array
+  expiry: ReturnType<typeof setTimeout>
+  until: number
+}
+
+export class DecisionReplica {
+  // Two concurrent documents can both submit before either decision runs.
+  // Keep only the two newest offers across the entire server for five seconds.
+  private readonly pending = new Map<Y.Doc, PendingReplica>()
+
+  private remove(doc: Y.Doc) {
+    const entry = this.pending.get(doc)
+    if (entry) {
+      this.pending.delete(doc)
+      clearTimeout(entry.expiry)
+    }
+    return entry
+  }
+
+  offer(doc: Y.Doc, copy: Y.Doc) {
+    this.remove(doc)?.copy.destroy()
+    if (this.pending.size >= 2) this.remove(this.pending.keys().next().value!)?.copy.destroy()
+    const expiry = setTimeout(() => { this.remove(doc)?.copy.destroy() }, 5000)
+    expiry.unref?.()
+    this.pending.set(doc, { copy, vector: Y.encodeStateVector(doc), expiry, until: performance.now() + 5000 })
+  }
+
+  take(doc: Y.Doc) {
+    const entry = this.remove(doc)
+    if (!entry) return
+    const { copy, vector } = entry
+    if (performance.now() >= entry.until) {
+      copy.destroy()
+      return
+    }
+    if (!doc.store.pendingDs && !doc.store.pendingStructs) {
+      try {
+        const delta = Y.encodeStateAsUpdate(doc, vector)
+        copy.gc = doc.gc
+        Y.applyUpdate(copy, delta)
+        copy.gc = false
+        if (!copy.store.pendingDs && !copy.store.pendingStructs &&
+            sameBytes(Y.encodeStateAsUpdate(copy, vector), delta)) return copy
+      } catch { /* discard and rebuild from the authoritative state */ }
+    }
+    copy.destroy()
+  }
+}
+
 // Yjs transactions coalesce events but do not roll back exceptions. Prepare
 // a standalone delta on a disposable replica before touching the live document.
-export function prepareDecision<T>(doc: Y.Doc, run: (copy: Y.Doc) => T) {
-  const copy = copyFromState(Y.encodeStateAsUpdate(doc))
+export function prepareDecision<T>(doc: Y.Doc, run: (copy: Y.Doc) => T, replica?: DecisionReplica) {
+  const copy = replica?.take(doc) ?? copyFromState(Y.encodeStateAsUpdate(doc))
   try {
     copyPins(doc, copy)
+    // State-vector diffs include *every* historical deletion. Only send
+    // transactions produced by this decision back to its exact source.
+    const updates: Uint8Array[] = []
+    copy.on('update', update => updates.push(update))
     const result = run(copy)
-    const update = Y.encodeStateAsUpdate(copy, Y.encodeStateVector(doc))
+    const update = updates.length === 1 ? updates[0]! : Y.mergeUpdates(updates)
     return { result, update }
   } finally {
     copy.destroy()
@@ -919,9 +1018,9 @@ function insertionBase(copy: Y.Doc, verifyLegacy = false): string | undefined {
     records.push(rec)
     anchors.push(rec.start, rec.end)
   }
-  const batch = positions(text, anchors)
+  const batch = positions(text, anchors, true)
   if (!batch.plain) return
-  const value = text.toString()
+  const value = batch.content
   if (value.length !== text.length) return // embedded content
   const split = (offset: number) => {
     const c = value.charCodeAt(offset - 1)
@@ -1013,7 +1112,9 @@ export function guardWithdrawal(doc: Y.Doc, ids: readonly string[]) {
     protectedRanges.set(id, { rec, spans: visibleSpans(doc.getText(TEXT_KEY), rec) })
   }
   const project = () => {
-    if (!protectedRanges.size) return baseText(doc)
+    // The decision already runs on an isolated replica. Disjoint verified
+    // insertions have a read-only projection on both sides of a withdrawal.
+    if (!protectedRanges.size) return insertionBase(doc, true) ?? baseText(doc)
     const copy = copyFromState(Y.encodeStateAsUpdate(doc))
     try {
       copyPins(doc, copy)
@@ -1187,6 +1288,18 @@ export function applyTrackedEdits(doc: Y.Doc, edits: readonly TextEdit[], userId
   }, origin)
 }
 
+// Consecutive suggestions can reuse an isolated replica. Validation must
+// still start from exactly the authoritative bytes, including deletions.
+// A different item layout is enough to fall back to a fresh decode.
+function validationReplica(doc: Y.Doc, state: Uint8Array, replica?: DecisionReplica) {
+  const copy = replica?.take(doc)
+  if (!copy) return
+  try {
+    if (sameBytes(Y.encodeStateAsUpdate(copy), state)) return copy
+  } catch { /* discard a replica that cannot be serialized */ }
+  copy.destroy()
+}
+
 /**
  * Check an update from someone who may only *suggest* (a reviewer): applied to
  * `doc`, it must leave the base text (every suggestion rejected) unchanged,
@@ -1195,13 +1308,16 @@ export function applyTrackedEdits(doc: Y.Doc, edits: readonly TextEdit[], userId
  * `doc` itself is not modified.
  */
 export function checkSuggestionUpdate(doc: Y.Doc, update: Uint8Array, userId: string,
-  couldHaveSeen?: (client: number, clock: number, end: number, claim: string, record: Y.ID) => boolean): string | null {
+  couldHaveSeen?: (client: number, clock: number, end: number, claim: string, record: Y.ID) => boolean,
+  replica?: DecisionReplica): string | null {
   // Encode the server document once; the same bytes seed both the copy that
   // receives the update and, on a cache miss, the copy used to reject changes.
   const docState = Y.encodeStateAsUpdate(doc)
-  const after = new Y.Doc({ gc: false })
+  const verified = validationReplica(doc, docState, replica)
+  const after = verified ?? new Y.Doc({ gc: false })
+  let offered = false
   try {
-    Y.applyUpdate(after, docState)
+    if (!verified) Y.applyUpdate(after, docState)
     copyPins(doc, after)
     pinLegacyInsertions(after)
     const commentsBefore = JSON.stringify(commentsMap(after).toJSON())
@@ -1227,9 +1343,11 @@ export function checkSuggestionUpdate(doc: Y.Doc, update: Uint8Array, userId: st
         } else offset += op.retain ?? 0
       }
     }
-    text.observe(capture)
-    Y.applyUpdate(after, update)
-    text.unobserve(capture)
+    // Only foreign ranges use insertion gaps. Materializing event.delta
+    // otherwise walks the full history for an unused result.
+    if (recordsBefore.size) text.observe(capture)
+    try { Y.applyUpdate(after, update) }
+    finally { if (recordsBefore.size) text.unobserve(capture) }
     if (JSON.stringify(commentsMap(after).toJSON()) !== commentsBefore) return 'Reviewers cannot change comment anchors'
     // Only plain text and JSON change records are part of this protocol.
     // A string projection hides embeds, attributes and unrelated shared roots.
@@ -1241,10 +1359,13 @@ export function checkSuggestionUpdate(doc: Y.Doc, update: Uint8Array, userId: st
       if (item instanceof Y.Item && !(item.content instanceof Y.ContentString ||
           item.content instanceof Y.ContentAny || item.content instanceof Y.ContentDeleted)) return invalid
     }
+    let characters = 0
     for (let item = text._start; item; item = item.right) {
-      if (!item.deleted && !(item.content instanceof Y.ContentString)) return invalid
+      if (item.deleted) continue
+      if (!(item.content instanceof Y.ContentString) || !item.countable) return invalid
+      characters += item.content.str.length
     }
-    if (text.length !== text.toString().length || changesMap(after)._start || commentsMap(after)._start) return invalid
+    if (text.length !== characters || changesMap(after)._start || commentsMap(after)._start) return invalid
     // State-vector diffs include old tombstones too. Require a fresh map
     // item, its own deletion ranges and (on the server) an earlier view
     // of the shared characters. Two new claims in one update are invalid.
@@ -1289,12 +1410,23 @@ export function checkSuggestionUpdate(doc: Y.Doc, update: Uint8Array, userId: st
     // each surviving fragment against the old anchors on the updated text.
     const foreign = new Map([...changesMap(after)].filter(([, r]) => r.userId !== userId))
     const denied = 'Reviewers can only suggest changes in their own name'
+    // A nested edit can split many foreign records. Resolve the original
+    // and candidate fragments together, lazily, only when a split is seen.
+    let fragments: ReturnType<typeof positions> | undefined
     for (const [id, raw] of recordsBefore) {
       const rec = originals.get(id)!
       if (JSON.stringify(foreign.get(id)) === raw) { foreign.delete(id); continue }
       if (rec.type !== 'insert') return denied
-      const a = resolvePos(text, rec.start)
-      const b = resolvePos(text, rec.end)
+      if (!fragments) {
+        const anchors: RelPos[] = []
+        for (const r of [...originals.values(), ...foreign.values()]) {
+          if (r.type === 'insert' && r.userId !== userId) anchors.push(r.start, r.end)
+        }
+        fragments = positions(text, anchors)
+      }
+      const batch = fragments
+      const a = batch.at(rec.start)
+      const b = batch.at(rec.end)
       if (a === null || b === null) return denied
       if (a >= b && !changesMap(after).has(id)) continue
       const gaps = added.filter(g => g.from < b && g.to > a)
@@ -1306,7 +1438,7 @@ export function checkSuggestionUpdate(doc: Y.Doc, update: Uint8Array, userId: st
         const part = [...foreign].find(([key, r]) => (!first || key === id) &&
           r.type === 'insert' && r.userId === rec.userId && r.ts === rec.ts &&
           JSON.stringify(r.spans) === JSON.stringify(rec.spans ?? legacySpans.get(rec)) &&
-          resolvePos(text, r.start) === cursor && resolvePos(text, r.end) === gap.from)
+          batch.at(r.start) === cursor && batch.at(r.end) === gap.from)
         if (!part) return denied
         foreign.delete(part[0])
         first = false
@@ -1349,12 +1481,20 @@ export function checkSuggestionUpdate(doc: Y.Doc, update: Uint8Array, userId: st
     }
     if (afterBase !== docBase) return 'Reviewers can only suggest changes; this edit was not tracked'
     baseTextCache.set(doc, { snapshot, text: afterBase })
+    // Exclude in-place rejection, legacy pins and order-sensitive deletes.
+    if (replica && docState.length >= 128 * 1024 && !doc.store.pendingDs && !doc.store.pendingStructs &&
+        !decoded.ds.clients.size &&
+        [...changesMap(after).values()].every(rec => rec.type === 'insert' && rec.spans) &&
+        Y.equalSnapshots(snapshot, Y.snapshot(after))) {
+      replica.offer(doc, after)
+      offered = true
+    }
     return null
   } catch (error) {
     if (error instanceof ReviewConflict) return error.message
     if (error instanceof TypeError || error instanceof RangeError) return 'Invalid suggestion data'
     throw error
   } finally {
-    after.destroy()
+    if (!offered) after.destroy()
   }
 }
