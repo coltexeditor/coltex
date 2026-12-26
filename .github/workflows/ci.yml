@@ -30,5 +30,6 @@ jobs:
           node-version: 26
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: node docs/check-translations.mjs
       - run: pnpm -r typecheck
       - run: pnpm -r test

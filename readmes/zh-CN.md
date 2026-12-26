@@ -1,7 +1,7 @@
 <h1 align="center">ColTex</h1>
 <p align="center">
-  <strong>自托管的多人协作 LaTeX 编辑器，内置 AI 智能体。</strong><br>
-  你的服务器 · 你的账号 · 你的数据 · 实时协作 · 开源（AGPL-3.0）
+  <strong>自托管的多人协作 LaTeX 编辑器，内置 AI 智能体</strong><br>
+  与合作者实时编辑论文，在原文旁讨论修改，对照编译后的 PDF 检查排版。
 </p>
 
 <p align="center">
@@ -21,7 +21,7 @@
   <a href="./id.md"><kbd>Bahasa Indonesia</kbd></a>
 </p>
 <p align="center">
-  <a href="#install">安装</a> · <a href="#configure">配置</a> · <a href="../CHANGELOG.md">更新日志</a> · <a href="https://github.com/coltexeditor/coltex/issues">Issues</a>
+  <a href="https://coltexeditor.github.io/zh-cn/">官网与演示</a> · <a href="#quick-start">快速开始</a> · <a href="#configure">协作</a> · <a href="https://coltexeditor.github.io/zh-cn/docs/">使用指南</a> · <a href="../CHANGELOG.md">更新日志</a> · <a href="https://github.com/coltexeditor/coltex/issues">Issues</a>
 </p>
 <p align="center">
   <a href="https://github.com/coltexeditor/coltex/releases/latest"><img src="https://img.shields.io/github/v/release/coltexeditor/coltex?style=flat-square&amp;color=2563eb" alt="最新版本"></a>
@@ -29,154 +29,86 @@
   <a href="https://github.com/coltexeditor/coltex/actions/workflows/ci.yml"><img src="https://github.com/coltexeditor/coltex/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
 </p>
 
+<a id="install"></a>
 <a id="quick-start"></a>
 ## 快速开始
 
-需要一台装有 Docker 的 Linux 或 macOS 电脑（Linux 上安装脚本可以帮你装 Docker），至少 2 核 CPU、4 GB 内存。镜像已为 x86-64 和 ARM64 预先构建好。
+已收到邀请？用浏览器打开邀请链接即可，只有部署服务的人需要安装 ColTex。
+
+标准版需要 Linux 或 macOS、Docker、2 核 CPU 和 4 GB 内存，建议预留 20 GB 磁盘空间。
 
 ```sh
 curl -fsSL https://coltexeditor.github.io/install.sh | bash
 ```
 
-然后打开 `http://<服务器>:3690`，创建管理员账号。
+选择语言和 TeX Live 版本。安装完成后，打开终端显示的地址，创建管理员账号。远程访问请使用 HTTPS、Tailscale 或 Cloudflare Tunnel。
 
-<p align="center">
-  <img src="../docs/images/editor.png" alt="ColTex 编辑器：文件、LaTeX 源码、编译出的 PDF 和 AI 智能体" width="900">
-</p>
+在本机打开 `http://localhost:3690`。默认情况下，局域网内的其他设备也可能访问这个端口。如需仅限本机访问，在 `.env` 中设置 `COLTEX_BIND=127.0.0.1`，再运行 `coltex start`。如已启用隧道或反向代理，也请关闭。
 
 <a id="why"></a>
-## 为什么用 ColTex？
-
-ColTex 可以替代 Overleaf，适合课题组、实验室或个人使用，装在你自己掌控的电脑上：实验室的台式机、家里的服务器或云服务器都可以。
-
-- **所有东西都留在你的服务器上。** 项目、历史版本、账号和编译任务都不会离开它。TeX 在一个隔离、不能联网的容器里编译。
-- **为多人一起写作而设计。** 多人同时编辑同一个文件，有批注、修订、聊天和历史版本。
-- **在项目里干活的 AI 智能体。** 它会读项目文件和编译日志，起草修改、试编译，再把差异给你看。你点应用之前，什么都不会写进项目。
-- **一条命令安装，不用开放端口。** 内置 Tailscale 和 Cloudflare Tunnel，方便远程访问。
-
 <a id="features"></a>
-## 功能
+## 写作与参考文献
 
-### 写作与编译
-- 源码编辑器（CodeMirror）和可视化编辑器，含 Overleaf 的表格编辑器和插图对话框、工具栏、符号面板、文档大纲和路径导航。
-- LaTeX 自动补全、代码检查、公式预览、多语言拼写检查、字数统计、全项目搜索替换，支持 Vim 和 Emacs 键位。
-- 在完整的 TeX Live 上用 latexmk 编译，根据文档自动选择 pdfLaTeX、XeLaTeX 或 LuaLaTeX，支持中文（ctex、xeCJK）。
-- PDF 预览支持双向 SyncTeX，也可以在单独的窗口里打开。编译错误会在源码里标出，并附上通俗的提示。
-- 参考文献：从项目的 `.bib` 里引用，搜索 Crossref 和 arXiv（或粘贴 DOI、arXiv 编号）添加条目，或者导入 Zotero 的文献库或分类并保持同步。
+可以导入 Overleaf 项目 ZIP，也可以从 IEEE、ACM、Springer LNCS、Elsevier、REVTeX 等 60 个内置模板中选择一个开始写作。转投其他期刊时，可将现有稿件转换为新期刊的格式。完成后可导出 PDF、源码 ZIP 或 Word 文档。
 
-### 协作
-- 实时多人编辑，能看到每个人的光标；支持带 @提及 的批注、修订（接受、拒绝，点错了还能撤销）、项目聊天和站内通知。
-- 项目角色：所有者、编辑者、审阅者（只能提建议）和只读成员。
-- 像 git 一样的历史版本：自动保存的版本、带说明手动保存的版本，以及撤销某一个版本的修改。
-- Git 同步：把项目 clone 到本地编辑，再 push 回来（使用个人令牌；期间在浏览器里的修改会自动合并）。
+- **编辑器** — 在源码和可视化编辑之间切换。可以在源码里补全 LaTeX 命令，也可以直接编辑表格、插入图片，用文档大纲在章节间跳转。
+- **写作工具** — 写作时可以预览公式、检查拼写、统计字数，或在整个项目中搜索替换。支持 Vim 和 Emacs 键位。
+- **快速定位** — 拖动标签页调整文件顺序。按 `Ctrl+P`（Mac 上为 `⌘P`），输入 `main.tex:42` 直达第 42 行，或输入 `>` 查找命令。
+- **参考文献** — 从项目的 `.bib` 文件中插入引用，粘贴 DOI 或 arXiv 编号添加条目，也可以搜索 Crossref 和 arXiv。导入 Zotero 分类后，点击“从 Zotero 刷新”即可更新项目中的书目。
 
-### AI 智能体
-- 可以问 LaTeX、项目或写作上的问题，也可以让它修编译错误。它在私有副本里起草修改并试编译，然后展示差异，你可以全部或部分应用。
-- 应用前会先保存一个版本，应用后重新编译；如果编译结果变差，会自动回滚。
-- 模型服务：API Key（Anthropic、OpenAI、DeepSeek、Google、OpenRouter 等）、订阅账号登录（Claude Pro/Max、ChatGPT、GitHub Copilot 等），或者自己部署的 OpenAI 兼容服务（Ollama、vLLM、LM Studio）。
-- 自动选择模型（每条消息在轻量模型和强模型之间选择）、按用户组分配权限、按人统计用量，并可按天、周或月限制每人用量。
-- 按项目保存历史对话，实时显示上下文占用，用 `/compact` 压缩过长的对话。
-- Skill：你自己的 Skill（Agent Skills 格式），所有项目通用，AI 智能体照着做，用 `/名称` 调用；可以自己写、导入，也可以在设置里让 AI 帮你创建。
-- 和 Claude Code 类似的权限：AI 智能体的修改等你审阅后再应用（手动），回答完自动应用（自动），或者还可以删除和移动文件（完全访问）。
-- 通过 MCP 接入你自己的智能体（Claude Code、Codex、Cursor 等）：所有项目共用一个地址，权限设置相同（手动时它的修改记为你的修订建议）。
+## 编译与 PDF 预览
 
-### 项目与管理
-- IEEE、ACM、Springer LNCS、Elsevier、REVTeX 和 arXiv 模板，以及把论文从一种期刊模板转换成另一种。
-- 导入、导出 Overleaf 的 zip，关联来自网址或其他项目的文件，标签、归档和回收站。
-- 不开放注册，只能凭邀请链接创建账号。一个系统管理员，以及各自管理自己所邀请小组的管理员。
-- 运行监控、WebDAV 备份（可加密）、本地或 S3 兼容存储、浅色和深色主题，界面支持 14 种语言（简体和繁体中文、英语、日语、韩语、西班牙语、法语、德语、葡萄牙语、意大利语、俄语、土耳其语、越南语和印尼语）。
-- 账号安全：可用验证器应用开启两步验证；登录记录显示每次登录的地址和归属地（在服务器上查询）；防止猜密码，陌生地址多次失败后锁定账号。都不依赖第三方服务。
-
-<a id="install"></a>
-## 安装
-
-如果下载中途断开（`curl: (35) Recv failure: Connection reset by peer`，访问 GitHub 不稳定时常见），重新运行这条命令即可。
-
-脚本会先用方向键询问语言和 TeX Live 版本，然后把最新版本下载到 `~/coltex`，生成配置，带进度条下载预构建的镜像并启动 ColTex，最后打印访问地址。它会自动选用响应更快的镜像源（阿里云容器镜像服务或 ghcr.io，镜像完全相同）。完整输出写在 `~/coltex/install.log`。然后打开 `http://<服务器>:3690`，创建管理员账号。远程访问（Tailscale、Cloudflare Tunnel）之后在 **设置 → 网络** 里开启。
-
-第一次启动要下载 TeX Live，有两个版本可选：
-
-| 版本 | 下载量 | 整个 ColTex 占用 | 建议预留空间 |
-| --- | --- | --- | --- |
-| **标准版**（默认） | 约 3 GB | 约 12 GB | 20 GB |
-| **完整版**（`--edition full`） | 约 8 GB | 约 23 GB | 35 GB |
-
-两个版本都包含 TeX Live 的全部宏包，能编译的文档一样，AI 智能体也都能用。标准版不带宏包手册；完整版加上了宏包手册和源码，AI 智能体还可以查阅它们。
-
-`--edition` 和 `--lang` 可以直接回答这些问题，没有终端时也用它们代替；`--domain`、`--tailscale` 和 Cloudflare 相关参数用于脚本化安装，在安装时就配置好远程访问。参数加在 `bash -s --` 后面：
-
-| 参数 | |
-| --- | --- |
-| `--domain tex.example.org` | 有自己域名的服务器：通过内置的 Caddy 启用 HTTPS。先把域名解析到服务器，并开放 80 和 443 端口 |
-| `--tailscale` | 把 ColTex 加入你的 Tailnet，会打印登录链接和二维码 |
-| `--cloudflare-token 令牌` | 连接你为自己域名创建的 Cloudflare 隧道 |
-| `--cloudflare-quick` | 临时的 `trycloudflare.com` 公网地址，适合试用 |
-| `--edition full` | 完整版 TeX Live |
-| `--lang LANG` | 安装脚本、`coltex` 和初始设置页面的语言：`en`、`zh-CN`、`zh-TW`、`ja`、`ko`、`es`、`fr`、`de`、`pt-BR`、`it`、`ru`、`tr`、`vi` 或 `id`（不指定时会询问） |
-| `--port 3690` | 换一个端口 |
-| `--version v0.0.1` | 指定版本（`main` 表示开发分支） |
-| `--build` | 在本机从源码构建镜像，而不是下载预构建的镜像 |
-| `--images REGISTRY` | 从哪里下载镜像：`aliyun`（阿里云上的相同镜像）、`ghcr`（`ghcr.io/coltexeditor`）或其他 ghcr.io 镜像站的地址。不指定时，安装脚本测一下两边哪个响应更快就用哪个。已安装的实例重新运行安装命令加上它即可切换，设置和数据都会保留（Docker 的 `registry-mirrors` 只对 Docker Hub 有效，对 ghcr.io 无效） |
-
-如果服务器能从公网访问，不要通过明文 `http://` 登录：请用 `--domain`、Tailscale 或 Cloudflare 隧道。
-
-### 管理与更新
-
-```sh
-coltex status          # running? at which address
-coltex logs            # the server's log (coltex logs compiler for the compiler)
-coltex update          # to the latest release; your settings and data stay
-coltex version
-coltex edition full    # switch the TeX Live edition
-coltex tailscale up    # or: coltex cloudflare quick | token
-coltex stop | start
-coltex reset           # delete all data and start again from the setup page (asks first)
-coltex uninstall       # remove ColTex from this machine: containers, data, images, this folder (asks first)
-```
+- **项目设置** — 编辑章节时，ColTex 会自动查找包含它的主文档。也可指定一个主文档，让每次编译都使用它。
+- **编译器** — ColTex 根据文档自动选择 pdfLaTeX、XeLaTeX 或 LuaLaTeX，在 TeX Live 中用 latexmk 编译。支持 ctex 和 xeCJK，也可在项目设置中指定编译器。
+- **双向定位** — 用 SyncTeX 从源码跳到对应的 PDF 页面，或双击 PDF 中的段落返回源码。预览也能在单独的窗口中打开。
+- **PDF** — 在 PDF 中搜索、缩放或双页并排阅读。点击编译状态查看错误和警告、阅读原始日志，或下载 `output.bbl` 等构建文件。
 
 <a id="configure"></a>
-## 配置
+## 协作
 
-所有设置都在浏览器里完成，在左下角用户菜单的 **设置** 里：
+合写论文时，可以实时看到彼此的光标。想讨论某句话的措辞，选中原文，在批注中 @ 同事。要商量整篇论文的分工，可以直接用项目聊天。
 
-1. **管理用户** 和 **邀请**：用邀请链接邀请别人（每个链接只能用一次，可以限定邮箱）。
-2. **AI 服务**：接入一个模型服务。然后在 **AI 用量与权限** 里把人加进可以使用它的用户组。不在任何用户组里的人（系统管理员除外）用不了 AI 智能体。
-3. **网络**：ColTex 当前的访问地址，以及 Tailscale 和 Cloudflare Tunnel。
-4. **存储与备份**：每天或每周备份到 WebDAV 文件夹（Nextcloud、NAS 等）。
+- **邀请** — 管理员通过一次性链接邀请新成员。团队管理员可以管理自己邀请的成员。
+- **小组** — 课题组可以共享一份学位论文模板，每位同学从模板创建自己的独立项目。合写论文时，也可以把同一个项目分享给小组，新成员入组后会自动获得该小组在项目中的权限。
+- **项目权限** — 共同作者可以直接编辑，审阅者可以提出修订建议，由编辑者逐条接受或拒绝。只读成员也可以留下批注。
+- **历史版本** — 投稿前保存一个带说明的版本，返修后可以与投稿版对照。也能单独撤销某次修改，保留后续与它不冲突的改动。
+- **Git** — 使用个人令牌将项目克隆到本地编辑。如果同事已在浏览器里修改了项目，先拉取他们的改动，再推送到 `main`。
+- **保存与恢复** — 查看服务器是否已保存最新修改。连接中断时，浏览器可能会保留一份可供恢复的本地副本。
+- **存储与备份** — 每天或每周备份到 WebDAV 文件夹（Nextcloud、NAS 等）。
+- **实例维护** — 通过 ColTex 命令行检查服务、恢复中断的升级和排查启动故障。
 
-使用说明内置在 ColTex 里：用户菜单里的 **帮助文档**。服务器运维（环境变量、S3、恢复备份）见 [docs/operations.md](../docs/operations.md)（英文）。
+## AI 智能体
 
-<a id="development"></a>
-## 开发
+在源码或 PDF 里选中段落，请 AI 智能体润色，也可以让它根据日志排查编译错误。手动模式下，它会先在私有草稿中修改并试编译，供你审阅。
 
-需要 Node 24 或更新版本、pnpm 11 和 Docker。
+- **对话与引用** — 一次提问可引用多段原文，也可以选中回答片段继续追问。支持搜索历史对话、跳转到指定轮次、全屏对话和查看上下文占用。用 `/compact` 可压缩长对话。
+- **权限** — 手动模式可切换查看最新修改和全部待审修改，按需选择要应用的内容。自动模式在回答结束后应用草稿。完全访问还允许立即删除、移动和重命名文件。
+- **编译检查** — 应用草稿前，ColTex 会保存一个版本，应用后重新编译。如果错误数增加或 PDF 无法生成，系统会自动回退本次修改，跳过期间发生冲突的文件。
+- **Skill** — 把课题组的写作规范保存为 Skill，取名 `lab-style`。在任意项目中输入 `/lab-style` 即可调用。
+- **模型接入** — 可以使用 API 密钥、受支持的订阅账号，也可以接入自己部署的 Ollama 或 vLLM 服务。
+- **自动选模** — Judge 将请求分配给 Light 或 Strong。管理员可分别设置三个角色的思考强度，也能切换经过测试的 [Pi 运行时版本](../docs/i18n/zh-CN/operations/pi-runtime.md)。
+- **AI 用户组** — 管理员可以单独分配模型权限，按人查看用量，并设置每日、每周或每月限额。项目共享权限与 AI 权限相互独立。
+- **MCP** — 可以用限定访问范围的令牌接入 Codex、Claude Code 或 Cursor。手动模式下，对已有文件的修改会作为修订建议显示。
 
-```sh
-pnpm install
-cp .env.example .env
-pnpm infra:up        # Postgres, Valkey and the TeX Live compiler in Docker
-pnpm dev             # API on :3000, web app on http://localhost:5173
-pnpm -r typecheck
-pnpm -r test         # the server tests need Postgres from infra:up
-```
+联网搜索默认关闭，可在当前对话中开启。开启期间强制手动审核。如果对话已使用网页内容，关闭搜索后仍需手动审核。
 
-| 目录 | |
-| --- | --- |
-| `apps/web` | 网页应用：React、CodeMirror 6、PDF.js |
-| `apps/server` | API：Fastify、账号、项目、实时协作、AI 智能体 |
-| `services/compiler` | 在 TeX Live 容器里运行的编译服务 |
-| `packages/*` | 共享的数据结构、日志解析、LaTeX 语言支持、审阅数据和模板转换 |
+项目和历史版本存放在你的服务器上，TeX 在断网的隔离容器中编译。外部 AI 服务可能接收提示词和相关项目内容。联网搜索会将查询词发送给搜索服务。
 
-设计说明见 [docs/architecture.md](../docs/architecture.md)（英文）。
+<a id="guides"></a>
+## 使用指南
+
+[前往官网查阅在线文档](https://coltexeditor.github.io/zh-cn/docs/)。已在使用 ColTex？点击头像，打开**帮助文档**，即可查看当前版本的说明。
+
+[写作与审阅](../docs/i18n/zh-CN/guides/writing.md) · [团队设置](../docs/i18n/zh-CN/guides/teams.md) · [运行与维护](../docs/i18n/zh-CN/guides/maintenance.md) · [文档目录](../docs/i18n/zh-CN/README.md) · [从源码构建 (EN)](../docs/develop/building.md)
 
 <a id="acknowledgements"></a>
 ## 致谢
 
-- [Overleaf](https://github.com/overleaf/overleaf)（AGPL-3.0）：ColTex 移植了它的日志解析和提示、LaTeX 语言支持、可视化编辑器、表格编辑器、拼写检查和字数统计。每个移植的文件都列在 [NOTICE](../NOTICE) 里。
-- [Pi](https://github.com/earendil-works)（`pi-ai`、`pi-agent-core`）：AI 智能体 背后的模型接入和 Agent 循环。
-- [PilotDeck](https://github.com/OpenBMB/PilotDeck)（AGPL-3.0）：模型服务健康检测和自动选择模型参考并改编自它。
+- [Overleaf](https://github.com/overleaf/overleaf)（AGPL-3.0） — ColTex 移植了它的日志解析和提示、LaTeX 语言支持、可视化编辑器、表格编辑器、拼写检查和字数统计。每个移植的文件都列在 [NOTICE](../NOTICE) 里。
+- [Pi](https://github.com/earendil-works/pi)（`pi-ai`、`pi-agent-core`） — 为 AI 智能体提供模型接入和工具调用。
+- [PilotDeck](https://github.com/OpenBMB/PilotDeck)（AGPL-3.0） — ColTex 的模型服务健康检查和自动选模功能改编自该项目。
 - [Yjs](https://github.com/yjs/yjs) 和 [Hocuspocus](https://github.com/ueberdosis/hocuspocus)、[CodeMirror](https://codemirror.net)、[PDF.js](https://mozilla.github.io/pdf.js/)、[better-auth](https://www.better-auth.com)、[shadcn/ui](https://ui.shadcn.com)、[TeX Live](https://tug.org/texlive/)。
-- [Lobe Icons](https://github.com/lobehub/lobe-icons)（MIT）：模型服务商的图标。商标归各自所有者，仅用于标识所选的服务。
+- [Lobe Icons](https://github.com/lobehub/lobe-icons)（MIT） — 模型服务商的图标。商标归各自所有者，仅用于标识所选的服务。
 
 <a id="license"></a>
 ## 许可证

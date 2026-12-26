@@ -1,0 +1,30 @@
+name: Update website
+run-name: Update website for ${{ github.event.release.tag_name }}
+
+on:
+  release:
+    types: [published]
+
+# The dispatch uses a separate token scoped to the website repository.
+permissions: {}
+
+jobs:
+  notify:
+    if: github.repository == 'coltexeditor/coltex' && !github.event.release.draft && !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Request a Pages build on the website's main branch
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          GH_TOKEN: ${{ secrets.WEBSITE_DISPATCH_TOKEN }}
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Skipping a release outside the stable version series."
+            exit 0
+          fi
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo "::error::Set WEBSITE_DISPATCH_TOKEN with Actions write access to coltexeditor/coltexeditor.github.io, then rerun this job."
+            exit 1
+          fi
+          gh api --method POST repos/coltexeditor/coltexeditor.github.io/actions/workflows/pages.yml/dispatches -f ref=main

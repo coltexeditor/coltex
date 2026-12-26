@@ -48,6 +48,11 @@
   `/admin/register` and get a set-password link to pass on. Project invites go
   by email (an existing user also sees an in-app notification). Link sharing
   (read-only / read-and-write token links) works without email.
+- **Profile photos** are optional. The browser crops and scales an image to
+  128 × 128 pixels before upload. The server encodes the RGBA samples as a
+  PNG in `user_preferences`. Signed-in clients get colours and version IDs
+  from `/api/users/avatars` and load pictures by version as needed. Removing
+  the photo restores initials and preserves the collaboration cursor colour.
 - **User deletion** cascades in the DB; a better-auth `user.delete` hook also
   removes the files of projects the user owned.
 - **The project list** works like Overleaf's. Archive and trash are each
@@ -75,6 +80,22 @@ File downloads go out with their real image type and with
 `Content-Security-Policy: sandbox` plus `nosniff`, because project files are
 user content (an SVG must never run script on the app's origin).
 
+**Linked files.** A visible editor checks up to 16 links at a time, starting
+a new pass after 15 seconds. The server checks access to the source and
+uses a storage version to skip unchanged project files. URLs have a
+separate ten-minute interval. Older URL links require a manual refresh
+before the first automatic request. A PDF link follows the latest known
+successful main build without launching a compiler. The in-memory list
+holds up to 256 projects, so after a restart a PDF may need a new build
+or a manual refresh. When a source changes, the server compares the local
+content with the last synced hash under the project lock. Overwriting a
+conflict requires confirmation for that specific pair of revisions.
+
+Hovering or focusing a link to a project file compares the saved copy with
+the source under the viewer's own permissions. The read-only status endpoint
+does not refresh a link, request a URL, or trigger a build. Without a reliable
+comparison, the tooltip reports an unknown status or an access problem.
+
 ## Import / export
 
 `POST /api/projects/import?name=` takes a zip body (`application/zip`, up to
@@ -86,8 +107,12 @@ user content (an SVG must never run script on the app's origin).
   whole archive.
 - **Skipped**: symlinks and clutter (`__MACOSX`, `.DS_Store`, `.git`). A single
   wrapping folder is stripped.
-- **Main document**: the `.tex` file with an uncommented `\documentclass`
-  (prefer `main.tex`, then the shallowest path).
+- **Main document** selection shares the editor's source parser and inclusion
+  graph in `packages/shared/src/tex-roots.ts`. Import scans the first 64 KiB
+  of each `.tex` or `.ltx` file. It prefers `main.tex` among candidates and
+  recognizes top-level wrappers that set options before loading a document
+  with `\input`. The editor keeps a project wrapper when editing its body.
+  A manually pinned source takes precedence while it exists.
 - **Engine**: imported projects get `auto`, like new ones (see below).
 
 ### Engine detection
@@ -114,9 +139,14 @@ brackets, and completions. Completions cover commands, environments
 defined in the open document.
 
 Project-wide metadata (labels, bib keys, packages, the file tree) comes from
-`useProjectMetadata` in the web app. It fetches the project's `.tex`/`.bib`
-sources once, keeps the open document current, and rebuilds when an edit
-touches `\label`/`\usepackage` (the editor emits `editor:metadata-outdated`).
+`useProjectMetadata` in the web app. It groups stale sources into batches of
+up to 32 files and 512 KiB of source text. Two concurrent requests use up to
+three storage reads each. Larger or omitted files are read individually.
+The editor discards late responses if the text has changed. Each editor
+keeps a `MetadataCache` of labels, packages and citation keys by file.
+An edit to a bibliography, `\label` or `\usepackage` triggers a rebuild
+that reuses unchanged files and drops deleted ones. Quick open searches
+all paths and renders results in batches of 60, plus recent files.
 
 **Editor toolbar** (`components/EditorToolbar.tsx`): undo/redo, heading level,
 bold/italic, maths, the symbol palette, link, cross-reference, citation,
@@ -163,7 +193,7 @@ from `GET /api/projects/:id/sources`, which flushes live edits first.
 browser ──ws /api/collab──▶ API process (Hocuspocus)
    ├─ <projectId>/~project   presence (who, which file) + meta.treeVersion
    └─ <projectId>/<docId>    one Y.Doc per text file, Y.Text "content"
-                                │ debounced (2 s, max 10 s) under a per-project lock
+                                │ debounced (2 s, max 7.5 s) under a per-project lock
                                 ├─ write text to disk (canonical for compile/export)
                                 └─ save Yjs state in project_docs.state
 ```
@@ -177,10 +207,35 @@ browser ──ws /api/collab──▶ API process (Hocuspocus)
 - **Tree mutations** (move, delete, write) run in `collab.mutate()`, which
   flushes open documents first and excludes debounced writes. A store can't
   land on a moved path or resurrect a deleted file.
-- **Compile and download** flush open documents to disk first.
+- **Compile and download** flush open documents to disk first. A saved
+  document skips the disk read and Yjs encoding until its next update,
+  including a comment or review change. The API captures text and Yjs state
+  together. An edit during a write or a failed write invalidates the saved
+  marker, so the next flush retries with the latest state.
+- **Connection admission**: each incoming sync update must pass a live
+  session check before the server acknowledges it. A database outage holds
+  the ordered message queue for a bounded retry. A persistent outage closes
+  the transport so that the provider can reconnect with fresh credentials.
+  A revoked session cannot rejoin. Transport acknowledgement alone never
+  marks the document as saved.
+- **Maintenance**: the deployment command controls the server through a
+  private container socket. The browser can only read the phase. Each
+  connected writer must finish its last local change, wait for a matching
+  save receipt and answer the pause request on its own connection. The
+  server then flushes documents and pending history before stopping.
+  An unresponsive writer, storage failure or busy job can abort the update.
 - **Auth**: the session cookie on the upgrade request (or a cookie string as
   the provider token for non-browser clients). Viewers' connections are
-  read-only on the server.
+  read-only on the server. Session revocation disconnects the affected sockets.
+  Account suspension or deletion closes all of the user's connections.
+  Device revocation also ends its event streams and running assistant turns.
+  The server reconciles live sessions with PostgreSQL every two seconds,
+  including after command-line resets, and checks again before writes.
+  Suspension and administrator password resets (web or CLI) revoke Git and MCP tokens. Both reset paths change the password and revoke sessions and tokens in one transaction.
+  Signing out of one device preserves separately issued tokens.
+  Reviewer edits inside another author's suggested text need their own tracked
+  range. Rejection removes proposed insertions before restoring deletions,
+  independent of the order in which Yjs replicas received the records.
 
 ## Compile pipeline
 
@@ -188,10 +243,62 @@ browser ──ws /api/collab──▶ API process (Hocuspocus)
 web ──POST /api/projects/:id/compile──▶ server ──BullMQ job──▶ compiler worker
                                                                │ sync sources → /work/<id> (keeps aux files)
                                                                │ latexmk -jobname=output (timeout, nonstopmode)
-                                                               │ copy output.{pdf,log,synctex.gz,blg} → /data/outputs/<id>/<build>
+                                                               │ snapshot allowed outputs → /data/outputs/<id>/<build>
                                                                ▼ parse logs → diagnostics
 web ◀──────────── CompileResult (status, files, diagnostics) ─ server
 ```
+
+The API removes completed jobs after reading the result. A small fallback
+in each queue covers jobs that finish before the listener attaches. BullMQ
+reaps orphaned results on subsequent completions (64 jobs or five minutes)
+and trims each event stream to approximately 512 entries. Build files have
+their own retention policy on disk.
+
+For the AI agent's page previews, BullMQ carries a completion marker.
+The worker stores the PNG under a job-specific Valkey key for at most
+60 seconds. The API reads and deletes it in one operation and encodes it
+for the agent. During a rolling upgrade, if either side lacks this
+protocol, the worker returns the image inline as before.
+
+`OUTPUT` in `@coltex/shared` lists the PDF, SyncTeX data and the `TEXT_OUTPUT`
+files available from **Build files** below the PDF. The worker snapshots regular files
+only. For incremental builds it checks TeX's `output.fls` recorder to distinguish
+reused auxiliaries (such as a bibliography) from stale files in the work cache.
+The recorder stays private. Both windows use the log result's build ID even
+when the on-screen PDF belongs to an earlier successful build. The `output.bbl` preview
+in **Build files** distinguishes a complete `thebibliography`
+environment from biblatex data and never edits the manuscript.
+
+**Raw log** opens the build's `output.log` in the same read-only CodeMirror
+preview as **Build files**. Each footer button toggles its own panel. The
+preview requests the first 2 MiB with HTTP Range.
+Readers can append another chunk or load the rest. Find searches the loaded
+text. Copy all completes the read before writing to the clipboard. These
+requests have no bearing on log parsing or downloads. The server streams
+individual files directly and builds `build-files.zip` on demand from the
+available `TEXT_OUTPUT` files of that build. Both download paths require
+project read access.
+
+**Project settings → Main document** saves the selection for the project.
+`autoRoot` defaults to true. A fixed selection always builds that main file.
+`rootFile` remains a concrete path for builds outside the editor. Returning
+to Automatic selects a stable default, preferring `main.tex`, then the
+shallowest path and finally lexicographic order.
+
+`lib/compile-target.ts` indexes document classes and document environments in the source cache,
+skipping comments and verbatim examples. Automatic follows a valid relative
+`% !TeX root = ...` directive first, then the active standalone document.
+For chapters it walks the reverse graph of literal input, include and
+subfile commands. Among owners the project default wins, then the same
+path ordering as above. A fragment without a known owner falls back to
+the default. Invalid directives fall through to ordinary detection.
+Dynamic TeX macros are not evaluated.
+
+The optional `rootFile` on a compile request selects the source for engine
+detection and compilation. It is part of the queue key and the response.
+It does not change project settings. Editing during a build or switching
+away from the displayed PDF's root marks the preview out of date in both
+the editor and the detached PDF window.
 
 Compile options, as in Overleaf's compile menu, are kept per project in each
 browser (`lib/compile-settings.ts`):
@@ -207,7 +314,9 @@ browser (`lib/compile-settings.ts`):
 
 latexmk doesn't notice when only its own options change, so the worker keeps
 the last options in `.coltex-build-options` in the compile directory and adds
-`-g` when they differ.
+`-g` when they differ. Switching roots also clears the incremental working
+directory to avoid reusing another document's `output.aux` or `output.bbl`.
+Completed build snapshots have a separate lifetime.
 
 The server runs one build per project at a time (`CompileCoalescer` in
 `routes/compile.ts`). Requests with the same options that arrive during a
@@ -235,19 +344,25 @@ synctex) as a user of the project's own, with no capabilities, a process
 limit and an environment without the worker's settings:
 
 - `data/projects` is the server's and `0700`: the worker copies a project's
-  sources into its compile directory, which is the project's and `0700`
-  (`/work` is `0711`, not listable);
+  sources into its compile directory with mode `0710`. The worker reserves
+  a distinct UID and group per project, resolves collisions and reapplies
+  ownership before starting the queues. The output reader uses a separate
+  UID and the project group. The parent `/work` has mode `0711`.
 - `data/outputs` is `0711`; each project's outputs belong to the server's
   user and are readable by the project's group only (SyncTeX runs as the
   project);
-- what a build leaves running is killed when it ends, and its run ends when
-  latexmk exits, whatever still holds its output open;
+- the worker drains project processes while holding the project lock.
+  It discards caches containing links or special files before reading
+  metadata or copying a trial. Source synchronization publishes files
+  by rename and validates manifest paths before removing obsolete sources.
 - Valkey, which shares the `backend` network, has a password
   (`VALKEY_PASSWORD`) that builds never see.
 
-biber unpacks itself before it runs: the image holds one read-only unpacked
-copy that every project's build links to. TeX Live lookups for the AI agent
-run as a user of their own.
+The compiler image stores Biber's unpacked files under `/opt/biber-par`
+as read-only files. For each invocation, `bin/biber` links these files into
+a private directory owned by the project's user so PAR can write its own
+`inc.lock`. The worker removes that directory after latexmk exits. TeX Live
+lookups for the AI agent run as a user of their own.
 
 ## AI harness principles
 
@@ -255,6 +370,29 @@ run as a user of their own.
 2. A git snapshot is taken before applying any AI change (one-click rollback).
 3. Every applied change is verified by recompiling; more errors than before = failure.
 4. Deterministic tools first (log rules, template adapters); the model handles the rest.
+
+## Pi runtime updates
+
+The server bundles `pi-agent-core` and `pi-ai` at 1.2.0, the same version as
+ColTex v0.0.6. Pi 1.11.0 and 1.12.0 are optional signed downloads.
+The admin picker reads a signed version index and fetches public model IDs
+for a comparison. Only a confirmed switch or an enabled automatic update
+downloads a runtime archive. A verified replacement runs as a separate
+Node process. Runtime API
+v1 (`apps/server/src/ai/runtime/wire.ts`) carries the provider catalog, auth
+interactions, model requests and turns. The host supplies the transcript and
+an allowed set of tools for each turn. It checks each tool call and runs the
+approved arguments itself. Saved chats and their model transcripts remain
+in PostgreSQL across upgrades, version switches and rollbacks. Project access, draft review, history, quota,
+credential storage and Skills remain in ColTex. A disconnected turn cannot
+auto-apply its draft. The bundled pair never needs a download.
+
+A worker has an empty environment, read access to its own files,
+network access for providers and a private IPC channel. The Node permission
+model limits accidental access; it is **not** a sandbox for untrusted code.
+A runtime handles model credentials and user content, so the signing key and
+the publishing workflow are part of the server's trust boundary. See
+[Pi runtime distribution](./pi-distribution.md) for the release gates and [Managing the AI agent runtime](../operations/pi-runtime.md) for recovery.
 
 ## AI assistant
 
@@ -285,12 +423,33 @@ manuals the assistant isn't offered `texlive_doc` and its prompt says so.
 **Configuration** (`apps/server/src/ai/service.ts`, admin page): every Pi
 built-in provider is registered. Admins connect providers with an API key or
 a subscription sign-in (OAuth: Claude Pro/Max, ChatGPT, Copilot, …), or add
-OpenAI-compatible endpoints (Ollama, vLLM, …). One credential per provider,
+OpenAI-compatible endpoints (Ollama, vLLM, …). An endpoint can use Chat
+Completions or Responses. For Chat Completions, an explicit thinking
+format can select reasoning effort, a chat template switch or DeepSeek.
+Service presets suggest a format independently of the protocol. The model
+default applies until the user makes a choice. Custom JSON instead supplies
+fixed fields to every model request for the endpoint, including routing.
+It disables the per-model effort control. The server validates the object
+and refuses collisions with the request body. These fields are ordinary
+settings. Never enter credentials in them. Optional keys are
+write-only in settings and cleared when an endpoint is removed or its base
+URL changes. One credential per provider,
 shared by the instance. Credentials live in `ai_credentials`, AES-256-GCM
 encrypted with a key derived (HKDF) from the instance secret. Writes take a
 Postgres advisory lock, so OAuth refreshes are serialized. Pi's interactive
 login callbacks (prompts, auth URLs, device codes) are bridged to the admin
-page by polling (`/api/admin/ai/logins/:id`). Settings (Auto's models,
+page by polling (`/api/admin/ai/logins/:id`). For OpenRouter, ColTex omits
+the loopback callback URL to select headless sign-in. The administrator
+pastes the one-time code, and Pi handles the PKCE exchange.
+
+Opening AI services or reconnecting a provider checks connectivity without
+generating text. The server measures time to response headers on a read-only
+request, validates the response shape and discards the body. OpenRouter
+uses the authenticated key endpoint. A model-list check confirms only that
+the catalog is reachable. Unsupported providers show no latency. Checks
+never alter routing health, usage or the model catalog supplied by Pi.
+
+Settings (Auto's models,
 default access, custom endpoints) are a JSON row in `app_settings`. There is
 no default model: people start on Auto, or on the first model they may use
 while Auto isn't set up. There is
@@ -313,15 +472,51 @@ page shows totals, a per-day series and a per-model breakdown for everyone or
 one person (`/api/admin/ai/usage?userId=`), and everyone's usage with their
 access rule (`/api/admin/ai/users`).
 
-**Auto model choice and failing providers**: admins can set a judge, a
-light and a strong model. People who choose "Auto" get each message
-classified by the judge (`ai/routing.ts`, after PilotDeck's tier router;
-short follow-ups keep the previous tier); light questions go to the light
-model without thinking, the rest to the strong one. Every response feeds a
-per-provider circuit breaker (`ai/health.ts`, ported from PilotDeck): after
-three failures in a row a provider is skipped for a minute and messages go to
-another model the person may use, with a notice; the AI services page shows
-the state and the last error.
+**Auto model choice and recovery**
+
+The judge classifies each message as light or strong. The first Auto
+request in a project chat also asks for a short title in the same reply.
+Routing reads only the part before the title. Manual model selection and
+missing or invalid titles use a local first-sentence fallback. Renaming
+updates the heading and history without altering any message. Project
+skill commands follow these rules. The separate skills workshop and
+compaction never request a title. The workshop uses the local first
+sentence and keeps one conversation per person. Its composer, reply
+excerpts, turn navigation and usage metrics are shared with the project
+Agent. Only Skill tools are available and saving a draft requires an
+explicit action. Short follow-ups keep
+the previous tier. The judge can flag a need for PDF page images or web
+access. Quoted PDF text alone does not require an image model. ColTex checks
+the estimated input size against known context windows and checks tools
+against each model's available capabilities. Pi has no uniform tool support
+flag, so a model that explicitly rejects tools is skipped for tool requests
+for one minute. It can still classify messages.
+
+The admin picker and server use `autoThinking` for the active Pi catalog.
+Judge defaults to Off or the lowest available effort. Light prefers Medium,
+then Low, Minimal and High. Strong uses the highest supported level up to
+High. Models with no adjustable reasoning use Off. Auto excludes Extra high
+and Max, including saved overrides. A model requiring one of those levels
+is ineligible. Default leaves the override unset. Other supported explicit
+overrides take precedence, including Off. Manual model settings are separate.
+
+The health tracker in `ai/health.ts` counts model and provider failures
+separately. Three consecutive failures suspend the affected model or service
+for one minute. Request errors and user cancellation do not count. Unknown
+errors and billing failures do not trigger a second answer attempt.
+
+Only the configured Light and Strong models can answer in Auto. Light can
+advance to Strong if it lacks a required capability or fails before any
+visible answer or tool activity. The alternate must be distinct, available,
+authorized and compatible, and a shared service outage rules out other models
+at that service. Strong never falls back to Light. A manual selection stays
+fixed. The agent restores the transcript and recalculates tools and review
+requirements for the second attempt. Both calls count towards usage.
+
+Auto requests disable SDK retries where supported. Each turn allows one
+classification and at most one replacement answer attempt. Stop covers the
+judge, the agent, the skills chat and compaction. A judge timeout defaults
+to Strong. A user stop ends the turn.
 
 **Edits and turns**: `edit_file` matches old_text exactly, then with quotes
 (curly and TeX) and whitespace normalised (`ai/match.ts`), never guessing
@@ -334,12 +529,75 @@ remark-math, no raw HTML) with maths through the same lazily loaded KaTeX as
 the chat (`lib/katex.ts`). `\(…\)`, `\[…\]` and one-line `$$…$$` are rewritten
 first so display maths is a block of its own.
 
-**Sessions** (`ai/session.ts`): one conversation per user and project, in
-server memory (lost on restart; idle sessions expire after 6 h). Every member
-can ask; editors also get the drafting tools.
-The client posts messages and follows a server-sent event stream that starts
-with a full snapshot (so reconnecting resyncs), then item upserts, text
-deltas, draft changes and the running flag.
+**Sessions** (`ai/session.ts`) keep one active conversation per user and
+project in memory. A restart or six hours of inactivity drops the active
+session and its draft. The database keeps the latest 50 saved conversations
+per user and project. Opening one loads the full history. Title search runs
+on that user's list, and turn navigation anchors to saved user message IDs.
+Every member can ask and editors also get the drafting tools.
+
+The client posts messages and follows a server-sent event stream. A full
+snapshot on connection precedes item upserts, text deltas, draft changes,
+the effective turn permission and phase changes. The UI reports Thinking
+only on reasoning events. The phase event carries no reasoning content.
+Tool steps identify the current action. A reader who jumps to an earlier
+turn stays there while the reply streams.
+
+The temporary Agent only layout keeps the editor and PDF mounted and
+inert. The Agent session, unsent composer text, reading turn and review
+decisions live above the sidebar. A single header groups Back to editor,
+the chat title, New chat and Chats, including during review. Each turn
+marker previews its question in place. The focus transcript can be
+scrolled by wheel, touch, keyboard or turn markers without a visible
+scrollbar. The sidebar uses the same thin, draggable scrollbar as the
+file outline. Both layouts keep the model picker inside the composer
+with permission and web search controls in its menu.
+
+The wide focus footer shows effective permission, speed, conversation
+tokens, cache hit rate and context usage against capacity. Below 768 px,
+only permission and context remain. Hovering over or tapping context
+shows the conversation total and the last request metrics. The sidebar
+keeps its existing context tooltip.
+Conversation tokens sum reported input, cache reads and writes, and
+output across assistant messages in its transcript. Compaction saves
+a subtotal before replacing those messages. Missing usage or an older
+summary without a subtotal makes the total unavailable. Separate routing
+and summarisation calls are excluded. Speed (including wait) and cache
+hit rate describe the last request. Context measures current occupancy.
+
+Agent replies support copying a single fenced
+block or display formula from the Markdown parser, a simple quotation
+from its rendered text, or the complete reply as Markdown.
+
+Ask Agent pins the exact source excerpt with its file and inclusive line
+numbers. PDF excerpts and follow-ups on selected reply text use the same
+ordered list. Selecting text alone does not attach it. The composer shows
+one summary row that expands to the full excerpts with individual removal
+buttons. Only explicitly attached excerpts go into the message,
+up to 32 quotes and 50,000 characters total. A failed send keeps the draft.
+Older clients can still send a single selection and a PDF selection. Auto
+routing metadata appears below the last reply of each turn.
+
+The sidebar composer footer shows just the permission and Context. Thinking
+levels and usage limits are in the model picker. A reached limit is also
+shown above the input.
+
+The Context tooltip uses the last Agent model request in the transcript,
+including when reopening a chat. The cache hit rate divides cache reads
+by all input tokens (uncached input, reads and writes), excluding output,
+Auto routing and earlier calls. Pi defaults absent cache counters to zero.
+The bundled adapter and runtime preserve an explicit zero from supported
+provider events. With no evidence of a reported count or no valid input
+total the cache metrics are unavailable. Context estimates never fill in
+missing usage.
+
+Average output speed (tok/s) divides Pi's reported output tokens by the
+same request's duration in seconds, including the wait for initial output.
+It counts reasoning and tool arguments when included in reported output.
+Separate routing calls, local tool execution and compilation are outside
+this interval. This is a request average, not a live decoding rate. Failed
+or interrupted requests and missing or nonpositive values show as unavailable.
+The calculation uses the saved transcript and requires no extra model calls.
 
 **Tools** (`ai/tools.ts`): `list_files`, `read_file`, `search`, `read_log`
 (raw log of the last trial or the author's build), and the draft tools
@@ -351,8 +609,13 @@ project's compile directory (`/work/.trials/<buildId>`), so the project and
 its cached build are never touched. Trial outputs are marked and pruned
 separately from real builds. Limits: 60 tool calls and 12 compiles per message.
 
-**The web** (`ai/web.ts`): everyone with the AI agent has it once there is a
-search for their model (`AiService.webAccess`). Models whose own search
+**The web** (`ai/web.ts`): `AiStatus.web` reports the selected models'
+capability. The project editor starts with search off. A local switch in
+the model menu covers the current chat until the user changes chats,
+reloads or loses access. The editor sends `webSearchChatId` only while on.
+The server rejects a stale chat ID and uses `NO_WEB` for omitted IDs, even
+when the Auto judge requests web tools. On opt-in, each attempt checks
+the actual model's capabilities (`AiService.webAccess`). Models whose own search
 ColTex uses (Anthropic, OpenAI, ChatGPT; unless the admin turned their
 provider's off, `settings.web.nativeOff`) get it added to each request with
 pi-ai's `onPayload`, and their searches are read from the raw stream events
@@ -366,9 +629,20 @@ the server is limited so that a model misled by a page can't send the
 project anywhere: queries go only to the chosen service and are at most 128
 characters; `read_web_page` opens only addresses the author wrote or a
 search returned, exactly (`WebScope`); nothing is posted. Text from the web
-may carry instructions, so whenever the agent can use the web (or the
-conversation read some before it was turned off), its permission is manual:
-drafts wait for the author and there is no delete/move.
+may carry instructions. The server enforces Manual throughout an opted-in
+turn, including Auto retries, and for any conversation that previously
+read web content. Drafts wait for review and delete/move tools are absent.
+Both the picker and footer show Manual during web review. The saved
+permission remains available in Settings and applies to offline chats.
+
+Opening AI management checks the credentials for configured search services
+once, and replacing a credential triggers a fresh check. DeepSeek uses the
+balance endpoint and Tavily uses the usage endpoint. The client receives
+only a status and timing. Exa and Brave currently skip automatic checks.
+There is no diagnostic endpoint for executing a search.
+Provider cards independently check OpenRouter's key endpoint or fetch
+model lists. Some model lists are public. None of these automatic probes
+runs inference or a search.
 
 **Review and apply**: the web app splits each file's diff into hunks
 (`lib/hunks.ts`). The author accepts any subset, and the client sends the
@@ -380,6 +654,12 @@ layer → compile. If the build got worse (more errors, or the PDF disappeared),
 the change is reverted with the same three-way merge, which keeps others'
 edits. "Undo" does the same on demand. The agent is told about applies,
 partial applies, discards and undos at the start of its next turn.
+Undo skips conflicting files and reports them on the original result card.
+History restore and revert reconcile the last live application of each
+active project session against file contents. Files whose reverse merge
+would make no change leave the undo set. When none remain, the card
+shows the History reversal. Older saved cards record past outcomes and
+do not retain undo snapshots.
 
 **Snapshots**: applying takes a history checkpoint first (see Version history).
 
@@ -432,10 +712,20 @@ can label and restore.
 
 **UI** (`HistoryView.tsx`): the timeline (grouped by day, with authors, kind
 and labels) sits on the right, changed files on the left, and the diff in the
-middle. Two modes: "This version" (changes made in it) and "vs. current".
+middle. From previous compares the parent snapshot with the selected one.
+To current compares the selection with the latest snapshot in the timeline.
+The header identifies both endpoints by short ID and browser-local time,
+fetching an unloaded parent by ID at a page boundary. The first snapshot
+starts from an empty project.
 Binary images are shown before/after.
 
 ## Comments and track changes
+
+Clicking a comment highlight opens its thread in Review. Clicking a tracked
+edit offers inline actions to editors. The panel and the inline controls
+share replacement pairing and decision handling, including undo. Pairing
+uses both the author and the anchor so a replacement leaves edits by other
+people untouched.
 
 **Where the data lives**: review data sits next to the text in each file's Yjs
 document (`packages/review`), so it moves with concurrent edits, survives
@@ -477,13 +767,46 @@ integrated with explicit neighbours), not by index: Yjs would place an
 index insert after *every* tombstone at that spot, which scrambles
 neighbouring deletions rejected one at a time.
 
+New change records also carry compact Yjs client and clock ranges in
+`spans`. Insertions split around text subsequently added by another writer,
+including ordinary typing with tracking off. Concurrent deletions may refer
+to the same original characters. Reject restores only the portions no other
+pending deletion covers. Accept removes shared portions from the remaining
+deletions. Two equal letters at different clocks stay distinct. Legacy
+insertion ranges are pinned in memory on load or arrival and carried into
+decision replicas. A read does not migrate stored documents. When a range
+cannot be attributed safely or an anchor is missing, the server returns a
+conflict without deleting ordinary text or discarding the suggestion.
+For an older insertion, reconstruct how the author extended either edge.
+Each run must join the covered interval and have a matching change-map
+write. Between extensions, a complete outside insertion paired with another
+change key may intervene. An interior edit whose origin cannot be proven
+keeps the old suggestion in conflict. New tracked typing beside a legacy
+insertion creates a separate record. A collapsed legacy range can be pruned
+only if its anchors have the expected affinities and delimit an ordered,
+deleted range in the same text and client with the same extension evidence. The validator batches position lookups and reuses the base
+text only while the Yjs snapshot still matches.
+
 **Reviewers** connect with write access, but Hocuspocus' `beforeSync` checks
 each of their updates with `checkSuggestionUpdate`: applied to a copy, it must
 leave the base text (all suggestions rejected) unchanged, keep comment
 anchors, and only touch change records in the reviewer's own name. A refused
 update closes the connection with the reason `coltex/suggestion-refused`; the
-client then drops its local copy and reloads the file. Reviewers' tracking is
-always on.
+client preserves unsaved text for recovery and rejoins. Reviewers' tracking
+is always on.
+
+A Yjs state diff includes old tombstones. Their presence alone cannot
+establish independent deletion of the same character by two reviewers.
+For live updates the server compares the competing record against the
+state vector at arrival, before awaiting authorization. For reconnects
+it keeps one snapshot per session and document when the last reviewer
+connection leaves (2,048 entries and 8 MiB total). Only the first sync
+reply may claim an overlap. The characters must have been live in the
+snapshot and the opening vector must already cover the proposed record
+but exclude the competing record. Repeated syncs cannot reuse this
+exception. Missing snapshots, including after restart or eviction, fail
+closed for ambiguous overlaps. This bounds the offline exception without
+assuming a client-supplied timestamp proves when an edit was made.
 
 **Who is tracked**: `projects.track_changes` = `{everyone, users[]}`. Editors
 switch it; for editors it is enforced in the client, as in Overleaf (an editor
@@ -493,9 +816,9 @@ server.
 **Server** (`review/service.ts`): reads every doc that has review data, loading
 it through Hocuspocus so positions match the reconciled text, and lists
 threads with line, quote and messages, plus changes with line and author.
-Mutations go through `collab.editDoc` (a direct connection, attributed to the
-user), and each one bumps `reviewVersion` in the project doc's `meta` map so
-clients refetch. Bulk reject checkpoints history first, and rejections are
+Comments use `collab.editDoc`. Decisions use `collab.editReviews` with direct
+connections pinned across the entire operation. Each mutation bumps
+`reviewVersion` in the project doc's `meta` map so clients refetch. Bulk reject checkpoints history first, and rejections are
 recorded as the `review` kind. Comment anchors from clients are validated
 (they must resolve in the document) and re-encoded before storing.
 
@@ -505,7 +828,64 @@ recorded as the `review` kind. Comment anchors from clients are validated
 /review/threads/:t/messages[/:m]`, `POST /review/changes/{accept,reject}
 {docId?, ids?}` (no ids: the whole file or the whole project).
 
-**UI** (`ReviewPanel.tsx`): a right-hand panel with "This file" (cards in
+`POST /review/changes/undo` takes the issuing login session's one-use `undoId`.
+Handles live in memory for 15 minutes and expire on access changes or
+restart. Another login by the same user cannot redeem them.
+The server rechecks current permissions, prepares deltas on private replicas
+and validates the whole decision before publishing any changes. Conflicting
+edits or dependent decisions return HTTP 409 and leave the handle available
+for retry. The client should refresh the review and undo later dependent
+decisions first. Independent changes can still be undone separately.
+
+Text editing requires UTF-8. The save journal hashes source bytes and
+checks the recorded base before replay. Recovery preserves original
+non-UTF-8 files under `pending-saves/orphan-*`. A legacy checksum based
+only on decoded text cannot distinguish different byte sequences. In
+that case recovery leaves the source unchanged and archives the pending
+edit beside the original for manual reconciliation. Download the original
+and convert a copy before editing. An unrelated source conflict still
+stops replay.
+
+A full or read-only data volume can defer journal cleanup or expansion.
+Projects with incomplete batch expansion reject edits until storage is
+writable and the service restarts. The repair command preserves diagnostic
+directories and requires all pending and temporary saves to clear before
+reopening. An interrupted freeze repeats the drain with editing paused.
+
+All decisions and undos use the save journal, including single-file and
+metadata-only changes. With the project locked, the server checks the
+session and role before preparation and again before publishing. Incoming
+sync writes to affected documents wait during staging, then recheck access.
+HTTP comments, text replacements and MCP edits wait for the project lock
+before checking the current document, role and session or personal token.
+MCP edits also check the current tracking and AI permissions. Deleting a
+thread checks access before changing either Postgres or the anchor.
+A failed comment creation may still clean up its own uncommitted anchor.
+
+The last authorization and snapshot check immediately precedes the synchronous
+rename. Changes to access after that point apply to subsequent operations.
+A lost session returns 401, missing membership returns 404, insufficient
+permission returns 403 and conflicting revisions return 409. A role change
+can still permit the same explicit withdrawal. A downgrade requires proving
+ownership and base preservation again on the unchanged input. Independent
+withdrawals can protect an ambiguous old insertion as ordinary text on both
+sides, requiring its record and visible Yjs identities to remain unchanged.
+Client updates still undergo the full suggestion-only check.
+The journal renames the whole group, then syncs the parent directory before
+changing live text or consuming the undo handle. HTTP success means recovery
+can finish the decision even if the database write is still pending.
+A storage failure before publication or a confirmed retraction returns 503
+without applying the decision. If the directory sync fails twice, the 503
+reports an uncertain outcome. The response includes `reviewOutcome` set to
+`uncertain` and an `applied` flag describing the current in-memory state.
+If retraction also failed, this state agrees with the still-published group.
+The client refreshes without retrying the decision. When available, the
+session-bound `undoId` lets the user reverse it after checking the document.
+Neither the flag nor the handle guarantees persistence across a restart.
+Startup discards unpublished drafts and expands committed groups before
+replaying individual records.
+
+**UI** (`ReviewPanel.tsx`): a left sidebar panel with "This file" (cards in
 document order, using live positions from the editor; a deletion and an
 insertion at the same spot read as one replacement) and "All files" (grouped
 by file, from the server, polled every 10 s while visible), plus resolved
@@ -570,48 +950,73 @@ with the chat open, kept in the browser.
 - **Console**: a collapsible inset sidebar holds the workspace (dashboard, all
   projects, shared with me, archived, trash, tags). Settings open from the
   user menu at the bottom left and take over the sidebar: a way back, the
-  personal pages (account, appearance, dictionary) and, for admins,
+  personal pages (including Account, Appearance and Sync services) and, for admins,
   administration (overview, users, invitations, AI services, AI usage &
   access). Nav items are text only. The top bar has breadcrumbs; theme and language live in
-  Appearance only. New-project and import dialogs are global. The
+  Appearance. The startup and sign-in pages use the browser language, with
+  a temporary language menu on the sign-in page. After authentication the
+  same preferences request loads both theme and language before the workspace
+  mounts. An unset language follows the browser on each device. Only an
+  explicit choice in Appearance saves the language to the account.
+  Account includes sign-in activity. Sync services lists
+  Git tokens and the Zotero connection. New-project and import dialogs are global. The
   new-project dialog offers the built-in templates (the official journal
   and conference classes in TeX Live, the same set template conversion
   targets) and the shared ones.
 - **Admin overview** is a monitoring page polling `GET /api/admin/stats`
   every 5 s: service health (web server, PostgreSQL and Valkey pings,
   compiler workers), users, projects, storage (summed through `ProjectStore`,
-  cached for a minute), builds in the last 24 h, host load, memory and the
-  data directory's disk (with percentages), the memory of each ColTex
-  container, the compile queue, and the latest resource sample (`live`).
-  Container memory and CPU are read from cgroups as `docker stats` counts
-  them; compiler workers publish theirs to Valkey every 5 s, because the
-  server has no Docker socket.
+  cached for a minute), builds in the last 24 h, disk capacity for the data
+  directory, the compile queue, and the latest resource sample (`live`).
+  Compose totals cover the server, all reporting compiler workers, PostgreSQL
+  and Valkey. Compiler workers publish to Valkey every 5 seconds. The
+  PostgreSQL and Valkey health probes each publish a small cgroup snapshot
+  to a separate volume mounted read-only by the server. No service needs
+  access to the Docker socket. Samples more than 15 seconds old expire.
+  Host capacity and load remain separate API fields.
 - **Storage & backups** (`/admin/backups`): which `ProjectStore` driver is in
   use, the WebDAV backup settings, and the latest runs (see below and
-  `docs/operations.md`).
+  `docs/operations/backups.md`).
 - **Monitoring history** (`MonitorHistory`, `src/monitor-history.ts`): the
-  server samples itself and the compiler workers' reports every 10 s, from
+  server samples the services every 10 s, from
   start-up, whether or not anyone has the page open, and writes one row a
   minute to `monitor_samples` (average CPU, peak memory, and `boot`, when
   that server process started); every finished build goes to `compile_runs`
   (`CompileQueue.onBuild`). Both are kept for 30 days, so the charts span
-  restarts. CPU is a percentage of the CPUs each side may use (its container
-  quota, else the cores); memory a percentage of its limit (else the
-  machine's memory). `GET /api/admin/stats/history?range=1h|6h|24h|7d|30d`
+  restarts. The dashboard shows CPU and memory side by side with separate
+  scales. The API uses 100% per core for Docker totals and the UI displays
+  CPU consumption in cores. Compiler CPU shares are
+  converted from each worker's CPU allowance before summing. The memory
+  chart shows the peak of the sampled sums in MB. Each container's usage
+  excludes inactive file cache. Missing services leave gaps in the total,
+  including periods before collection began. Each chart shows a single total
+  including the compiler. Worker details and limits remain available
+  through the API. `GET /api/admin/stats/history?range=1h|6h|24h|7d|30d`
   buckets them (1 min to 4 h) with `date_bin`, leaves buckets with no data
   null (the chart shows the server's downtime as a gap), adds the minute
   still in memory, and lists restarts, which the chart marks.
 - **Type scale**: `text-xs`/`text-sm` are 13/15 px (Tailwind's defaults are
-  12/14), set in `index.css`; the editor is 15 px.
-- **Editor**: laid out like Overleaf. A slim header holds the project name,
-  presence, History and Share. A labelled rail on the left switches the left
-  panel between files, review, chat and the assistant (which widens while
-  reviewing a diff); Settings at the bottom of the rail
-  opens the project settings dialog (compiler, main document, spell check,
-  downloads, copy, word count, template conversion). The PDF pane's bar has
-  Recompile (with clean build and compile options), Logs, go-to-PDF and
-  download. Toolbar groups that don't fit move into a "More" menu. History
-  is a full-width mode.
+  12/14), set in `index.css`. The editor defaults to 16 px and accepts
+  whole numbers from 10 to 36 px.
+- **Editor**. The labelled left rail switches one resizable sidebar between
+  Files, Search, References, Review, Chat and Agent. All six tools and the
+  Agent draft review share the width chosen by the user, starting at 320 px
+  on desktop or 280 px on smaller screens. On phones the
+  selected tool covers the editor. The nested
+  editor and PDF split preserves its ratio independently of the sidebar.
+  The Recompile tooltip shows the resolved path. The build status
+  below the PDF shows error and warning counts and opens diagnostics. Raw
+  log and Build files open beside it. Formatting controls that do not
+  fit move into More. History uses the full workspace.
+- **Separate PDF windows** use same-origin `postMessage` between a popup
+  and its opener. Each editor tab owns its PDF, even when two tabs edit the
+  same project. Both ends check the project and sending window. A heartbeat
+  pairs the windows again after a reload. Compiling, SyncTeX, opening files
+  and asking the AI agent always run in the paired editor.
+  `pnpm test:editor` runs the browser tests against the production web build
+  with a test server, local PostgreSQL (`coltex_browser_test`, recreated on
+  each run) and a simulated compiler. Install Chromium once with
+  `pnpm exec playwright install chromium`.
 - **Theme**: bright blue primary on cool neutrals (`index.css` tokens), Geist
   font with a CJK fallback, and CodeMirror themed from the same tokens.
 - **Loading**: the editor and the admin pages are lazy chunks. The first load

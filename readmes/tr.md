@@ -1,7 +1,7 @@
 <h1 align="center">ColTex</h1>
 <p align="center">
-  <strong>Yerleşik bir YZ ajanı olan, kendi sunucunuzda barındırılan, birlikte çalışmaya yönelik bir LaTeX düzenleyicisi.</strong><br>
-  Sizin sunucunuz · Sizin hesaplarınız · Sizin verileriniz · Gerçek zamanlı iş birliği · Açık kaynak (AGPL-3.0)
+  <strong>Yerleşik bir YZ ajanı olan, kendi sunucunuzda barındırılan, birlikte çalışmaya yönelik bir LaTeX düzenleyicisi</strong><br>
+  Makalenizi birlikte gerçek zamanlı olarak yazın, değişiklikleri metin üzerinde tartışın ve sayfa düzenini yandaki PDF’de kontrol edin.
 </p>
 
 <p align="center">
@@ -21,7 +21,7 @@
   <a href="./id.md"><kbd>Bahasa Indonesia</kbd></a>
 </p>
 <p align="center">
-  <a href="#install">Kurulum</a> · <a href="#configure">Yapılandırma</a> · <a href="../CHANGELOG.md">Değişiklik günlüğü</a> · <a href="https://github.com/coltexeditor/coltex/issues">Issues</a>
+  <a href="https://coltexeditor.github.io/tr/">Web sitesi ve demo</a> · <a href="#quick-start">Hızlı başlangıç</a> · <a href="#configure">İş birliği</a> · <a href="https://coltexeditor.github.io/tr/docs/">Kılavuzlar</a> · <a href="../CHANGELOG.md">Değişiklik günlüğü</a> · <a href="https://github.com/coltexeditor/coltex/issues">Issues</a>
 </p>
 <p align="center">
   <a href="https://github.com/coltexeditor/coltex/releases/latest"><img src="https://img.shields.io/github/v/release/coltexeditor/coltex?style=flat-square&amp;color=2563eb" alt="Son sürüm"></a>
@@ -29,154 +29,86 @@
   <a href="https://github.com/coltexeditor/coltex/actions/workflows/ci.yml"><img src="https://github.com/coltexeditor/coltex/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
 </p>
 
+<a id="install"></a>
 <a id="quick-start"></a>
 ## Hızlı başlangıç
 
-Docker yüklü bir Linux veya macOS makinesine (Linux’ta kurulum aracı Docker’ı kurabilir), en az 2 CPU çekirdeğine ve 4 GB belleğe ihtiyacınız var. İmajlar x86-64 ve ARM64 için hazır derlenmiştir.
+Davet aldınız mı? Bağlantıyı tarayıcıda açın. ColTex’i yalnızca sunucuyu yöneten kişinin kurması gerekir.
+
+Standart sürüm için Docker yüklü Linux veya macOS, 2 CPU çekirdeği ve 4 GB bellek gerekir. 20 GB boş alan ayırın.
 
 ```sh
 curl -fsSL https://coltexeditor.github.io/install.sh | bash
 ```
 
-Ardından `http://<sunucu>:3690` adresini açın ve yönetici hesabını oluşturun.
+Dili ve TeX Live sürümünü seçin. Kurulum tamamlandığında terminalde gösterilen adresi açıp yönetici hesabını oluşturun. Uzaktan erişim için HTTPS, Tailscale veya Cloudflare Tunnel kullanın.
 
-<p align="center">
-  <img src="../docs/images/editor.png" alt="ColTex düzenleyicisi: dosyalar, LaTeX kaynağı, derlenmiş PDF ve YZ ajanı" width="900">
-</p>
+Sunucuda `http://localhost:3690` adresini açın. Bağlantı noktasına yerel ağdan da erişilebilir. Erişimi bu bilgisayarla sınırlamak için `.env` dosyasında `COLTEX_BIND=127.0.0.1` ayarını yapıp `coltex start` komutunu çalıştırın. Tünelleri ve ters proxy’leri de devre dışı bırakın.
 
 <a id="why"></a>
-## Neden ColTex?
-
-ColTex; bir araştırma grubu, bir laboratuvar ya da yalnızca kendiniz için, denetiminizdeki bir bilgisayarda çalışan bir Overleaf alternatifidir: laboratuvardaki bir masaüstü bilgisayar, evdeki bir sunucu veya bir bulut makinesi.
-
-- **Her şey sunucunuzda kalır.** Projeler, geçmiş, hesaplar ve derleme işleri asla sunucudan çıkmaz. TeX, internet erişimi olmayan, korumalı bir kapsayıcıda çalışır.
-- **Birlikte yazmak için tasarlandı.** Birden çok kişi aynı dosyayı aynı anda düzenler; yorumlar, değişiklik izleme, sohbet ve sürüm geçmişi de vardır.
-- **Projeniz üzerinde çalışan bir YZ ajanı.** Dosyaları ve derleme günlüğünü okur, değişiklik taslakları hazırlar, bunları deneme amaçlı derler ve size bir fark gösterir. Siz uygulayana kadar hiçbir şey yazılmaz.
-- **Tek komutla kurulum, açılacak bağlantı noktası yok.** Uzaktan erişim için Tailscale ve Cloudflare Tunnel yerleşiktir.
-
 <a id="features"></a>
-## Özellikler
+## Yazım ve kaynakça
 
-### Yazma ve derleme
-- Kaynak düzenleyici (CodeMirror) ve Overleaf’in tablo düzenleyicisi ile şekil iletişim kutusunu içeren görsel düzenleyici, araç çubuğu, simge paleti, ana hat ve içerik haritası.
-- LaTeX tamamlamaları, kod denetimi, denklem önizlemesi, birçok dilde yazım denetimi, sözcük sayısı, proje genelinde ara ve değiştir, Vim veya Emacs tuşları.
-- Tam bir TeX Live üzerinde latexmk ile derler. Motor (pdfLaTeX, XeLaTeX veya LuaLaTeX) belgeye göre seçilir; Çince de dahil (ctex, xeCJK).
-- Ayrı bir pencerede de açılabilen, iki yönlü SyncTeX destekli PDF önizlemesi. Derleme hatalarının altı kaynakta çizilir ve anlaşılır ipuçları verilir.
-- Kaynaklar: `.bib` dosyalarınızdan atıf yapın, girdi eklemek için Crossref ve arXiv’de arayın (veya bir DOI ya da arXiv kimliği yapıştırın) ya da bir Zotero kitaplığını veya koleksiyonunu içe aktarıp eşitli tutun.
+Overleaf’ten bir ZIP dosyası aktarın veya IEEE, ACM, Springer LNCS, Elsevier ve REVTeX dâhil 60 şablondan birini seçin. Dergi değiştirirseniz makaleyi yeni şablona dönüştürebilirsiniz. Makaleyi PDF, kaynak dosyalarını içeren ZIP veya Word belgesi olarak dışa aktarın.
 
-### İş birliği
-- Herkesin imleçleriyle gerçek zamanlı düzenleme, @bahsetmeli yorumlar, değişiklik izleme (kabul etme, reddetme ve bir kararı geri alma), proje sohbeti ve uygulama içi bildirimler.
-- Proje başına roller: sahip, düzenleyici, inceleyici (yalnızca öneriler) ve görüntüleyici.
-- git benzeri sürüm geçmişi: otomatik sürümler, mesajla kaydedilen sürümler ve tek bir sürümün değişikliklerini geri alma.
-- Git erişimi: bir projeyi klonlayın, yerelde üzerinde çalışın ve geri itin (kişisel belirteçler; bu arada tarayıcıda yapılan düzenlemeler birleştirilir).
+- **Düzenleyici** — Kaynak düzenleyici (CodeMirror) ve Overleaf’in tablo düzenleyicisi ile şekil iletişim kutusunu içeren görsel düzenleyici, araç çubuğu, simge paleti, ana hat ve içerik haritası.
+- **Yazım araçları** — LaTeX tamamlamaları, kod denetimi, denklem önizlemesi, birçok dilde yazım denetimi, sözcük sayısı, proje genelinde ara ve değiştir, Vim veya Emacs tuşları.
+- **Gezinme** — Sekmeleri sürükleyerek sıralayın. `Ctrl+P` (Mac’te `⌘P`) tuşlarına basıp 42. satıra gitmek için `main.tex:42`, komut aramak için `>` yazın.
+- **Kaynaklar** — `.bib` dosyalarından atıf yapın, DOI veya arXiv kimliği yapıştırın ya da Crossref ve arXiv’de arayın. Kaynakçayı güncel tutmak için bir Zotero koleksiyonunu eşitleyin.
 
-### YZ ajanı
-- LaTeX, projeniz veya yazınız hakkında soru sorun ya da derleme hatalarını düzeltmesine izin verin. Değişikliklerin taslağını özel bir kopyada hazırlar, deneme amaçlı derler ve bir fark gösterir; tamamını veya bir kısmını siz uygularsınız.
-- Uygulama önce bir sürüm kaydeder ve yeniden derler; derleme kötüleşirse değişiklik otomatik olarak geri alınır.
-- Sağlayıcılar: API anahtarları (Anthropic, OpenAI, DeepSeek, Google, OpenRouter ve diğerleri), abonelik oturumu (Claude Pro/Max, ChatGPT, GitHub Copilot ve diğerleri) veya kendi OpenAI uyumlu sunucunuz (Ollama, vLLM, LM Studio).
-- Otomatik model seçimi (mesaj başına hafif veya güçlü bir model), kişi grupları için erişim, kişi başına kullanım ve günlük, haftalık veya aylık kullanım sınırları.
-- Proje başına kaydedilen sohbetler, ilerledikçe gösterilen bağlam penceresi ve uzun bir sohbeti özetlemek için `/compact`.
-- Skills: ajanın izlediği, tüm projelerinizde geçerli kendi talimatlarınız (Agent Skills biçimi), `/name` ile kullanılır; kendiniz yazın, içe aktarın veya Ayarlar’da YZ ile oluşturun.
-- Claude Code’unkine benzer izinler: YZ ajanının değişiklikleri incelemenizi bekler (Elle), ajan bitirdiğinde uygulanır (Otomatik) ya da ajan dosyaları silip taşıyabilir de (Tam erişim).
-- MCP üzerinden kendi ajanınız (Claude Code, Codex, Cursor…): tüm projeleriniz için tek bir adres, aynı izinlerle (Elle kipinde düzenlemeleri sizin önerileriniz olur).
+## Derleme ve PDF önizlemesi
 
-### Projeler ve yönetim
-- IEEE, ACM, Springer LNCS, Elsevier, REVTeX ve arXiv şablonları ve bir makalenin bir dergi şablonundan diğerine dönüştürülmesi.
-- Overleaf zip içe ve dışa aktarma, bir URL’den veya başka bir projeden bağlanan dosyalar, etiketler, arşiv ve çöp kutusu.
-- Herkese açık kayıt yok: hesaplar davet bağlantılarından gelir. Bir sistem yöneticisi ve her biri davet ettiği ekibi yöneten yöneticiler.
-- İzleme, WebDAV yedekleri (isteğe bağlı şifreli), yerel veya S3 uyumlu depolama, açık ve koyu temalar ve 14 dilde arayüz (İngilizce, Çince, Japonca, Korece, İspanyolca, Fransızca, Almanca, Portekizce, İtalyanca, Rusça, Türkçe, Vietnamca ve Endonezce).
-- Hesap güvenliği: kimlik doğrulama uygulamasıyla iki adımlı doğrulama, her adresin konumunu (sunucuda bulunur) gösteren oturum açma kaydı ve tanımadık adreslerden gelen başarısız denemeler sürünce hesabı kilitleyen parola tahmini koruması; hepsi üçüncü taraf hizmeti olmadan.
-
-<a id="install"></a>
-## Kurulum
-
-İndirme yarıda kesilirse (`curl: (35) Recv failure: Connection reset by peer`, GitHub’a erişmek zor olduğunda sık görülür) komutu yeniden çalıştırın.
-
-Kurulum aracı dili ve TeX Live sürümünü (edition) sorar (ok tuşlarıyla), en son sürümü `~/coltex` içine alır, hazır imajları bir ilerleme çubuğuyla indirir, ColTex’i başlatır ve açılacak adresleri yazdırır. Çıktının tamamı `~/coltex/install.log` dosyasına gider. Ardından `http://<server>:3690` adresini açın ve yönetici hesabını oluşturun. Tailscale veya Cloudflare Tunnel üzerinden uzaktan erişim daha sonra **Ayarlar → Ağ** bölümünden açılır.
-
-İlk başlatma TeX Live’ı indirir. Bir sürüm seçin:
-
-| Sürüm | İndirme | Disk (tüm ColTex) | Gereken boş alan |
-| --- | --- | --- | --- |
-| **standard** (varsayılan) | yaklaşık 3 GB | yaklaşık 12 GB | 20 GB |
-| **full** (`--edition full`) | yaklaşık 8 GB | yaklaşık 23 GB | 35 GB |
-
-İkisinde de TeX Live’ın tüm paketleri vardır ve aynı belgeleri derler; YZ ajanı ikisiyle de çalışır. standard sürümünde paket kılavuzları yoktur; full sürümü kılavuzları ve kaynakları ekler, YZ ajanı bunları da okuyabilir.
-
-`--edition` ve `--lang` soruları yanıtlar ya da terminal olmayan yerlerde onların yerini alır. `--domain`, `--tailscale` ve Cloudflare seçenekleri, betikle yapılan kurulumlarda uzaktan erişimi kurulum sırasında ayarlar. Seçenekleri `bash -s --` sonrasına ekleyin:
-
-| Seçenek | |
-| --- | --- |
-| `--domain tex.example.org` | Kendi alan adı olan bir sunucu için, birlikte gelen Caddy üzerinden HTTPS. Alan adını sunucuya yönlendirin ve 80 ile 443 numaralı bağlantı noktalarını açın |
-| `--tailscale` | ColTex’i tailnet’inize ekler: bir oturum açma bağlantısı ve bir QR kodu yazdırır |
-| `--cloudflare-token TOKEN` | Kendi alan adınız için oluşturduğunuz bir Cloudflare tünelini bağlar |
-| `--cloudflare-quick` | Denemek için geçici, genel bir `trycloudflare.com` adresi |
-| `--edition full` | Tam (full) TeX Live sürümü |
-| `--lang LANG` | Kurulum aracının, `coltex` komutunun ve kurulum sayfasının dili: `en`, `zh-CN`, `zh-TW`, `ja`, `ko`, `es`, `fr`, `de`, `pt-BR`, `it`, `ru`, `tr`, `vi` veya `id` (verilmezse sorulur) |
-| `--port 3690` | Başka bir bağlantı noktası |
-| `--version v0.0.1` | Belirli bir sürüm (geliştirme dalı için `main`) |
-| `--build` | İmajları indirmek yerine bu makinede kaynaklardan derler |
-| `--images REGISTRY` | İmajların nereden indirileceği: `aliyun` (Alibaba Cloud’daki aynı imajlar), `ghcr` (`ghcr.io/coltexeditor`) ya da başka bir ghcr.io aynası. Verilmezse kurulum programı ikisinden buradan daha hızlı yanıt vereni kullanır (Docker’ın `registry-mirrors` ayarı ghcr.io için değil, yalnızca Docker Hub için geçerlidir) |
-
-İnternetten erişilebilen bir sunucuda düz `http://` üzerinden oturum açmayın: `--domain`, Tailscale veya bir Cloudflare tüneli kullanın.
-
-### Yönetme ve güncelleme
-
-```sh
-coltex status          # running? at which address
-coltex logs            # the server's log (coltex logs compiler for the compiler)
-coltex update          # to the latest release; your settings and data stay
-coltex version
-coltex edition full    # switch the TeX Live edition
-coltex tailscale up    # or: coltex cloudflare quick | token
-coltex stop | start
-coltex reset           # delete all data and start again from the setup page (asks first)
-coltex uninstall       # remove ColTex from this machine: containers, data, images, this folder (asks first)
-```
+- **Proje ayarları** — Bir bölümü açtığınızda ColTex onu içeren ana belgeyi bulur. Ana belgeyi proje ayarlarından da sabitleyebilirsiniz.
+- **Derleyici** — Tam bir TeX Live üzerinde latexmk ile derler. Motor (pdfLaTeX, XeLaTeX veya LuaLaTeX) belgeye göre seçilir. Çince belgeler de desteklenir (ctex, xeCJK).
+- **Kaynak ve PDF** — Ayrı bir pencerede de açılabilen, iki yönlü SyncTeX destekli PDF önizlemesi. Derleme hatalarının altı kaynakta çizilir ve anlaşılır ipuçları verilir.
+- **PDF** — PDF’de arama yapın, yakınlaştırın veya iki sayfayı yan yana okuyun. Derleme durumuna tıklayarak hataları, uyarıları ve tam günlüğü görüntüleyin ya da `output.bbl` gibi dosyaları indirin.
 
 <a id="configure"></a>
-## Yapılandırma
+## İş birliği
 
-Her şey tarayıcıda, kullanıcı menüsündeki **Ayarlar** altında ayarlanır:
+Diğer yazarların imleçlerini izleyin, yorumlarda veya proje sohbetinde tartışın, önerileri kabul veya reddedin. Geçmişteki sürümleri karşılaştırın.
 
-1. **Kullanıcıları yönet** ve **Davetler**: kişileri bağlantılarla davet edin (her biri bir kez çalışır, isteğe bağlı olarak tek bir e-posta için).
-2. **YZ hizmetleri**: bir sağlayıcı bağlayın. Ardından **YZ kullanımı ve erişimi** bölümünde kişileri onu kullanabilen bir gruba ekleyin. Grup olmadan sistem yöneticisi dışında kimse YZ ajanını kullanamaz.
-3. **Ağ**: ColTex’e erişilen adresler, Tailscale ve Cloudflare Tunnel.
-4. **Depolama ve yedekler**: bir WebDAV klasörüne (Nextcloud, bir NAS…) günlük veya haftalık yedekler.
+- **Davetler** — Yönetici her yeni üye için tek kullanımlık bir bağlantı oluşturur. Ekip yöneticileri davet ettikleri kişileri yönetir.
+- **Gruplar** — Laboratuvar bir tez şablonunu grupla paylaşabilir. Her öğrenci bu şablondan ayrı bir proje oluşturur. Ortak bir makaleyi aynı grupla paylaştığınızda yeni üyeler bu projede grubun rolünü devralır.
+- **Paylaş** — Ortak yazarlara düzenleme yetkisi verin ve bir meslektaşınızı incelemeye davet edin. İnceleyenler yorum yazıp değişiklik önerebilir. Hangi önerilerin uygulanacağına editörler karar verir.
+- **Geçmiş** — Göndermeden önce açıklama ekleyerek bir sürüm kaydedin. Geçmişte tek bir sürümün değişikliklerini geri alırken daha sonraki çakışmayan düzenlemeleri koruyabilirsiniz.
+- **Git** — Projeyi kişisel bir erişim belirteciyle klonlayıp yerel olarak düzenleyin. Tarayıcıda değişiklik yapıldıysa `main` dalına göndermeden önce bu değişiklikleri çekin.
+- **Kaydetme ve kurtarma** — Sunucunun değişiklikleri kaydettiğini kontrol edin. Bağlantı kesilirse tarayıcı yerel bir kopya tutabilir.
+- **Depolama ve yedekler** — bir WebDAV klasörüne (Nextcloud, bir NAS…) günlük veya haftalık yedekler.
+- **Bakım** — ColTex CLI ile hizmetleri denetleyebilir, yarım kalan güncellemeleri sürdürebilir ve başlatma sorunlarını inceleyebilirsiniz.
 
-Yardım belgeleri yerleşiktir: kullanıcı menüsünde **Yardım belgeleri**. Sunucu işlemleri (ortam değişkenleri, S3, bir yedeği geri yükleme) [docs/operations.md](../docs/operations.md) dosyasındadır (İngilizce).
+## YZ ajanı
 
-<a id="development"></a>
-## Geliştirme
+Kaynakta veya PDF’de metin seçip YZ ajanından düzenlemesini isteyin. Elle onay modunda ajan, incelemenizden önce özel bir taslakta deneme derlemesi yapar. Ajan, derleme günlüğünden hataların nedenini de araştırabilir.
 
-Node 24 veya daha yenisi, pnpm 11 ve Docker.
+- **Sohbetler** — Bir soruda birkaç alıntı kullanın veya yanıtın bir bölümünü seçip yeni bir soru sorun. Sohbetleri arayın, istediğiniz soruya atlayın, tam ekrana geçin, bağlam kullanımını izleyin ve `/compact` ile uzun sohbetleri özetleyin.
+- **İzinler** — Elle onay modunda son değişiklikleri veya bekleyenlerin tümünü görüp seçtiklerinizi uygulayın. Otomatik mod yanıt bitince taslağı uygular. Tam erişim ayrıca dosyaları hemen silmeye, taşımaya ve yeniden adlandırmaya izin verir.
+- **Derleme denetimi** — Uygulama önce bir sürüm kaydeder ve yeniden derler. Derleme kötüleşirse değişiklik otomatik olarak geri alınır.
+- **Skill** — Ekibin yazım kurallarını bir skill olarak kaydedip her projede `/lab-style` ile çağırın.
+- **YZ hizmetleri** — Yönetici modelleri API anahtarı veya desteklenen bir abonelik ile bağlayabilir. Kendi sunucunuzda Ollama veya vLLM de kullanabilirsiniz.
+- **Model seçimi** — Otomatik model seçiminde Judge her isteği Light veya Strong modeline yönlendirir. Yönetici her rolün akıl yürütme düzeyini ayarlar ve denenmiş [Pi çalışma zamanı sürümleri](../docs/i18n/tr/operations/pi-runtime.md) arasında geçiş yapabilir.
+- **YZ grupları** — Model erişimini gruba göre yönetin, kişi başına kullanımı izleyin ve günlük, haftalık veya aylık sınırlar belirleyin.
+- **MCP** — Sınırlı yetkilere sahip bir erişim belirteciyle Codex, Claude Code veya Cursor bağlayın. Manuel modda mevcut dosyalardaki düzenlemeler değişiklik önerisi olarak görünür.
 
-```sh
-pnpm install
-cp .env.example .env
-pnpm infra:up        # Postgres, Valkey and the TeX Live compiler in Docker
-pnpm dev             # API on :3000, web app on http://localhost:5173
-pnpm -r typecheck
-pnpm -r test         # the server tests need Postgres from infra:up
-```
+Web araması varsayılan olarak kapalıdır. Geçerli sohbette açıldığında elle onay gerekir. Sohbette web içeriği kullanıldıysa aramayı kapatsanız bile bu koşul sürer.
 
-| Yol | |
-| --- | --- |
-| `apps/web` | Web uygulaması: React, CodeMirror 6, PDF.js |
-| `apps/server` | API: Fastify, hesaplar, projeler, gerçek zamanlı iş birliği, YZ ajanı |
-| `services/compiler` | Bir TeX Live kapsayıcısındaki derleme işçisi |
-| `packages/*` | Ortak şemalar, günlük ayrıştırıcı, LaTeX dil desteği, inceleme verileri ve şablon dönüştürme |
+Projeler ve geçmiş sunucunuzda saklanır. TeX ağ erişimi olmayan bir kapsayıcıda çalışır. Harici YZ sağlayıcılarına istemler ve ilgili proje içeriği, arama hizmetlerine ise sorgular gönderilebilir.
 
-Tasarım [docs/architecture.md](../docs/architecture.md) dosyasında anlatılmaktadır (İngilizce).
+<a id="guides"></a>
+## Kılavuzlar
+
+[Çevrimiçi belgeleri web sitemizden okuyun](https://coltexeditor.github.io/tr/docs/). Kullandığınız sürüm için profil menüsünden **Yardım belgeleri** bölümünü açın.
+
+[Yazım ve inceleme](../docs/i18n/tr/guides/writing.md) · [Ekip ayarları](../docs/i18n/tr/guides/teams.md) · [Çalıştırma ve bakım](../docs/i18n/tr/guides/maintenance.md) · [Tüm belgeler](../docs/i18n/tr/README.md) · [Kaynaktan derleme (EN)](../docs/develop/building.md)
 
 <a id="acknowledgements"></a>
 ## Teşekkürler
 
-- [Overleaf](https://github.com/overleaf/overleaf) (AGPL-3.0): ColTex onun günlük ayrıştırıcısını ve ipuçlarını, LaTeX dil desteğini, görsel düzenleyicisini, tablo düzenleyicisini, yazım denetimini ve sözcük sayımını aktarır. Aktarılan her dosya [NOTICE](../NOTICE) içinde listelenmiştir.
-- [Pi](https://github.com/earendil-works) (`pi-ai`, `pi-agent-core`): YZ ajanının arkasındaki model sağlayıcıları ve ajan döngüsü.
-- [PilotDeck](https://github.com/OpenBMB/PilotDeck) (AGPL-3.0): sağlayıcı sağlığı takibi ve otomatik model seçimi ondan uyarlanmıştır.
+- [Overleaf](https://github.com/overleaf/overleaf) (AGPL-3.0) — ColTex onun günlük ayrıştırıcısını ve ipuçlarını, LaTeX dil desteğini, görsel düzenleyicisini, tablo düzenleyicisini, yazım denetimini ve sözcük sayımını aktarır. Aktarılan her dosya [NOTICE](../NOTICE) içinde listelenmiştir.
+- [Pi](https://github.com/earendil-works/pi) (`pi-ai`, `pi-agent-core`) — YZ ajanının arkasındaki model sağlayıcıları ve ajan döngüsü.
+- [PilotDeck](https://github.com/OpenBMB/PilotDeck) (AGPL-3.0) — sağlayıcı sağlığı takibi ve otomatik model seçimi ondan uyarlanmıştır.
 - [Yjs](https://github.com/yjs/yjs) ve [Hocuspocus](https://github.com/ueberdosis/hocuspocus), [CodeMirror](https://codemirror.net), [PDF.js](https://mozilla.github.io/pdf.js/), [better-auth](https://www.better-auth.com), [shadcn/ui](https://ui.shadcn.com), [TeX Live](https://tug.org/texlive/).
-- [Lobe Icons](https://github.com/lobehub/lobe-icons) (MIT): sağlayıcı logoları. Ticari markalar sahiplerine aittir ve yalnızca hizmeti tanımlar.
+- [Lobe Icons](https://github.com/lobehub/lobe-icons) (MIT) — sağlayıcı logoları. Ticari markalar sahiplerine aittir ve yalnızca hizmeti tanımlar.
 
 <a id="license"></a>
 ## Lisans

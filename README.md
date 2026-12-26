@@ -1,7 +1,11 @@
+<p align="center">
+  <a href="https://coltexeditor.github.io/"><img src="./docs/images/coltex-social.png" alt="ColTex with the Agent panel, LaTeX source and a compiled PDF showing two paths of gradient descent." width="1000"></a>
+</p>
+
 <h1 align="center">ColTex</h1>
 <p align="center">
-  <strong>A self-hosted collaborative LaTeX editor with a built-in AI agent.</strong><br>
-  Your server · Your accounts · Your data · Real-time collaboration · Open source (AGPL-3.0)
+  <strong>A self-hosted collaborative LaTeX editor with a built-in AI agent</strong><br>
+  Write together in real time, discuss edits in the manuscript and check the layout in the PDF alongside it.
 </p>
 
 <p align="center">
@@ -21,7 +25,7 @@
   <a href="./readmes/id.md"><kbd>Bahasa Indonesia</kbd></a>
 </p>
 <p align="center">
-  <a href="#install">Install</a> · <a href="#configure">Configure</a> · <a href="./CHANGELOG.md">Changelog</a> · <a href="https://github.com/coltexeditor/coltex/issues">Issues</a>
+  <a href="https://coltexeditor.github.io/">Website &amp; demo</a> · <a href="#quick-start">Quick start</a> · <a href="#configure">Collaboration</a> · <a href="https://coltexeditor.github.io/docs/">Guides</a> · <a href="./CHANGELOG.md">Changelog</a> · <a href="https://github.com/coltexeditor/coltex/issues">Issues</a>
 </p>
 <p align="center">
   <a href="https://github.com/coltexeditor/coltex/releases/latest"><img src="https://img.shields.io/github/v/release/coltexeditor/coltex?style=flat-square&amp;color=2563eb" alt="Latest release"></a>
@@ -29,154 +33,86 @@
   <a href="https://github.com/coltexeditor/coltex/actions/workflows/ci.yml"><img src="https://github.com/coltexeditor/coltex/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
 </p>
 
+<a id="install"></a>
 <a id="quick-start"></a>
 ## Quick start
 
-You need a Linux or macOS machine with Docker (on Linux the installer can set it up), at least 2 CPU cores and 4 GB of memory. The images are prebuilt for x86-64 and ARM64.
+Already invited? Open your invitation link in a browser. Only the host needs to install ColTex.
+
+To host ColTex, use Linux or macOS with Docker, 2 CPU cores and 4 GB of memory. Allow 20 GB of free space for the standard edition.
 
 ```sh
 curl -fsSL https://coltexeditor.github.io/install.sh | bash
 ```
 
-Then open `http://<server>:3690` and create the administrator account.
+Choose a language and TeX Live edition. When installation finishes, open the address shown in the terminal to create the administrator account. For remote access, use HTTPS, Tailscale or Cloudflare Tunnel.
 
-<p align="center">
-  <img src="./docs/images/editor.png" alt="The ColTex editor: files, the LaTeX source, the compiled PDF and the AI agent" width="900">
-</p>
+Open `http://localhost:3690` on the host. Docker may also expose this port to the LAN. For local access only, set `COLTEX_BIND=127.0.0.1` in `.env` and run `coltex start`. Disable any tunnels and reverse proxies too.
 
 <a id="why"></a>
-## Why ColTex?
-
-ColTex is an alternative to Overleaf for a research group, a lab or just yourself, running on a computer you control: a desktop in the lab, a home server or a cloud machine.
-
-- **Everything stays on your server.** Projects, history, accounts and compile jobs never leave it. TeX runs in a sandboxed container without internet access.
-- **Built for writing together.** Several people edit the same file at once, with comments, track changes, chat and version history.
-- **An AI agent that works on your project.** It reads the files and the compile log, drafts changes, test-compiles them, and shows you a diff. Nothing is written until you apply it.
-- **One command to install, no ports to open.** Tailscale and Cloudflare Tunnel are built in for remote access.
-
 <a id="features"></a>
-## Features
+## Writing and references
 
-### Writing and compiling
-- Source editor (CodeMirror) and a visual editor with Overleaf's table editor and figure dialog, toolbar, symbol palette, outline and breadcrumbs.
-- LaTeX completions, a code check, equation preview, spell checking in many languages, word count, project-wide search and replace, and Vim or Emacs keys.
-- Compiles with latexmk on a complete TeX Live. The engine (pdfLaTeX, XeLaTeX or LuaLaTeX) is picked from the document, Chinese included (ctex, xeCJK).
-- PDF preview with SyncTeX in both directions, also in a separate window. Compile errors are underlined in the source, with plain-language hints.
-- References: cite from your `.bib` files, search Crossref and arXiv (or paste a DOI or arXiv id) to add entries, or import a Zotero library or collection and keep it in sync.
+Import an Overleaf ZIP or start with one of 60 templates, including IEEE, ACM, Springer LNCS, Elsevier and REVTeX. If you change journals, convert the manuscript to the new template. Export the paper as a PDF, source ZIP or Word document.
 
-### Collaboration
-- Real-time editing with everyone's cursors, comments with @mentions, track changes (accept, reject, and undo a decision), project chat and in-app notifications.
-- Roles per project: owner, editor, reviewer (suggestions only) and viewer.
-- Version history like git: automatic versions, versions saved with a message, and undoing one version's changes.
-- Git access: clone a project, work on it locally and push back (personal tokens; edits made in the browser meanwhile are merged).
+- **Editing** — Edit LaTeX in CodeMirror or use the visual editor to insert figures and edit tables. Navigate long documents with the outline and breadcrumbs.
+- **Writing tools** — Preview equations, complete LaTeX commands, check spelling and count words. Search and replace across the project. Vim and Emacs key bindings are available.
+- **Navigation** — Drag tabs to reorder files. Press `Ctrl+P` (`⌘P` on Mac) and enter `main.tex:42` to jump to a line, or `>` to find a command.
+- **References** — Cite entries from a project’s `.bib` files, look up a DOI or arXiv ID, or search Crossref and arXiv. Import a Zotero collection and click **Refresh from Zotero** to pull in changes.
 
-### AI agent
-- Ask about LaTeX, your project or your writing, or let it fix compile errors. It drafts changes in a private copy, test-compiles them and shows a diff; you apply all or part of it.
-- Applying saves a version first and recompiles; if the build gets worse, the change is rolled back automatically.
-- Providers: API keys (Anthropic, OpenAI, DeepSeek, Google, OpenRouter and more), subscription sign-in (Claude Pro/Max, ChatGPT, GitHub Copilot and more), or your own OpenAI-compatible server (Ollama, vLLM, LM Studio).
-- Automatic model choice (a light or a strong model per message), access per group of people, usage per person, and usage limits per day, week or month.
-- Saved chats per project, the context window shown as you go, and `/compact` to summarise a long chat.
-- Skills: your own instructions (Agent Skills format) that the agent follows in all your projects, used with `/name`; write them yourself, import them, or create them with the AI in Settings.
-- Permissions like Claude Code's: the AI agent's changes wait for your review (Manual), apply when it finishes (Auto), or it may also delete and move files (Full access).
-- Your own agent (Claude Code, Codex, Cursor…) over MCP: one address for all your projects, with the same permissions (in Manual its edits become your suggestions).
+## Compilation and PDF preview
 
-### Projects and administration
-- Templates for IEEE, ACM, Springer LNCS, Elsevier, REVTeX and arXiv, and conversion of a paper from one journal template to another.
-- Overleaf zip import and export, files linked from a URL or another project, tags, archive and trash.
-- No public sign-up: accounts come from invitation links. One system administrator, and admins who each manage the team they invited.
-- Monitoring, WebDAV backups (optionally encrypted), local or S3-compatible storage, light and dark themes, and an interface in 14 languages (English, Chinese, Japanese, Korean, Spanish, French, German, Portuguese, Italian, Russian, Turkish, Vietnamese and Indonesian).
-- Account security: two-step verification with an authenticator app, a record of sign-ins with each address's place (looked up on the server), and protection against password guessing that locks an account for unfamiliar addresses, all without third-party services.
-
-<a id="install"></a>
-## Install
-
-If the download is cut off (`curl: (35) Recv failure: Connection reset by peer`, common when GitHub is hard to reach), run the command again.
-
-It asks for the language and the TeX Live edition (arrow keys), gets the latest release into `~/coltex`, downloads the prebuilt images with a progress bar, starts ColTex, and prints the addresses to open. The full output goes to `~/coltex/install.log`. Then open `http://<server>:3690` and create the administrator account. Remote access through Tailscale or Cloudflare Tunnel is turned on afterwards in **Settings → Network**.
-
-The first start downloads TeX Live. Choose an edition:
-
-| Edition | Download | Disk (all of ColTex) | Free space to have |
-| --- | --- | --- | --- |
-| **standard** (default) | about 3 GB | about 12 GB | 20 GB |
-| **full** (`--edition full`) | about 8 GB | about 23 GB | 35 GB |
-
-Both have every TeX Live package and compile the same documents, and the AI agent works with either. The standard edition leaves out the packages' manuals; the full edition adds the manuals and sources, which the AI agent can also read.
-
-`--edition` and `--lang` answer the questions, or replace them where there is no terminal. `--domain`, `--tailscale` and the Cloudflare options set up remote access during the install, for scripted installs. Add options after `bash -s --`:
-
-| Option | |
-| --- | --- |
-| `--domain tex.example.org` | HTTPS for a server with its own domain, through the bundled Caddy. Point the domain at the server and open ports 80 and 443 |
-| `--tailscale` | Put ColTex on your tailnet: prints a sign-in link and a QR code |
-| `--cloudflare-token TOKEN` | Connect a Cloudflare tunnel you created for your own domain |
-| `--cloudflare-quick` | A temporary public `trycloudflare.com` address, for trying it out |
-| `--edition full` | The full TeX Live edition |
-| `--lang LANG` | The language of the installer, `coltex` and the setup page: `en`, `zh-CN`, `zh-TW`, `ja`, `ko`, `es`, `fr`, `de`, `pt-BR`, `it`, `ru`, `tr`, `vi` or `id` (asked when not given) |
-| `--port 3690` | Another port |
-| `--version v0.0.1` | A specific release (`main` for the development branch) |
-| `--build` | Build the images from the sources on this machine instead of downloading them |
-| `--images REGISTRY` | Where to download the images from: `aliyun` (the same images on Alibaba Cloud), `ghcr` (`ghcr.io/coltexeditor`) or another mirror of ghcr.io. Without it, the installer uses whichever of the two answers faster from here (Docker's `registry-mirrors` only applies to Docker Hub, not to ghcr.io) |
-
-On a server reachable from the internet, don't sign in over plain `http://`: use `--domain`, Tailscale or a Cloudflare tunnel.
-
-### Manage and update
-
-```sh
-coltex status          # running? at which address
-coltex logs            # the server's log (coltex logs compiler for the compiler)
-coltex update          # to the latest release; your settings and data stay
-coltex version
-coltex edition full    # switch the TeX Live edition
-coltex tailscale up    # or: coltex cloudflare quick | token
-coltex stop | start
-coltex reset           # delete all data and start again from the setup page (asks first)
-coltex uninstall       # remove ColTex from this machine: containers, data, images, this folder (asks first)
-```
+- **Project settings** — ColTex detects the main document for the chapter you are editing. Choose a specific file to compile it every time.
+- **Compiler** — ColTex picks pdfLaTeX, XeLaTeX or LuaLaTeX from the document and runs latexmk with TeX Live. You can override the engine in project settings.
+- **Source and PDF** — Use SyncTeX to find a passage in the PDF or double-click the PDF to return to the source. Open the PDF in a separate window to review it on a second screen.
+- **PDF** — Search the PDF, adjust the zoom or view two pages side by side. Click the build status to inspect errors and warnings, read the raw log or download build files such as `output.bbl`.
 
 <a id="configure"></a>
-## Configure
+## Collaboration
 
-Everything is set in the browser, under **Settings** in the user menu:
+Follow your co-authors’ cursors as they type. Comment on a passage to keep the discussion next to the text, or use project chat to talk about the paper as a whole.
 
-1. **Manage users and Invitations**: invite people with links (each works once, optionally for one email).
-2. **AI services**: connect a provider. Then, in **AI usage & access**, put people in a group that may use it. Without a group nobody but the system administrator gets the AI agent.
-3. **Network**: the addresses ColTex is reached at, and Tailscale and Cloudflare Tunnel.
-4. **Storage & backups**: daily or weekly backups to a WebDAV folder (Nextcloud, a NAS…).
+- **Invitations** — Administrators invite new members with single-use links. Team admins manage the people they invite.
+- **Groups** — A lab can share a thesis template with its group. Each student starts an independent project from it. Share a paper with the same group and new members inherit the group’s role on that paper.
+- **Project roles** — Give co-authors edit access and invite a colleague as a reviewer. The reviewer can suggest revisions for the authors to accept or reject. Viewers can read and comment.
+- **History** — Save a version before submission. Compare it with the revised paper or undo a single revision while keeping later edits that do not conflict.
+- **Git** — Clone the project with a personal token and edit locally. If someone has edited the project in the browser, pull their changes before pushing to `main`.
+- **Saving and recovery** — Check that the server has saved your edits. If the connection drops, your browser may keep a recovery copy.
+- **Storage & backups** — Schedule daily or weekly backups to a WebDAV folder on Nextcloud or a NAS.
+- **Maintenance** — Use the ColTex CLI to check services, recover interrupted updates and diagnose startup failures.
 
-The help documentation is built in: **Help documentation** in the user menu. Server operations (environment variables, S3, restoring a backup) are in [docs/operations.md](docs/operations.md).
+## AI agent
 
-<a id="development"></a>
-## Develop
+Select passages in the source or PDF and ask the AI agent to revise them. It can also use the build log to diagnose errors. In Manual mode, it compiles a private draft for you to review.
 
-Node 24 or newer, pnpm 11 and Docker.
+- **Conversations** — Quote several passages in one question or select part of a reply to follow up. Search saved chats, jump to a turn or open the chat full screen. Check context usage and summarise a long chat with `/compact`.
+- **Permissions** — In Manual mode, switch between the latest edits and all pending changes and apply just the ones you want. Auto applies the draft when the reply ends. Full access also allows immediate deletion, moves and renames.
+- **Build checks** — ColTex saves a version before applying a draft and compiles again afterwards. If the error count rises or the PDF disappears, ColTex rolls back the edits it can safely undo.
+- **Skills** — Save your lab’s writing conventions as a Skill called `lab-style`. Run `/lab-style` in any project.
+- **Models** — Connect a provider using an API key or a supported subscription, or use your own Ollama or vLLM server.
+- **Model selection** — In Auto, Judge routes each request to Light or Strong. Administrators set reasoning levels per role and can switch between tested [Pi runtimes](./docs/operations/pi-runtime.md).
+- **AI groups** — Choose which models each group can use, check usage per person and set daily, weekly or monthly limits independently of project access.
+- **MCP** — Connect Codex, Claude Code or Cursor with a scoped token. In Manual mode, edits to existing files appear as tracked suggestions.
 
-```sh
-pnpm install
-cp .env.example .env
-pnpm infra:up        # Postgres, Valkey and the TeX Live compiler in Docker
-pnpm dev             # API on :3000, web app on http://localhost:5173
-pnpm -r typecheck
-pnpm -r test         # the server tests need Postgres from infra:up
-```
+Web search is off by default. Enable it for the current chat. Manual review is required while search is on and remains required if the chat has used web content.
 
-| Path | |
-| --- | --- |
-| `apps/web` | The web app: React, CodeMirror 6, PDF.js |
-| `apps/server` | The API: Fastify, accounts, projects, real-time collaboration, the AI agent |
-| `services/compiler` | The compile worker in a TeX Live container |
-| `packages/*` | Shared schemas, the log parser, LaTeX language support, review data and template conversion |
+Your server stores projects and history. TeX runs in an isolated container without network access. External AI providers can receive prompts and relevant project content. Search services receive queries.
 
-The design is described in [docs/architecture.md](docs/architecture.md).
+<a id="guides"></a>
+## Guides
+
+[Read online documentation from our website](https://coltexeditor.github.io/docs/), or open **Help documentation** from your avatar menu for the version you use.
+
+[Writing and review](./docs/guides/writing.md) · [Team settings](./docs/guides/teams.md) · [Running and maintaining](./docs/guides/maintenance.md) · [Documentation](./docs/README.md) · [Build from source](./docs/develop/building.md)
 
 <a id="acknowledgements"></a>
 ## Acknowledgements
 
-- [Overleaf](https://github.com/overleaf/overleaf) (AGPL-3.0): ColTex ports its log parser and hints, LaTeX language support, visual editor, table editor, spell checking and word count. Every ported file is listed in [NOTICE](./NOTICE).
-- [Pi](https://github.com/earendil-works) (`pi-ai`, `pi-agent-core`): the model providers and the agent loop behind the AI agent.
-- [PilotDeck](https://github.com/OpenBMB/PilotDeck) (AGPL-3.0): the provider health tracking and the automatic model choice are adapted from it.
+- [Overleaf](https://github.com/overleaf/overleaf) (AGPL-3.0) — ColTex ports its log parser and hints, LaTeX language support, visual editor, table editor, spell checking and word count. Every ported file is listed in [NOTICE](./NOTICE).
+- [Pi](https://github.com/earendil-works/pi) (`pi-ai`, `pi-agent-core`) — connects the AI agent to model providers and runs its tool calls.
+- [PilotDeck](https://github.com/OpenBMB/PilotDeck) (AGPL-3.0) — ColTex adapts its provider health checks and automatic model selection.
 - [Yjs](https://github.com/yjs/yjs) and [Hocuspocus](https://github.com/ueberdosis/hocuspocus), [CodeMirror](https://codemirror.net), [PDF.js](https://mozilla.github.io/pdf.js/), [better-auth](https://www.better-auth.com), [shadcn/ui](https://ui.shadcn.com), [TeX Live](https://tug.org/texlive/).
-- [Lobe Icons](https://github.com/lobehub/lobe-icons) (MIT): provider logos. Trademarks belong to their owners and only identify the service.
+- [Lobe Icons](https://github.com/lobehub/lobe-icons) (MIT) — provider logos. Trademarks belong to their owners and only identify the service.
 
 <a id="license"></a>
 ## License
