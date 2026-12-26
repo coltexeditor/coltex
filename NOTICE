@@ -348,11 +348,11 @@ its authors. Upstream commit: d2cc4207b65000f5c2bdc0c44d7a26ed18ab6606
 
 llama.cpp icon, ggml-org, CC BY-NC 4.0 with additional permission for
 identification in software distributions under the project’s brand usage grant.
-https://github.com/ggml-org/llama-brand/blob/main/BRAND-USAGE.md
+https://github.com/ggml-org/llama-brand/blob/master/BRAND-USAGE.md
 https://creativecommons.org/licenses/by-nc/4.0/
 
   apps/web/src/assets/llama-cpp.svg (theme foreground and SVG title)
-    <- https://github.com/ggml-org/llama-brand/blob/main/logo/svg/icon/icon-light.svg
+    <- https://github.com/ggml-org/llama-brand/blob/master/logo/svg/icon/icon-light.svg
 
 Lucide icons used in the web interface (https://lucide.dev).
 
@@ -399,3 +399,34 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+-------------------------------------------------------------------------------
+Redistributed runtimes and executables
+-------------------------------------------------------------------------------
+
+Pi (https://github.com/earendil-works/pi), MIT
+  The server includes one SDK. Other versions are available separately.
+  Standalone runtime archives ship the applicable license alongside the SDK.
+  Copyright (c) 2025 Mario Zechner, see licenses/pi-mario-zechner-MIT.txt
+  Copyright (c) 2026 Earendil Inc., see licenses/pi-earendil-MIT.txt
+
+Tailscale (https://github.com/tailscale/tailscale), BSD-3-Clause
+  The server image includes tailscaled. See licenses/tailscale-BSD-3-Clause.txt.
+
+Cloudflare Tunnel (https://github.com/cloudflare/cloudflared), Apache-2.0
+  The server image includes cloudflared. See licenses/cloudflared-Apache-2.0.txt.
+
+The web build includes THIRD-PARTY-NOTICES.txt for bundled dependencies.
+PDF.js assets retain their additional notices in pdfjs/. Dictionary notices
+are distributed alongside their data in dictionaries/.
+
+The following npm packages omit their MIT text. Copies from the upstream
+repositories are included in licenses/ and in the web dependency notices.
+
+  @lobehub/icons-static-svg (provider logos), licenses/lobe-icons-MIT.txt
+    https://github.com/lobehub/lobe-icons/blob/979a584b5e04a0354532c3ec296092ce57d9a9c9/LICENSE
+  react-remove-scroll-bar, licenses/react-remove-scroll-bar-MIT.txt
+    https://github.com/theKashey/react-remove-scroll-bar
+    Upstream LICENSE blob 7c08c3990396ecefd90f99ff5d9a34f26f5b5616
+  remark-math, licenses/remark-math-MIT.txt
+    https://github.com/remarkjs/remark-math/blob/d5d0660b150810a535bbb07eac6cc96a4510aa24/license

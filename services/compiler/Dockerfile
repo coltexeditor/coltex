@@ -108,6 +108,8 @@ COPY --from=assembled \
 # ColTex's worker last: an update that changes only it downloads only these layers.
 COPY --from=deps /usr/local/bin/node /usr/local/bin/node
 COPY --from=deps /app /app
+COPY LICENSE NOTICE /app/
+COPY licenses/ /app/licenses/
 # What the TeX Live image set (a new image starts without it).
 ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     LANG=C.UTF-8 LC_ALL=C.UTF-8 TEXLIVE_INSTALL_NO_CONTEXT_CACHE=1 NOPERLDOC=1

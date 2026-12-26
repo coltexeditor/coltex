@@ -29,6 +29,8 @@ COPY packages/shared packages/shared
 COPY packages/review packages/review
 COPY packages/latex-language packages/latex-language
 COPY apps/web apps/web
+COPY LICENSE NOTICE ./
+COPY licenses/ licenses/
 COPY --from=dictionaries /dictionaries apps/web/vendor/dictionaries
 RUN pnpm --filter @coltex/web build
 
@@ -58,6 +60,8 @@ COPY packages/shared packages/shared
 COPY packages/review packages/review
 COPY packages/convert packages/convert
 COPY apps/server apps/server
+COPY LICENSE NOTICE ./
+COPY licenses/ licenses/
 # ip2region's databases, for the place next to a sign-in's address. Same pinned commit and
 # checksums as apps/server/scripts/ip2region.ts (keep them in step). The folder first: one
 # made by ADD would get the files' mode, and nobody could open it.

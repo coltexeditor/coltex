@@ -29,6 +29,8 @@ function pdfjsAssets(): Plugin {
       })
     },
     writeBundle() {
+      fs.mkdirSync(path.join(outDir, 'pdfjs'), { recursive: true })
+      fs.copyFileSync(path.join(pdfjsDir, 'LICENSE'), path.join(outDir, 'pdfjs/LICENSE.txt'))
       for (const dir of PDFJS_ASSETS) {
         fs.cpSync(path.join(pdfjsDir, dir), path.join(outDir, 'pdfjs', dir), { recursive: true })
       }
@@ -91,8 +93,42 @@ function compressedAssets(): Plugin {
   }
 }
 
+function distributionNotices(): Plugin {
+  return {
+    name: 'coltex-distribution-notices',
+    apply: 'build',
+    generateBundle: { order: 'post', handler(_, bundle) {
+      const root = path.resolve(import.meta.dirname, '../..')
+      for (const file of ['LICENSE', 'NOTICE']) {
+        this.emitFile({ type: 'asset', fileName: file + '.txt', source: fs.readFileSync(path.join(root, file)) })
+      }
+      for (const file of fs.readdirSync(path.join(root, 'licenses'))) {
+        this.emitFile({ type: 'asset', fileName: 'licenses/' + file, source: fs.readFileSync(path.join(root, 'licenses', file)) })
+      }
+      const metadata = bundle['licenses.json']
+      if (metadata?.type !== 'asset') throw new Error('Missing dependency licenses')
+      const entries: { name: string; version: string; identifier?: string; text?: string }[] =
+        JSON.parse(Buffer.from(metadata.source).toString())
+      const fallback: Record<string, string> = {
+        '@lobehub/icons-static-svg@1.107.0': 'lobe-icons-MIT.txt',
+        'react-remove-scroll-bar@2.3.8': 'react-remove-scroll-bar-MIT.txt',
+        'remark-math@6.0.0': 'remark-math-MIT.txt',
+      }
+      const notices = entries.map(({ name, version, identifier, text }) => {
+        const file = fallback[name + '@' + version]
+        if (!text && file && identifier === 'MIT') text = fs.readFileSync(path.join(root, 'licenses', file), 'utf8')
+        if (!text) throw new Error('Missing license text for ' + name + '@' + version)
+        return '## ' + name + ' - ' + version + (identifier ? ' (' + identifier + ')' : '') + '\n\n' + text.trim()
+      })
+      delete bundle['licenses.json']
+      this.emitFile({ type: 'asset', fileName: 'THIRD-PARTY-NOTICES.txt', source: notices.join('\n\n') + '\n' })
+    } },
+  }
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss(), pdfjsAssets(), dictionaries(), compressedAssets()],
+  build: { license: { fileName: 'licenses.json' } },
+  plugins: [react(), tailwindcss(), pdfjsAssets(), dictionaries(), distributionNotices(), compressedAssets()],
   resolve: { alias: { '@': path.resolve(import.meta.dirname, 'src') } },
   server: {
     port: 5173,
